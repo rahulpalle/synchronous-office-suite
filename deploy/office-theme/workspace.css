@@ -1,0 +1,77 @@
+/* Editor-owned surfaces only. Cell fills, drawings and slide artwork are document content. */
+@font-face{font-family:"Instrument Sans";src:url("workspace-fonts/instrument-sans.ttf") format("truetype");font-style:normal;font-weight:400 700;font-display:swap}
+html{color-scheme:dark;background:#000}
+html[data-theme='dark'],html:not([data-theme]){
+  --color-main-background:#000;
+  --color-background-dark:#0c0c0c;
+  --color-background-lighter:#161616;
+  --color-background-tabs-group:#181818;
+  --color-background-hover:#2b2b2b;
+  --cool-font:"Instrument Sans",system-ui,sans-serif;
+}
+html[data-bg-theme='dark']{--color-background-document:#000;--color-calc-grid:#333}
+iframe.iframe-welcome-modal{color-scheme:dark;background:#080808}
+
+#navigation-sidebar:has(#slide-sorter),#presentation-controls-wrapper #slide-sorter{background-color:#000!important}
+#slide-sorter{scroll-padding-block:6px}
+#presentation-controls-wrapper:not(.parts-preview-grid) #slide-sorter .preview-frame:not(#first-drop-site){
+  padding:7px 8px;align-items:center
+}
+#presentation-controls-wrapper:not(.parts-preview-grid) #slide-sorter .preview-img{
+  min-width:0;max-width:min(142px,calc(100% - 4ch));max-height:124px;width:auto!important;height:auto!important;
+  margin:0 4px;object-fit:contain
+}
+#slide-sorter .preview-img{
+  background-color:#000;border-radius:2px;outline:1px solid #4a4a4a
+}
+#slide-sorter .preview-img:not(.preview-img-dropsite){border:0!important}
+#slide-sorter .preview-img:where(:hover){outline-color:#999}
+#slide-sorter .preview-img-selectedpart{outline:2px solid #999;outline-offset:1px}
+#slide-sorter .preview-img-currentpart{outline:2px solid #eee;outline-offset:1px}
+
+/* Collabora renders collaborative annotations as HTML alongside the document tiles. */
+html[data-theme='dark'] :is(.cool-annotation-content-wrapper,.cool-annotation-redline-content-wrapper,.cool-annotation-edit){
+  background:#292929!important;color:#f3f3f3!important;border-color:#666!important
+}
+html[data-theme='dark'] :is(.cool-annotation-content,.cool-annotation-content-author,.cool-annotation-author,.cool-annotation-date){
+  color:#e2e2e2!important
+}
+html[data-theme='dark'] .cool-annotation-textarea{
+  color:#f3f3f3!important;background:#171717!important;border-color:#666!important;caret-color:#fff
+}
+html[data-theme='dark'] .cool-annotation-content-wrapper :focus-visible{outline:2px solid #ccc}
+
+html[data-theme='dark'] :is(.cool-annotation-content-wrapper,.jsdialog-container,.ui-dialog-title){
+  font-family:var(--cool-font);font-size:14px;line-height:1.45
+}
+html[data-theme='dark'] .jsdialog-container:not(.snackbar){
+  --color-main-background:#151515;--color-background-lighter:#151515;--color-border-darker:#444;
+  background-color:#151515!important;color:#f3f3f3;border:1px solid #444;border-radius:10px
+}
+html[data-theme='dark'] .jsdialog-container:not(.snackbar) :is(.ui-dialog-content,.ui-dialog-titlebar){background-color:#151515!important}
+html[data-theme='dark'] .jsdialog-container :is(button,input,select,textarea){font-family:inherit}
+html[data-theme='dark'] .jsdialog-container .ui-dialog-title{font-size:17px;font-weight:600}
+html[data-theme='dark'] .jsdialog-container :focus-visible{outline:2px solid #ccc;outline-offset:2px}
+
+/* Docked decks and floating inspectors share these controls across all four editors. */
+html[data-theme='dark'] :is(#sidebar-dock-wrapper,.jsdialog.sidebar,.ui-panel){
+  --cool-font:"Instrument Sans",system-ui,sans-serif;
+  --default-font-size:13px;--header-font-size:14px;
+  --color-main-text:#eee;--color-background-lighter:#191919;--color-border:#383838;
+  font-family:var(--cool-font);font-size:var(--default-font-size)
+}
+html[data-theme='dark'] #sidebar-dock-wrapper :is(.ui-panel-header,.sidebar.ui-expander-label){
+  font-size:14px;font-weight:600
+}
+html[data-theme='dark'] #sidebar-dock-wrapper :is(input:not([type]),input[type=text],input[type=number],select,textarea){
+  font-family:var(--cool-font);font-size:13px;color:#f3f3f3;background-color:#111;
+  border:1px solid #404040;border-radius:4px
+}
+html[data-theme='dark'] #sidebar-dock-wrapper :is(input,select,textarea):focus-visible{
+  outline:2px solid #aaa;outline-offset:1px
+}
+html[data-theme='dark'] #sidebar-dock-wrapper :is(input,select,textarea):disabled{color:#999}
+html[data-theme='dark'] :is(.cooltip-text,.cool-value-tooltip,.ui-tooltip-content){
+  font:400 13px/1.4 var(--cool-font);color:#f2f2f2;background:#242424;
+  border:1px solid #444;border-radius:5px
+}

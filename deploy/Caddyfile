@@ -1,0 +1,22 @@
+{$BETA_HOST} {
+	header Strict-Transport-Security "max-age=31536000"
+	header Referrer-Policy "no-referrer"
+	reverse_proxy workspace:8090 {
+		header_up X-Synchronous-Client-IP {http.request.remote.host}
+	}
+}
+
+{$EDITOR_HOST} {
+	header Strict-Transport-Security "max-age=31536000"
+	@private path /cool/convert-to* /cool/adminws* /browser/*/admin/* /browser/dist/admin/* /cool/getMetrics /cool/getMonitors
+	handle @private {
+		respond 404
+	}
+	@client path /browser/* /hosting/discovery /hosting/capabilities /cool/* /lool/*
+	handle @client {
+		reverse_proxy office:9980
+	}
+	handle {
+		respond 404
+	}
+}

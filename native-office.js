@@ -1,0 +1,567 @@
+// Document bytes live in IndexedDB. A file-list record points at its last committed version.
+const officeExtensions = { docx: 'Doc', odt: 'Doc', doc: 'Doc', rtf: 'Doc', xlsx: 'Sheet', ods: 'Sheet', xls: 'Sheet', pptx: 'Slide', odp: 'Slide', ppt: 'Slide', odg: 'Drawing' };
+const officeDefaults = { Doc: 'docx', Sheet: 'xlsx', Slide: 'pptx', Drawing: 'odg' };
+const officeNames = { Doc: 'Writer', Sheet: 'Calc', Slide: 'Impress', Drawing: 'Draw' };
+const openOfficeWindow = window.open.bind(window);
+const canRunOffice = Boolean(window.betaAccount) || window.crossOriginIsolated && typeof SharedArrayBuffer === 'function' && typeof WebAssembly === 'object';
+let officeDatabase;
+function officeStore(mode, operation) {
+  if (!officeDatabase) officeDatabase = new Promise((resolve, reject) => {
+    const request = indexedDB.open('synchronous.office', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('documents');
+    request.onerror = () => { officeDatabase = undefined; reject(request.error); };
+    request.onsuccess = () => resolve(request.result);
+  });
+  return officeDatabase.then(db => new Promise((resolve, reject) => {
+    const transaction = db.transaction('documents', mode);
+    const request = operation(transaction.objectStore('documents'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error || request.error || Error('Browser storage could not complete the operation.'));
+  }));
+}
+
+async function readOfficeRevision(key) {
+  if(window.betaAccount) return (await betaRequest('/beta/blobs/'+encodeURIComponent(key))).blob();
+  const stored = await officeStore('readonly', store => store.get(key));
+  if (stored instanceof Blob) return stored;
+  if (stored instanceof ArrayBuffer) return new Blob([stored], {type: 'application/octet-stream'});
+  throw Error('This browser is missing the stored file. Import the original again.');
+}
+function savedOfficeBlob(file) {
+  return readOfficeRevision(file.officeBlob);
+}
+async function writeOfficeRevision(key, blob) {
+  if(window.betaAccount) return betaRequest('/beta/blobs/'+encodeURIComponent(key),{method:'PUT',body:blob});
+  // Some WebKit storage backends reject Blob values but persist the same bytes as an ArrayBuffer.
+  const bytes = await blob.arrayBuffer();
+  // Live revisions use fresh IDs. Backup imports reuse the hash of the verified bytes.
+  return officeStore('readwrite', store => store.put(bytes, key));
+}
+function firstOfficeVersion(file) {
+  return file.officeOriginal || file.officeVersions?.at(-1) || { key: file.officeBlob, at: file.officeSavedAt || file.updated };
+}
+function officeBlobKeys(file) {
+  return [file.officeBlob, file.officeOriginal?.key, ...(file.officeVersions || []).map(version => version.key)].filter(Boolean);
+}
+function previousOfficeVersions(file, nextKey) {
+  if (!file?.officeBlob) return [];
+  const original = firstOfficeVersion(file);
+  const versions = [{ key: file.officeBlob, at: file.officeSavedAt || file.updated }, ...(file.officeVersions || [])];
+  const recent = versions.filter((v,i) => v.key !== original.key && v.key !== nextKey && versions.findIndex(w => w.key === v.key) === i).slice(0,5);
+  return original.key === nextKey ? recent : [...recent, original];
+}
+async function removeUnusedOfficeBlob(key) {
+  if(window.betaAccount){await betaFlush();return betaRequest('/beta/blobs/'+encodeURIComponent(key),{method:'DELETE'});}
+  if (!key) return;
+  const current = JSON.parse(workspaceStorage.getItem('synchronous.files') ?? '[]');
+  if (!current.some(item => officeBlobKeys(item).includes(key))) await officeStore('readwrite', store => store.delete(key));
+}
+async function commitOfficeBlob(record, previous, blob) {
+  const key = crypto.randomUUID();
+  await writeOfficeRevision(key, blob);
+  let committed = false;
+  try {
+    const existing = files.find(item => item.id === record.id);
+    if (JSON.stringify(existing) !== JSON.stringify(previous)) throw Error('This file changed in another tab. Export your edits before reopening it.');
+    const now = Date.now();
+    const next = { ...record, officeBlob: key, officeOriginal: previous?.officeBlob ? firstOfficeVersion(previous) : { key, at: now }, officeVersions: previousOfficeVersions(previous, key), officeSavedAt: now, updated: now };
+    committed = save(previous ? files.map(item => item.id === next.id ? next : item) : [...files, next]);
+    if (!committed) throw Error('Workspace save failed. Your editor is still open.');
+    if (previous?.officeBlob) {
+      const retained = new Set(officeBlobKeys(next));
+      for (const old of officeBlobKeys(previous)) if (!retained.has(old)) removeUnusedOfficeBlob(old).catch(console.error);
+    }
+    return next;
+  } finally {
+    if (!committed) await removeUnusedOfficeBlob(key);
+  }
+}
+function showOfficeHistory(file) {
+  const dialog = $('file-action-dialog');
+  $('file-action-title').textContent = 'Version history · ' + file.name;
+  const list = element('div', '', 'version-history');
+  const versions = [{ key: file.officeBlob, at: file.officeSavedAt || file.updated }, ...(file.officeVersions || [])];
+  for (const [index, version] of versions.entries()) {
+    const row = element('div', '', 'version-entry');
+    const when = new Date(version.at).toLocaleString();
+    const original = version.key === firstOfficeVersion(file).key;
+    row.append(element('span', (index ? '' : 'Current · ') + (original ? 'Original · ' : '') + when),
+      button('Download', () => downloadSavedOfficeFile({ ...file, officeBlob: version.key })));
+    if (index) row.append(button('Restore', () => {
+      const current = files.find(f => f.id === file.id);
+      if (current?.officeBlob !== file.officeBlob || current.trash) {
+        dialog.close();
+        return workspaceAlert('The file changed. Reopen its version history.');
+      }
+      const now = Date.now();
+      const restored = { ...current, officeOriginal: firstOfficeVersion(current), officeBlob: version.key, officeVersions: previousOfficeVersions(current, version.key),
+        officeSavedAt: now, updated: now, officeExcerpt: '', officeSheetPreview: undefined };
+      if (save(files.map(f => f.id === file.id ? restored : f))) dialog.close();
+    }));
+    list.append(row);
+  }
+  $('file-action-body').replaceChildren(list, button('Close', () => dialog.close()));
+  dialog.showModal();
+}
+
+async function downloadSavedOfficeFile(file) {
+  try {
+    downloadFile(file.name + '.' + file.officeExtension, 'application/octet-stream', await savedOfficeBlob(file));
+  } catch (error) { workspaceAlert(error.message); }
+}
+function importOfficeFile(type) {
+  const picker = element('input');
+  picker.type = 'file';
+  picker.accept = Object.keys(officeExtensions).filter(ext => !type || officeExtensions[ext] === type).map(ext => '.' + ext).join(',');
+  picker.onchange = async () => {
+    const source = picker.files[0];
+    if (!source) return;
+    const extension = source.name.split('.').at(-1).toLowerCase();
+    if (!Object.hasOwn(officeExtensions, extension)) return workspaceAlert('Choose a supported Office or OpenDocument file.');
+    if (!canRunOffice) return workspaceAlert('Open Synchronous through its local server to import and edit Office files.');
+    if (!closeEditor(()=>picker.onchange())) return;
+    const file = create(officeExtensions[extension], source.name.slice(0, -extension.length - 1) || 'Untitled');
+    file.officeExtension = extension;
+    try {
+      // Retain the exact import, even if the engine subsequently cannot open it.
+      const imported = await commitOfficeBlob(file, undefined, source);
+      openWorkspaceFile(imported);
+    } catch (error) { workspaceAlert(error.message); }
+  };
+  picker.click();
+}
+
+function importDiagram() {
+  const picker = element('input'); picker.type = 'file'; picker.accept = '.vsdx,.vsd,.vdx,.svg';
+  picker.onchange = () => {
+    const source = picker.files[0];
+    if (!source || !/\.(vsdx|vsd|vdx|svg)$/i.test(source.name)) return;
+    openWorkspaceFile(create('Drawing', source.name.replace(/\.[^.]+$/, '') || 'Drawing'),true,{drawingSource:source});
+  };
+  picker.click();
+}
+
+function showOfficePrintPreview(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const dialog = element('dialog','','office-file-dialog office-print-preview');
+  dialog.setAttribute('aria-label','Print preview');
+  const paper = element('iframe');
+  paper.title = 'Printable PDF';
+  const download = element('a','Download PDF');
+  download.download = name + '.pdf';
+  download.href = url;
+  const external = element('a','Open PDF in new tab');
+  external.href = url;
+  external.target = '_blank';
+  external.rel = 'noopener';
+  const print = button('Print',()=>{
+    try { paper.contentWindow.focus(); paper.contentWindow.print(); }
+    catch { external.click(); }
+  },'primary');
+  print.disabled = true;
+  paper.onload = () => { print.disabled = false; };
+  paper.src = url;
+  const actions = element('footer','','actions');
+  actions.append(external,download,button('Close',()=>dialog.close()),print);
+  dialog.append(element('h2',name),paper,actions);
+  document.body.append(dialog);
+  dialog.addEventListener('close',()=>{ dialog.remove(); URL.revokeObjectURL(url); },{once:true});
+  dialog.showModal();
+}
+
+function offerOfficeWindow(file) {
+  const dialog = element('dialog','','office-file-dialog office-window-dialog');
+  dialog.setAttribute('aria-label','New window');
+  const link = element('a','Open in new tab');
+  const address = new URL(location.pathname,location.origin);
+  address.searchParams.set('file',file.id);
+  link.href = address.href;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.onclick = () => dialog.close();
+  const actions=element('footer','','actions');
+  actions.append(button('Cancel',()=>dialog.close()),link);
+  dialog.append(element('h2',file.name),actions);
+  document.body.append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.showModal();
+  link.focus();
+}
+
+function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, download, trigger, status, blank, csv, drawingSource }) {
+  const extension = file.officeExtension || officeDefaults[file.type];
+  let ready = false;
+  let disposed = false;
+  let pending;
+  let queuedFileAction;
+  let cellEditing = false;
+  let formulaEditing = false, formulaRevision = 0, savedFormulaRevision = 0;
+  let importedStructureLock;
+  let revision = 0;
+  let savedRevision = 0;
+  let excerpt = file.officeExcerpt || '';
+  let sheetPreview = file.officeSheetPreview;
+  let contextWaiter;
+  let autosaveTimer;
+  let leaving;
+  let closeCheck = 0;
+  function checkBeforeClose() {
+    clearTimeout(leaving.timer);
+    leaving.timer = setTimeout(()=>{
+      const message='The editor could not confirm your changes. Try saving again.';
+      frame.inert=false;name.readOnly=false;display(message);
+      leaving.reject(new Error(message));leaving=undefined;
+    },10000);
+    port.postMessage({kind:'check-edits',check:++closeCheck});
+  }
+  async function checkEdits(modified) {
+    if (!leaving) return;
+    clearTimeout(leaving.timer);
+    if (pending) return;
+    if (modified || dirty()) {
+      if (autosaveEnabled()) {
+        if (name.reportValidity()) { request('save'); return; }
+      }
+      const discard = await workspaceConfirm('Discard unsaved changes?', 'Discard');
+      if (!discard) { frame.inert=false; name.readOnly=false; }
+      leaving.resolve(discard);
+    } else leaving.resolve(true);
+    leaving=undefined;
+  }
+  function requestContext() {
+    if (!ready || disposed) return Promise.resolve();
+    if (contextWaiter) return contextWaiter.promise;
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    const timer = setTimeout(() => { contextWaiter = undefined; resolve(); }, 2500);
+    contextWaiter = { promise, finish() { clearTimeout(timer); contextWaiter = undefined; resolve(); } };
+    port.postMessage({ kind: 'context' });
+    return promise;
+  }
+  let channel, port, frame, startTimer;
+  let connected=false, recoveredStartup=false;
+  actions.classList.add('native-file-actions');
+  status.className = 'office-status';
+  const notice = element('div', '', 'office-notice');
+  notice.setAttribute('role', 'status');
+  surface.className = 'office-surface';
+  const formatPicker = element('select', '', 'office-formats');
+  formatPicker.setAttribute('aria-label', 'Export format');
+  const alternates = { Doc: ['docx', 'odt', 'doc', 'rtf'], Sheet: ['xlsx', 'ods', 'csv', 'xls'], Slide: ['pptx', 'odp', 'ppt', 'svg', 'png', 'jpg'], Drawing: ['odg', 'svg', 'png', 'jpg'] };
+  for (const format of new Set([extension, ...alternates[file.type], 'pdf'])) {
+    formatPicker.add(new Option(['png', 'jpg'].includes(format) ? format.toUpperCase() + ' · current page' : format === 'csv' ? 'CSV · active sheet' : format.toUpperCase(), format));
+  }
+  formatPicker.title = 'Format for the Export button';
+  actions.insertBefore(formatPicker, status);
+  document.querySelector('.top-actions').before(actions);
+  let previous = isNew ? undefined : file;
+  const readFile = () => ({ ...file, name: name.value.trim(), officeExtension: extension, officeExcerpt: excerpt, officeSheetPreview: sheetPreview });
+  const dirty = () => cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
+    revision !== savedRevision || name.value.trim() !== file.name || Boolean(pending);
+  function display(message) { status.textContent = message; submit.title = 'Save · ' + message; }
+  function setBusy() { submit.disabled = download.disabled = !ready || Boolean(pending); }
+  function scheduleSave() {
+    clearTimeout(autosaveTimer);
+    if (!ready || disposed || pending || leaving || cellEditing || formulaEditing || !autosaveEnabled() || !dirty() || !name.validity.valid) return;
+    autosaveTimer = setTimeout(() => request('save', name.value.trim(), extension, false), 5000);
+  }
+  function fail(message) {
+    clearTimeout(startTimer);
+    pending = undefined;
+    queuedFileAction = undefined;
+    if (leaving) {
+      clearTimeout(leaving.timer);
+      frame.inert = false;
+      name.readOnly = false;
+      leaving.reject(new Error(message));
+      leaving = undefined;
+    }
+    setBusy();
+    display(message);
+    if (!ready) {
+      notice.replaceChildren(element('p', message));
+      notice.append(button('Retry opening',()=>startFrame(true)));
+      if (drawingSource) notice.append(button('Choose another diagram',importDiagram));
+      else if (!file.officeBlob) notice.append(button('Open lightweight editor', () => openWorkspaceFile(file, isNew, { lightweight: true })));
+      else notice.append(button('Download saved file', () => downloadSavedOfficeFile(file)));
+      notice.hidden = false;
+    }
+  }
+  function request(kind, outputName = name.value.trim(), outputFormat = formatPicker.value, commit = true) {
+    if (!name.reportValidity() || !ready || pending) return;
+    clearTimeout(autosaveTimer);
+    const format = kind === 'print' ? 'pdf' : kind === 'download' ? outputFormat : extension;
+    pending = { kind, name: outputName, format, formulaRevision };
+    display(kind === 'print' ? 'Preparing print preview…' : kind === 'download' ? 'Preparing export…' : 'Saving…');
+    setBusy();
+    const reuse = kind === 'download' && Boolean(previous?.officeBlob);
+    port.postMessage(format === extension ? { kind: 'save', commit, reuse, revision: savedRevision } : { kind: 'convert', format, commit });
+  }
+  async function onSaved(data) {
+    const operation = pending;
+    if (!operation) return;
+    if (data.text !== undefined) { excerpt = data.text; sheetPreview = data.sheetPreview; }
+    let blob = data.kind === 'unchanged' ? await savedOfficeBlob(previous) : new Blob([data.bytes], { type: ({png:'image/png',jpg:'image/jpeg',svg:'image/svg+xml',pdf:'application/pdf'})[operation.format] || 'application/octet-stream' });
+    if(data.kind!=='unchanged' && operation.format==='xlsx' && (data.hasLookupFallbacks || extension==='ods')){
+      blob=await restoreExcelLookups(blob);
+    }
+    if(importedStructureLock && data.kind!=='unchanged' && operation.format==='xlsx') {
+      blob=await restoreWorkbookStructureLock(blob,importedStructureLock);
+    }
+    if (operation.kind === 'print') {
+      showOfficePrintPreview(blob,operation.name);
+    } else if (operation.kind === 'download') {
+      downloadFile(operation.name + '.' + operation.format, blob.type, blob);
+    } else {
+      const next = await commitOfficeBlob({ ...readFile(), name: operation.name }, previous, blob);
+      file = previous = next;
+      isNew = false;
+      savedRevision = data.revision;
+      savedFormulaRevision = operation.formulaRevision;
+      if (operation.kind === 'new-window') offerOfficeWindow(file);
+    }
+    pending = undefined;
+    display(dirty() || isNew ? 'Unsaved changes' : 'Saved on this browser');
+    setBusy();
+    if (leaving) {
+      checkBeforeClose();
+      return;
+    }
+    scheduleSave();
+    if (queuedFileAction) {
+      const action = queuedFileAction;
+      queuedFileAction = undefined;
+      fileAction(action);
+    }
+  }
+  form.onsubmit = event => { event.preventDefault(); request('save'); };
+  download.onclick = () => request('download');
+  function fileAction(action) {
+    if (action === 'new-window' || action === 'print') {
+      if (pending) { queuedFileAction = action; return; }
+      return request(action);
+    }
+    if (action === 'save') return request('save');
+    if (action === 'close') return closeEditor();
+    if (action === 'pdf') return request('download', name.value.trim(), 'pdf');
+    const dialog = document.createElement('dialog');
+    dialog.className = 'office-file-dialog';
+    const content = element('form');
+    content.method = 'dialog';
+    const heading = element('h2', {open: 'Open file', picture: 'Insert image', 'save-as': 'Download a copy'}[action]);
+    content.append(heading);
+    const cancel = button('Cancel', () => dialog.close());
+    if (action === 'save-as') {
+      const filename = field('File name', 'input', name.value.trim(), content);
+      filename.required = true;
+      filename.pattern = '.*\\S.*';
+      const formats = formatPicker.cloneNode(true);
+      formats.value = formatPicker.value;
+      const label = element('label', 'File format');
+      label.append(formats);
+      const submit = element('button', 'Download');
+      submit.type = 'submit';
+      content.append(label, submit, cancel);
+      content.onsubmit = () => request('download', filename.value.trim(), formats.value);
+    } else {
+      content.append(button(action === 'open' ? 'Choose Office file' : 'Choose image', () => {
+        dialog.close();
+        if (action === 'open') importOfficeFile();
+        else frame.contentWindow.chooseOfficePicture();
+      }), cancel);
+    }
+    dialog.append(content);
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.showModal();
+  }
+  name.addEventListener('input', () => { display('Unsaved changes'); scheduleSave(); });
+  function connectFrame() {
+    if(disposed || connected) return;
+    connected=true;
+    frame.contentWindow.postMessage('office-connect',location.origin,[channel.port2]);
+  }
+  function frameListening(event) {
+    if(event.origin===location.origin && event.source===frame.contentWindow && event.data==='office-frame-listening') connectFrame();
+  }
+  window.addEventListener('message',frameListening);
+  function stopFrame() {
+    clearTimeout(startTimer);
+    port?.close();
+    channel?.port2.close();
+    try { frame?.contentWindow?.releaseOfficeEngine?.(); }
+    catch(error){console.warn('Office shutdown',error.message);}
+    finally { frame?.remove(); }
+  }
+  function startFrame(restarting=false) {
+    if(disposed || ready)return;
+    stopFrame();
+    connected=false;
+    channel=new MessageChannel();
+    port=channel.port1;
+    port.onmessage=receiveOfficeMessage;
+    frame=element('iframe','','office-frame');
+    frame.title=officeNames[file.type]+' editor';
+    frame.setAttribute('allow','cross-origin-isolated; fullscreen; clipboard-read; clipboard-write');
+    frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-presentation');
+    frame.dataset.opening='';
+    frame.inert=true;
+    frame.src='office/frame.html';
+    notice.textContent=(restarting?'Reopening ':'Opening ')+officeNames[file.type]+'…';
+    notice.hidden=false;
+    notice.before(frame);
+    display('Loading editor');
+    setBusy();
+    // Allow a slow cold download to finish. Offer a retry without replacing it.
+    startTimer=setTimeout(()=>fail('Office is taking longer to load. You can wait here or retry.'),90000);
+  }
+  async function receiveOfficeMessage(event) {
+    const {data,currentTarget:sourcePort}=event;
+    if(disposed || sourcePort!==port)return;
+    try {
+      switch (data.kind) {
+        case 'started': {
+          let source;
+          if (drawingSource) source = drawingSource;
+          else if (csv) source = csv;
+          else if (file.officeBlob) source = await savedOfficeBlob(file);
+          else if (!blank && nativeExport[file.type]) source = nativeExport[file.type][3](file);
+          const bytes = source && await source.arrayBuffer();
+          if(extension==='xlsx' && file.officeBlob && !csv)importedStructureLock=await readWorkbookStructureLock(source,bytes);
+          if(disposed || sourcePort!==port)return;
+          const starter=!file.officeBlob && !drawingSource && !csv && (!bytes || bytes.byteLength<=262144);
+          port.postMessage({ kind: 'open', extension, bytes, lockStructure:Boolean(importedStructureLock), csv: Boolean(csv), drawingType:drawingSource?.name.split('.').pop().toLowerCase() }, bytes ? [bytes] : []);
+          clearTimeout(startTimer);
+          // For a new or starter file the full engine is now loaded and the
+          // user has no editable canvas yet. Recover once from a silent hang.
+          // Let imported and previously saved documents take as long as needed.
+          startTimer=setTimeout(()=>{
+            if(disposed || ready || sourcePort!==port)return;
+            if(starter && !recoveredStartup){
+              recoveredStartup=true;
+              startFrame(true);
+            }else fail('Office is taking longer to open this file. You can wait here or retry.');
+          },starter?45000:90000);
+          break;
+        }
+        case 'ready':
+          if(!data.preserveStructureLock)importedStructureLock=undefined;
+          clearTimeout(startTimer);
+          ready = true;
+          frame.inert=false;
+          delete frame.dataset.opening;
+          notice.hidden = true;
+          display(isNew || dirty() ? 'Unsaved' : 'Saved on this browser');
+          setBusy();
+          scheduleSave();
+          if (drawingSource) request('save');
+          port.postMessage({ kind: 'context' });
+          break;
+        case 'formula-edit':
+        case 'cell-edit':
+          if (data.kind === 'formula-edit') {
+            formulaEditing = data.active;
+            // A blur can queue a cell entry just before Back, before the model reports it.
+            if (data.changed) formulaRevision++;
+          } else cellEditing = data.active;
+          if (!pending) display(dirty() ? 'Unsaved changes' : 'Saved on this browser');
+          scheduleSave();
+          break;
+        case 'changed':
+          revision = data.revision;
+          if (!pending) display('Unsaved changes');
+          scheduleSave();
+          break;
+        case 'context':
+          excerpt = data.text;
+          sheetPreview = data.sheetPreview;
+          contextWaiter?.finish();
+          refreshAssistantContext();
+          break;
+        case 'save-request': request('save'); break;
+        case 'edit-state':
+          if(data.check===closeCheck) await checkEdits(data.modified || data.revision !== savedRevision);
+          break;
+        case 'file-action': fileAction(data.action); break;
+        case 'unchanged':
+        case 'saved':
+        case 'converted': await onSaved(data); break;
+        case 'error': fail(data.message); break;
+      }
+    } catch (error) { if(!disposed && sourcePort===port)fail(error.message || 'This file could not be saved on this browser.'); }
+  }
+  // Transfer the port only after this particular iframe has installed its listener.
+  // A load event can also belong to the iframe's initial empty document.
+  surface.append(notice);
+  startFrame();
+  return {
+    type:file.type, trigger, form, readFile, dirty, isNew: () => isNew,
+    busy: () => Boolean(pending),
+    requestContext, scheduleSave,
+    saveBeforeLeave() {
+      if (!ready) return;
+      if (!name.validity.valid) return;
+      clearTimeout(autosaveTimer);
+      frame.inert = true;
+      name.readOnly = true;
+      return new Promise((resolve,reject) => {
+        leaving = {resolve,reject};
+        if (!pending) checkBeforeClose();
+      });
+    },
+    dispose() {
+      actions.remove();
+      disposed = true;
+      window.removeEventListener('message',frameListening);
+      contextWaiter?.finish();
+      clearTimeout(startTimer);
+      clearTimeout(autosaveTimer);
+      stopFrame();
+    }
+  };
+}
+
+function transferLocalOfficeFile(file) {
+  const origin = 'http://127.0.0.1:8080';
+  const token = crypto.randomUUID();
+  const blob = nativeExport[file.type][3](file);
+  const popup = openOfficeWindow(origin + '/office/transfer.html#' + token, '_blank');
+  if (!popup) return workspaceAlert('Allow the local editor window to open, or use Export and import the file into the full workspace.');
+  const timer = setTimeout(() => window.removeEventListener('message', ready), 45000);
+  async function ready(event) {
+    if (event.source !== popup || event.origin !== origin || event.data?.token !== token || event.data?.kind !== 'office-transfer-ready') return;
+    clearTimeout(timer);
+    window.removeEventListener('message', ready);
+    let workspace = workspaceStorage.getItem('synchronous.standaloneId');
+    if (!workspace) {
+      workspace = crypto.randomUUID();
+      try { workspaceStorage.setItem('synchronous.standaloneId', workspace); } catch {}
+    }
+    const input = new TextEncoder().encode(JSON.stringify([file.name,file.type,file.content]));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
+    const sourceDigest = Array.from(digest, value => value.toString(16).padStart(2,'0')).join('');
+    popup.postMessage({ token, blob, name: file.name, extension: nativeExport[file.type][1],
+      sourceKey: workspace + '/' + file.id, sourceDigest }, origin);
+  }
+  window.addEventListener('message', ready);
+}
+
+async function openTransferredOfficeFile() {
+  const token = /^#office-transfer=([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+  if (!token || !canRunOffice) return;
+  const key = 'transfer-' + token;
+  try {
+    const offered = await officeStore('readonly', store => store.get(key));
+    if (!offered) throw Error('The transferred file is no longer available.');
+    const file = create(officeExtensions[offered.extension], offered.name);
+    file.officeExtension = offered.extension;
+    const existing = offered.sourceKey && files.find(item => !item.trash && item.officeSource === offered.sourceKey && item.officeSourceDigest === offered.sourceDigest);
+    file.officeSource = offered.sourceKey;
+    file.officeSourceDigest = offered.sourceDigest;
+    const imported = existing || await commitOfficeBlob(file, undefined, offered.bytes ? new Blob([offered.bytes]) : offered.blob);
+    history.replaceState(null, '', location.pathname);
+    await officeStore('readwrite', store => store.delete(key));
+    navigate(types[file.type][1]);
+    openWorkspaceFile(imported);
+  } catch (error) { workspaceAlert(error.message); }
+}

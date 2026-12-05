@@ -1,0 +1,9 @@
+Sifr Dark icons from The Document Foundation's LibreOffice 24.2.5.
+The unmodified images_sifr_dark.zip is distributed under CC BY-SA 3.0.
+
+Copyright Jakub Steiner, Lapo Calamandrei, Hylke Bons, Barbara Muraus,
+Issa Alkurtass, Norah Abanumay and Matthias Freund (2017–2018).
+
+Source artwork: https://github.com/LibreOffice/core/tree/libreoffice-24.2.5.2/icon-themes/sifr
+Package: https://deb.debian.org/debian/pool/main/libr/libreoffice/libreoffice-style-sifr_24.2.5-1~bpo12+1_all.deb
+License: https://creativecommons.org/licenses/by-sa/3.0/

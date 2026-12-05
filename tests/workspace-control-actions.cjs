@@ -1,0 +1,194 @@
+// Exercise the catalog and editing controls using disposable browser storage.
+const assert = require('node:assert/strict');
+const {createServer} = require('node:http');
+const {chromium} = require('playwright');
+const button = (root,name) => root.getByRole('button',{name,exact:true});
+async function catalog(page) {
+  await button(page.locator('#nav'),'Plugins').click();
+  const apps=await page.evaluate(()=>pluginApps.map(({name,group,url})=>({name,group,url})));
+  const rows=page.locator('.plugin-entry');
+  const detail=page.locator('#plugin-detail');
+  for(const [index,app] of apps.entries()){
+    await rows.nth(index).click();
+    assert.equal(await detail.locator('#plugin-detail-title').innerText(),app.name);
+    assert.equal(await detail.getByRole('link',{name:/Open app/}).getAttribute('href'),app.url);
+    const icon=detail.locator('img').first();
+    assert.ok(await icon.evaluate(async img=>{await img.decode();return img.naturalWidth>0;}));
+    await button(detail,'Add to workspace').click();
+    await button(detail,'Remove from Added').waitFor();
+    await page.keyboard.press('Escape');
+  }
+  async function menu(id,option){
+    const details=page.locator(id);
+    await details.locator('summary').click();
+    await button(details,option).click();
+  }
+  await menu('#plugin-filter-menu','Added');
+  assert.equal(await rows.count(),apps.length);
+  for(const group of new Set(apps.map(a=>a.group))){
+    await menu('#plugin-filter-menu',group);
+    assert.deepEqual(await rows.locator('strong').allTextContents(),apps.filter(a=>a.group===group).map(a=>a.name));
+  }
+  await menu('#plugin-filter-menu','Added');
+  for(const [sort,order] of [['Name A–Z',1],['Name Z–A',-1]]){
+    await menu('#plugin-sort-menu',sort);
+    const names=await rows.locator('strong').allTextContents();
+    assert.deepEqual(names,apps.map(a=>a.name).sort((a,b)=>order*a.localeCompare(b)));
+  }
+  await page.reload();
+  await button(page.locator('#nav'),'Plugins').click();
+  await menu('#plugin-filter-menu','Added');
+  assert.equal(await rows.count(),apps.length);
+  for(let i=0;i<apps.length;i++){
+    await rows.first().click();
+    await button(detail,'Remove from Added').click();
+    await page.keyboard.press('Escape');
+  }
+  assert.equal(await rows.count(),0);
+  await menu('#plugin-filter-menu','All apps');
+  assert.equal(await rows.count(),apps.length);
+  console.log('Verified each of '+apps.length+' catalog icons, destinations, add/remove actions, filters and both sort orders.');
+}
+
+async function controls(page){
+  const nav=name=>button(page.locator('#nav'),name).click(),editor=page.locator('#editor');
+  const tool=name=>button(editor,name).click();
+  await nav('Notes');
+  await toolOutside('Grid view');
+  await page.locator('.notes-grid:not(.list)').waitFor();
+  await toolOutside('List view');
+  await page.locator('.notes-grid.list').waitFor();
+  await toolOutside('Team sync notes');
+  const text=editor.getByLabel('Content',{exact:true});await text.fill('Plan ');
+  await tool('Bullet');await tool('Date');
+  assert.match(await text.inputValue(),/Plan • \S/);
+  await tool('Checklist item');await editor.getByLabel('List item',{exact:true}).fill('Review');
+  await tool('Remove checklist item');assert.equal(await editor.getByLabel('List item',{exact:true}).count(),0);
+  await tool('Save');await toolOutside('Back to files');await toolOutside('Team sync notes');
+  assert.match(await text.inputValue(),/Plan • \S/);await toolOutside('Back to files');
+  await nav('Forms');await toolOutside('New form');
+  await page.getByLabel('File name',{exact:true}).fill('Questions');
+  const questions=editor.getByLabel('Question',{exact:true});
+  await questions.first().fill('Alpha');await tool('Add question');await questions.nth(1).fill('Beta');
+  const card=editor.locator('.form-question');
+  await button(card.nth(1),'Duplicate question').click();await questions.nth(2).fill('Gamma');
+  await button(card.nth(2),'Move question up').click();await button(card.first(),'Move question down').click();
+  await button(card.last(),'Remove question').click();
+  await tool('Save');await toolOutside('Back to files');await toolOutside('Questions');
+  assert.deepEqual(await questions.evaluateAll(list=>list.map(q=>q.value)),['Gamma','Alpha']);
+  await tool('Preview questions');await editor.getByText('Gamma',{exact:true}).waitFor();
+  await tool('Edit questions');await questions.first().waitFor();await tool('Responses');await editor.getByText('Responses (0)').waitFor();
+  await toolOutside('Back to files');
+  async function toolOutside(name){await button(page,name).click();}
+}
+async function lightweightEditors(page){
+  const editor=page.locator('#editor');
+  async function open(section,name){
+    await button(page.locator('#nav'),section).click();
+    await button(page,'Actions for '+name).click();
+    await button(page,'Open lightweight editor').click();
+  }
+  await open('Docs','Operating plan');
+  const body=editor.getByRole('textbox',{name:'Document content'});
+  await body.fill('Review formatting');
+  await body.selectText();await body.dispatchEvent('mouseup');
+  const active=command=>body.evaluate((_,name)=>document.queryCommandState(name),command);
+  for(const [label,command] of [['Bold','bold'],['Italic','italic'],['Underline','underline'],['Strikethrough','strikeThrough']]){
+    await button(editor,label).click();
+    assert.ok(await active(command),label+' must apply to the selected text');
+  }
+  await button(editor,'Clear formatting').click();assert.equal(await active('bold'),false);
+  await button(editor,'Undo').click();assert.equal(await active('bold'),true);
+  await button(editor,'Redo').click();assert.equal(await active('bold'),false);
+  await button(page,'Save').click();await button(page,'Back to files').click();
+  await open('Docs','Operating plan');assert.equal(await body.innerText(),'Review formatting');
+  await button(page,'Back to files').click();
+
+  await open('Sheets','Weekly metrics');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
+  const cells=editor.getByRole('table',{name:'Worksheet cells'});
+  await cells.getByLabel('A1',{exact:true}).click();
+  await button(editor,'Copy values').click();
+  await page.waitForFunction(async()=>await navigator.clipboard.readText()==='Metric');
+  await cells.getByLabel('D1',{exact:true}).click();
+  await button(editor,'Paste values').click();
+  await page.waitForFunction(()=>document.querySelector('#editor [aria-label="D1"]').value==='Metric');
+  const lookup=cells.getByLabel('E1',{exact:true});
+  await lookup.fill('=XLOOKUP("Revenue",A2:A4,C2:C4)');
+  await lookup.press('Enter');
+  assert.equal(await lookup.inputValue(),'45100');
+  await cells.getByLabel('F1',{exact:true}).click();await button(editor,'Formulas').click();
+  await button(editor,'XLOOKUP').click();
+  const builder=page.getByRole('dialog',{name:'Insert XLOOKUP'});
+  await builder.getByLabel('Lookup value or cell').fill('Orders');
+  await builder.getByLabel('Lookup range').fill('A2:A4');await builder.getByLabel('Return range').fill('C2:C4');
+  await button(builder,'Insert').click();
+  await button(editor,'Home').click();await button(editor,'Copy values').waitFor();
+  assert.equal(await cells.getByLabel('F1',{exact:true}).inputValue(),'349');
+  await button(page,'Save').click();await button(page,'Back to files').click();
+  await open('Sheets','Weekly metrics');
+  assert.equal(await cells.getByLabel('D1',{exact:true}).inputValue(),'Metric');
+  assert.equal(await lookup.inputValue(),'45100');
+  assert.equal(await cells.getByLabel('F1',{exact:true}).inputValue(),'349');
+  const sheets=editor.getByRole('group',{name:'Worksheets'});
+  await button(sheets,'Add worksheet').click();
+  await sheets.getByRole('button',{name:'Sheet 2',exact:true,pressed:true}).waitFor();
+  await cells.getByLabel('A1',{exact:true}).fill('Second tab');
+  await button(page,'Save').click();await button(page,'Back to files').click();
+  await open('Sheets','Weekly metrics');await button(sheets,'Sheet 2').click();
+  assert.equal(await cells.getByLabel('A1',{exact:true}).inputValue(),'Second tab');
+  await button(sheets,'Sheet 1').click();
+  assert.equal(await cells.getByLabel('A1',{exact:true}).inputValue(),'Metric');
+  await button(page,'Back to files').click();
+  await open('Slides','Weekly review');
+  const font=editor.getByRole('combobox',{name:'Slide font'});
+  const bold=button(editor,'Bold slide text');
+  const thumbnails=editor.locator('.slide-thumbnail');
+  await font.selectOption('Georgia');
+  await button(editor,'Duplicate slide').click();
+  await font.selectOption('Verdana');
+  await bold.click();
+  await thumbnails.nth(0).click();
+  assert.equal(await font.inputValue(),'Georgia');
+  assert.equal(await bold.getAttribute('aria-pressed'),'false');
+  await button(page,'Save').click();await button(page,'Back to files').click();
+  await open('Slides','Weekly review');await thumbnails.nth(1).click();
+  assert.equal(await font.inputValue(),'Verdana');
+  assert.equal(await bold.getAttribute('aria-pressed'),'true');
+  await button(page,'Back to files').click();
+  console.log('Duplicated slides retained independent font and emphasis after saving and reopening.');
+  await open('Drawings','Workflow map');
+  const drawing=editor.locator('.drawing-canvas');
+  const initialCount=await drawing.locator('polyline').count();
+  await drawing.scrollIntoViewIfNeeded();
+  const bounds=await drawing.boundingBox();
+  for(const [tool,pointCount] of [['Line',2],['Rectangle',5],['Ellipse',65],['Pen',6]]){
+    await button(editor,tool).click();
+    await page.mouse.move(bounds.x+60,bounds.y+45);
+    await page.mouse.down();await page.mouse.move(bounds.x+140,bounds.y+100,{steps:4});await page.mouse.up();
+    const count=await drawing.locator('polyline').last().evaluate(line=>line.points.numberOfItems);
+    assert.equal(count,pointCount,tool+' stroke geometry');
+  }
+  await button(editor,'Undo drawing').click();assert.equal(await drawing.locator('polyline').count(),initialCount+3);
+  await button(editor,'Redo drawing').click();await button(page,'Save').click();await button(page,'Back to files').click();
+  await open('Drawings','Workflow map');assert.equal(await drawing.locator('polyline').count(),initialCount+4);
+  await button(page,'Back to files').click();
+  console.log('Lightweight Drawings verified four stroke tools, Undo, Redo and saved strokes after reopening.');
+  await page.getByRole('link',{name:'Synchronous',exact:true}).click();
+  assert.equal(await page.locator('#crumb').textContent(),'Home');
+  console.log('Lightweight Docs applied and cleared four text formats, reversed and repeated the edit. Sheets copied and pasted through the browser clipboard and retained the new cell after reopening.');
+}
+(async()=>{
+  const {createWorkspaceHandler}=await import('../server.mjs');
+  const server=createServer(createWorkspaceHandler({apiKey:'',models:[]}));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  let browser;
+  try{
+    browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
+    const page=await browser.newPage({viewport:{width:1366,height:850}});
+    await page.route('https://**/*',r=>r.abort());
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.goto('http://127.0.0.1:'+server.address().port);
+    await catalog(page);await controls(page);await lightweightEditors(page);assert.deepEqual(errors,[]);
+  }finally{await browser?.close();server.closeAllConnections();server.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

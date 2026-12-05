@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Meeting · Synchronous</title><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="workspace-dialog.css"><script src="workspace-dialog.js" defer></script>
+<script src="call-recorder.js" defer></script><script src="call.js" defer></script></head>
+<body><main>
+<header><span>Synchronous</span><span id="record-indicator" hidden role="status">Recording</span><button id="invite">Copy invite link</button></header>
+<section id="lobby"><div id="preview" class="tile"><video id="local-video" muted autoplay playsinline></video><span class="initial">You</span></div>
+<form id="join"><h1>Join meeting</h1><label>Your name<input id="name" maxlength="80" autocomplete="given-name" required></label><button class="primary">Join now</button></form></section>
+<section id="stage" hidden><div id="tiles"></div><aside id="side" hidden><h2 id="side-title"></h2><ul id="people"></ul><div id="chat" hidden><ol id="messages" aria-live="polite"></ol><form id="write"><label>Message<input id="message" maxlength="4000" autocomplete="off"></label><button>Send</button></form></div></aside></section>
+<footer><div id="media-controls"></div><div id="room-controls" hidden></div></footer>
+<details id="devices"><summary>Device settings</summary><label>Camera<select id="cameras"><option value="">System default</option></select></label><label>Microphone<select id="mics"><option value="">System default</option></select></label></details>
+<div id="downloads"></div>
+<p id="status" role="status"></p></main></body></html>

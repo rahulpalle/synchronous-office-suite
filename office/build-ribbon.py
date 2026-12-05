@@ -1,0 +1,166 @@
+"""Extract button labels and icons from the exact office build installed alongside the app."""
+import base64
+import io
+import json
+import re
+import sys
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+directory = Path(__file__).parent / 'runtime'
+metadata = json.loads((directory / 'soffice.data.js.metadata').read_text())
+data = sys.stdin.buffer.read()
+if len(data) != metadata['remote_package_size']:
+    raise ValueError('Incorrect engine data length')
+entries = {entry['filename']: entry for entry in metadata['files']}
+
+def asset(name):
+    entry = entries['/instdir/share/' + name]
+    return data[entry['start']:entry['end']]
+
+def property_value(node, name):
+    return node.findtext('property[@name="' + name + '"]') or ''
+
+ns = '{http://openoffice.org/2001/registry}'
+labels = {}
+targets = {}
+palette_files = {}
+for path in ['main', 'writer', 'calc', 'impress', 'draw']:
+    root = ET.fromstring(asset('registry/' + path + '.xcd'))
+    for node in root.iter('node'):
+        command = node.get(ns + 'name', '')
+        props = {p.get(ns + 'name'): p.findtext('value') for p in node.findall('prop')}
+        controller = props.get('Controller') or ''
+        resource = props.get('Value') or ''
+        if controller.endswith(('SubToolBarController', 'ToolbarAsMenuController')):
+            palette_files[props['Command']] = 'toolbar/' + resource.split(';')[0]
+        elif controller.endswith('GenericPopupToolbarController') and resource.endswith('Menu'):
+            palette_files[props['Command']] = 'popupmenu/' + resource[5:-4].lower()
+        if not command.startswith('.uno:'):
+            continue
+        if (props.get('TargetURL') or '').startswith('.uno:'):
+            targets[command] = props['TargetURL']
+        label = props.get('TooltipLabel') or props.get('Label') or props.get('ContextLabel')
+        if label and '%' not in label:
+            labels.setdefault(command, label.replace('~', '').replace('...', '…'))
+
+icons = zipfile.ZipFile(io.BytesIO(asset('config/images_colibre.zip')))
+links = dict(line.split() for line in icons.read('links.txt').decode().splitlines() if len(line.split()) == 2)
+available = set(icons.namelist())
+tools = {}
+def register(command):
+    if command in tools:
+        return True
+    label = labels.get(command)
+    if not label:
+        return False
+    token = command[5:].lower()
+    icon = None
+    for size in ['cmd/lc_', 'cmd/sc_']:
+        path = size + token + '.png'
+        path = links.get(path, path)
+        if path in available:
+            icon = base64.b64encode(icons.read(path)).decode('ascii')
+            break
+    # These are native popup controllers; the separate command takes the chosen value.
+    target = command.removesuffix('Floater') if command in {
+        '.uno:ExtrusionDirectionFloater', '.uno:ExtrusionDepthFloater',
+        '.uno:FontworkAlignmentFloater', '.uno:FontworkCharacterSpacingFloater'
+    } else targets.get(command, command)
+    tools[command] = [label, icon, target]
+    return True
+
+# Controls that take a value from a native combobox or launch a virtual file picker
+# keep their native UI. File transfers have their own workspace actions.
+excluded = {'CharFontName', 'FontHeight', 'FontColor', 'Color', 'CharBackColor', 'FillColor',
+            'XLineColor', 'XLineStyle', 'LineWidth', 'LineEndStyle', 'FillStyle', 'NumberFormatType',
+            'SetBorderStyle', 'Spacing', 'StyleApply', 'InsertAVMedia', 'InsertObject',
+            'ImportFromFile', 'ImportSlideFromFile', 'PhotoAlbumDialog', 'InsertExternalDataSource',
+            'DataStreams', 'ManageXMLSource', 'DataProvider', 'Open', 'Save', 'SaveAs', 'NewDoc',
+            'AddDirect', 'OpenRemote', 'RunMacro', 'MacroDialog', 'BasicIDEAppear'}
+modules = {}
+palettes = {}
+for name in ['swriter', 'scalc', 'simpress', 'sdraw']:
+    notebook = ET.fromstring(asset('config/soffice.cfg/modules/' + name + '/ui/notebookbar.ui'))
+    control = notebook.find('.//object[@class="sfxlo-NotebookbarTabControl"]')
+    tabs = {}
+    for page in control.findall('child/object'):
+        title = page.get('id', '').removesuffix(' Tab')
+        if page.get('class') == 'GtkLabel' or title in ['File', 'Extension', 'Tools']:
+            continue
+        commands = []
+        for obj in page.iter('object'):
+            command = property_value(obj, 'action_name')
+            if obj.get('class') not in ['GtkToolButton', 'GtkToggleToolButton']:
+                continue
+            if not re.fullmatch(r'\.uno:[A-Za-z0-9_.]+', command) or command[5:] in excluded:
+                continue
+            # These notebookbar widgets show a style gallery or list-format picker.
+            # In the compact ribbon open the engine's full styles or numbering UI.
+            command = {'.uno:StylesPreview': '.uno:DesignerDialog',
+                       '.uno:SetOutline': '.uno:OutlineBullet'}.get(command, command)
+            # These split controls require a native border preset and selection.
+            # Open the full border editor for the selected table, image or object.
+            if command in ('.uno:LineStyle', '.uno:FrameLineColor'):
+                command = '.uno:TableDialog' if title == 'Table' else '.uno:BorderDialog'
+            if command not in commands and register(command):
+                commands.append(command)
+        if commands:
+            tabs[title] = commands
+    # These native commands live in the menu and side panels in the classic layout.
+    extras = {}
+    if name == 'sdraw':
+        extras['Insert'] = ['BasicShapes', 'SymbolShapes', 'ArrowShapes', 'FlowChartShapes', 'CalloutShapes', 'StarShapes']
+        extras['Draw'] = ['SelectObject', 'Line', 'Rect', 'Ellipse', 'Text', 'LineArrowEnd', 'Connector',
+                          'Freeline', 'Polygon', 'Bezier_Unfilled', 'FontworkGalleryFloater', 'InsertLayer', 'ModifyLayer']
+        extras['Arrange'] = ['ObjectAlignLeft', 'AlignCenter', 'ObjectAlignRight', 'AlignUp', 'AlignMiddle',
+                             'AlignDown', 'DistributeSelection', 'BringToFront', 'Forward', 'Backward',
+                             'SendToBack', 'FormatGroup', 'FormatUngroup', 'MirrorHorz', 'MirrorVert',
+                             'TransformDialog', 'RotateAll', 'Combine', 'Dismantle']
+    if name == 'scalc':
+        extras['Formulas'] = ['FunctionDialog', 'AutoSum', 'DefineName', 'AddName', 'Calculate',
+                              'CalculateHard', 'DetectiveAddPred', 'DetectiveAddSucc', 'DetectiveDelAll', 'ToggleFormula']
+    if name == 'simpress':
+        extras['Home'] = ['InsertSlide','DuplicateSlide','DeleteSlide','PresentationLayout','LeftPaneImpress',
+                          'SlideMasterPage','PresentationCurrentSlide']
+        extras['Transitions'] = ['SlideChangeWindow', 'PresentationCurrentSlide']
+        extras['Animations'] = ['CustomAnimation', 'AnimationEffects', 'PresentationCurrentSlide']
+        if register('.uno:LeftPaneImpress'):
+            tabs.setdefault('View', []).insert(0, '.uno:LeftPaneImpress')
+    extras.setdefault('View', []).append('Print')
+    if name == 'swriter':
+        extras['Form'] = ['InsertContentControl', 'InsertPlainTextContentControl', 'InsertCheckboxContentControl',
+                          'InsertDropdownContentControl', 'InsertComboBoxContentControl', 'InsertDateContentControl',
+                          'InsertPictureContentControl', 'ContentControlProperties']
+    if name == 'scalc':
+        extras['Form'] = ['Validation']
+    if name in ('swriter','scalc') and '.uno:Copy' in tabs['Home'] and register('.uno:Paste') and '.uno:Paste' not in tabs['Home']:
+        tabs['Home'].insert(tabs['Home'].index('.uno:Copy') + 1, '.uno:Paste')
+    extras['Home'] = ['Undo', 'Redo'] + extras.get('Home', [])
+    for tab, commands in extras.items():
+        tabs[tab] = list(dict.fromkeys(tabs.get(tab, []) + ['.uno:' + cmd for cmd in commands if register('.uno:' + cmd)]))
+    modules[name] = tabs
+    palettes[name] = {}
+    group_commands = {cmd for group in tabs.values() for cmd in group}
+    if name == 'sdraw':
+        group_commands.add('.uno:ConnectorToolbox')  # Also pinned to the Home ribbon.
+    for group, filename in palette_files.items():
+        path = f'config/soffice.cfg/modules/{name}/{filename}.xml'
+        if group not in group_commands:
+            continue
+        if '/instdir/share/' + path not in entries:
+            continue
+        choices = []
+        for item in ET.fromstring(asset(path)):
+            cmd = item.get('{http://www.w3.org/1999/xlink}href') or item.get('{http://openoffice.org/2001/menu}id', '')
+            if cmd.startswith('.uno:') and cmd not in choices and register(cmd):
+                choices.append(cmd)
+        if choices:
+            palettes[name][group] = choices
+
+out = directory / 'ribbon.json'
+temporary = out.with_suffix('.tmp')
+temporary.write_text(json.dumps({'modules': modules, 'commands': tools, 'palettes': palettes}, separators=(',', ':')))
+temporary.replace(out)
+print(f'Installed native command catalog with {len(tools)} labeled commands.')

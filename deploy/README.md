@@ -1,0 +1,84 @@
+# Synchronous hosted beta
+
+The hosted workspace signs users in, stores account data on the server and opens Office files in a shared Collabora session. The standalone browser workspace started by `npm start` uses a separate storage and editor engine. Existing browser users can export a workspace backup under Settings and restore it after signing in.
+
+## Deploy on a Linux host
+
+Use a Linux host with Docker Engine, Docker Compose v2, a persistent disk and a publicly routable address. Point the workspace, editor and TURN DNS records to that address. The editor must resolve and reach the workspace HTTPS hostname from its container. Allow inbound TCP 80 and 443, TCP and UDP 3478 and UDP 49160–49200. HTTP/3 also uses UDP 443. Keep application port 8090 and editor port 9980 on the private container network. Use distinct hostnames for the editor and workspace.
+
+From the repository root:
+
+```sh
+cd deploy
+umask 077
+cp .env.example .env
+openssl rand -hex 32
+```
+
+Set the three hostnames, the public IP and the generated TURN secret in `.env`. If the host is behind one-to-one NAT, set the coturn external mapping in the form `public-ip/private-ip` for its actual relay interface. Relay allocations on private destination networks are denied. The supplied relay offers TURN over UDP and TCP on 3478. Networks requiring TURN over TLS on 443 need a separately configured TLS relay.
+
+```sh
+docker compose --env-file .env config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+The proxy obtains public certificates and forwards editor WebSockets. The workspace runs as an unprivileged user with a read-only root filesystem. Its named data volume holds accounts, sessions, file revisions and published shares. Use a single application replica and a single editor instance for this configuration. Set `OFFICE_IMAGE` to a compatible supported Collabora release if required. The pinned test build is Collabora Online Development Edition. Collabora describes CODE as a rolling release without a production SLA. [Collabora editions](https://www.collaboraonline.com/faqs/)
+
+Compose builds the black editor surfaces, dialog colors and Writer page outline into the editor image. When changing `OFFICE_IMAGE`, rebuild the image and run the hosted Office test with `SYNCHRONOUS_WRITER_PAGE_THEME=1` to check the page edges and collaborative editing.
+
+Monitor `https://<workspace-host>/healthz` for the database and `/readyz` for editor discovery. Monitor free disk, container restarts, memory, certificate expiry and elapsed time since the last successful off-host backup. Readiness can cache successful discovery for five minutes. Use a two-account document edit to exercise the WebSocket and WOPI path after upgrades.
+
+## Accounts and documents
+
+```sh
+docker compose exec -T workspace node beta/server.mjs invite tester@example.com
+docker compose exec -T workspace node beta/server.mjs recover tester@example.com
+```
+
+The first command prints an invitation bound to that address and valid for 48 hours. Deliver the link privately to its intended recipient. The second command issues a 30-minute, single-use password reset. Verify the person's identity before delivering a reset. Completing it invalidates their application sessions and editor access tokens. Store these links like credentials. Users can sign out through Settings.
+
+For live editing, open a Doc, Sheet, Slide or Drawing, choose **Manage document editors**, grant access to an existing beta account and share the displayed link. The recipient can also find it under the corresponding app in the sidebar. The owner retains revision history. A file menu's **Share…** action publishes a separate review copy with its own permissions. Removing someone from the editor list revokes workspace access and WOPI tokens. Removing an editor starts a fresh live session from the saved revision for the remaining editors. The old room loses access to all future reads and writes. Copies already downloaded remain with their recipients.
+
+The server accepts native files up to 32 MiB and stores up to 512 MiB of file versions per account. The workspace metadata limit is 16 MiB per account. Published review copies have separate size limits. Browser recovery archives and administrator backups contain private user content.
+
+## Connected accounts and AI
+
+Set the optional Google and Microsoft client variables in the deployment environment before offering cloud mail, files, events or OneNote. Use the HTTPS workspace host as the base for these redirect paths.
+
+| Provider | Redirect paths |
+| --- | --- |
+| Google | `/api/accounts/gmail/callback`, `/api/accounts/drive/callback`, `/api/calendars/google/callback` |
+| Microsoft | `/api/accounts/outlook/callback`, `/api/accounts/onedrive/callback`, `/api/calendars/microsoft/callback`, `/api/onenote/callback` |
+
+Enable the requested Google APIs and obtain provider consent for the intended testers. Set a separate 32-byte hex key in `SYNCHRONOUS_PROVIDER_KEY` to store each account’s provider grants encrypted and renew them after restarts. Generate it with `openssl rand -hex 32` and retain it in your secret store for recovery. Without this key, users reconnect after the service restarts. Disconnecting removes the stored grant. Users can also revoke consent at their provider. To offer a cloud assistant, set `OPENAI_API_KEY` and an explicit comma-separated `SYNCHRONOUS_MODELS` allowlist. Test with a disposable tenant, a consenting recipient and a test document. Keep actual keys in the host's secret store or the restricted environment file.
+
+## Back up and recover
+
+Close active editing sessions before a maintenance window so the engine can write outstanding changes. With sufficient free space on a private backup disk, run:
+
+```sh
+./backup.sh /absolute/private/backup/workspace.tgz
+```
+
+The script stops the workspace briefly, captures the complete data volume, then starts the service again. It refuses to overwrite a backup. Encrypt the result and keep a copy off-host. Schedule it according to the beta's agreed recovery window. The archive includes account hashes, session records and sharing keys. Limit access accordingly.
+
+On a fresh deployment, configure the same origin, build the workspace image and restore into an empty workspace data volume:
+
+```sh
+docker compose build workspace
+./restore.sh /absolute/private/backup/workspace.tgz
+docker compose up -d
+```
+
+Restoration verifies SQLite integrity in a staging directory. A failed validation leaves the empty volume available for a retry. It refuses an occupied data directory. Protect the TLS certificate volume and deployment secrets separately. A restored backup includes access grants as of its timestamp. Revoke sessions and shares that changed after the recovery point before reopening access.
+
+## Release checks
+
+`npm run test:hosted` checks account isolation, invitation redemption, session invalidation, concurrent metadata writes, ACLs, persistence after restart and TURN credential issuance. Use Node 22.13 or later. The pinned workspace image supplies Node 24.
+
+`npm run test:hosted-office` uses Chromium, Python 3, real temporary accounts and a separate Collabora test server. Set `BETA_TEST_EDITOR_ORIGIN` to the editor's browser-accessible URL, `BETA_TEST_WOPI_ORIGIN` to the address it can reach on the test host, and `BETA_TEST_PORT` if using a port other than 19285. Configure that WOPI host in the editor allowlist. `CHROME_PATH` optionally selects an installed Chromium executable. Set `BETA_TEST_BROWSER=webkit` to run the same checks with the Playwright WebKit browser. `npm run test:turn` uses test TURN service credentials and forces two browser contexts through the relay.
+
+After deploying, set `BETA_QA_EMAIL` and `BETA_QA_INVITE` for a new disposable account on the target domain and run `npm run test:deployed`. The test redeems the invitation, edits a document through the proxy, verifies the downloaded DOCX and checks a recalculated XLOOKUP in a downloaded XLSX. To test collaboration on the same deployment, also set `BETA_QA_PEER_EMAIL` and `BETA_QA_PEER_INVITE` for a second disposable account. The test grants that account edit access and checks that both people’s contributions appear in its export. It uses the system’s normal DNS and certificate validation by default.
+
+Before external invitations, use the actual beta domains and two separate networks to verify sign-in, a shared DOCX edit, XLSX recalculation and save, meeting media and screen sharing. Check the target host's backup and restoration, real provider consent for any enabled integrations and actual phone browsers offered to testers.

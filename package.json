@@ -1,0 +1,28 @@
+{
+  "name": "synchronous-workspace",
+  "private": true,
+  "scripts": {
+    "office:install": "node office/install.mjs",
+    "prestart": "npm run office:install",
+    "start": "node server.mjs",
+    "pretest": "npm run office:install",
+    "test:autosave": "node tests/autosave.cjs",
+    "test:office-bars": "node tests/docs-sheets-toolbar.cjs",
+    "test:office-gallery": "node tests/office-gallery.cjs",
+    "test:webkit": "node tests/webkit-pilot.cjs",
+    "test": "node tests/beta-smoke.cjs && node tests/file-library.cjs && npm run test:autosave && node tests/charts-chats.cjs && node tests/calendar-workspace.cjs && node tests/shared-workspace.cjs && node tests/workspace-recovery.cjs && node tests/meeting-notes.cjs && node tests/calendar-providers.cjs && node tests/connected-apps.cjs && node tests/office-workspace.cjs && node tests/office-insertion.cjs && node tests/office-commands.cjs && npm run test:office-bars && node tests/slides-drawings-clipboard.cjs && node tests/office-file-actions.cjs && node tests/office-shape-controls.cjs && node tests/sheet-validation.cjs && node tests/sheet-lookups.cjs && node tests/workspace-control-actions.cjs && npm run test:hosted",
+    "beta:start": "node beta/server.mjs",
+    "beta:invite": "node beta/server.mjs invite",
+    "test:hosted": "node --test tests/hosted-beta.mjs",
+    "test:hosted-office": "node tests/hosted-office.cjs",
+    "test:turn": "node tests/turn-relay.cjs",
+    "beta:recover": "node beta/server.mjs recover",
+    "test:deployed": "node tests/deployed-beta.cjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

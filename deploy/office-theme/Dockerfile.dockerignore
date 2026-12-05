@@ -1,0 +1,8 @@
+**
+!deploy/
+!deploy/office-theme/
+!deploy/office-theme/**
+!vendor/
+!vendor/fonts/
+!vendor/fonts/instrument-sans.ttf
+!vendor/fonts/OFL.txt

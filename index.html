@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synchronous — Workspace</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6'/%3E%3Ctext x='7' y='25' font-size='25' font-family='sans-serif' font-weight='700' fill='white'%3ES%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="workspace-dialog.css"><script src="workspace-dialog.js" defer></script>
+<script src="account-storage.js" defer></script>
+<script src="csv.js" defer></script>
+<script src="workspace.js" defer></script>
+<script src="notes.js" defer></script>
+<script src="meetings.js" defer></script>
+<script src="form-questions.js" defer></script>
+<script src="forms.js" defer></script>
+<script src="office-editors.js" defer></script>
+<script src="office-export.js" defer></script>
+<script src="vendor/plugin-icons.js" defer></script>
+<script src="plugins.js" defer></script>
+<script src="vendor/calendar/fullcalendar-6.1.19.js" defer></script>
+<script src="vendor/calendar/ical-2.2.1.js" defer></script>
+<script src="connected-calendars.js" defer></script>
+<script src="cloud-workspace.js" defer></script>
+<script src="calendar.js" defer></script>
+<script src="assistant.js" defer></script>
+<script src="native-office.js" defer></script>
+<script src="recovery.js" defer></script>
+<script src="office-package.js" defer></script>
+<script src="sharing.js" defer></script>
+<link rel="stylesheet" href="charts.css">
+<script src="chart-data.js" defer></script>
+<script src="charts.js" defer></script>
+<script src="share-activity.js" defer></script>
+<script src="chats.js" defer></script>
+<script src="projects.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="sidebar-heading"><a class="brand" id="brand" href="./index.html">Synchronous</a><button class="icon-button" id="sidebar-toggle" aria-label="Collapse sidebar" aria-controls="nav" aria-expanded="true"></button></div>
+  <div class="new-wrap"><button class="new" id="new" aria-expanded="false">New</button><div id="new-menu" class="menu" hidden></div></div>
+  <nav id="nav" aria-label="Workspace views"></nav>
+  <div class="sidebar-footer"><span class="status-dot"></span> Saved on this browser</div>
+</aside>
+<main>
+  <header class="topbar">
+    <div id="file-path" aria-label="File path" hidden></div>
+    <span class="breadcrumb" id="workspace-path">Workspace <span> / </span> <strong id="crumb">Home</strong></span>
+    <label class="search" id="search-box" hidden><input id="search" type="search" placeholder="Search workspace…" aria-label="Search workspace"></label>
+    <div class="top-actions" role="group" aria-label="Workspace tools">
+      <button class="icon-button" id="search-toggle" aria-label="Search workspace" aria-controls="search-box" aria-expanded="false" title="Search workspace (/)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+      </button>
+      <button class="icon-button" id="settings" aria-label="Workspace settings" title="Workspace settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.5 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.7v2.2l1.8 1.7-2 3.4-2.3-1.1-2 .9L14 21h-4l-.5-2.5-2-.9-2.3 1.1-2-3.4L5 13.6v-2.2L3.2 9.7l2-3.4 2.3 1.1 2-.9L10 3Z" transform="translate(0 -.5)"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+      <button class="icon-button" id="assistant" aria-controls="assistant-panel" aria-expanded="false" aria-label="Workspace assistant" title="Workspace assistant">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3c0 5-2 7-7 7 5 0 7 2 7 7 0-5 2-7 7-7-5 0-7-2-7-7Z"/><path d="M19 14v6m-3-3h6"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="content" id="workspace-content">
+    <input id="csv" type="file" accept=".csv,text/csv" hidden>
+    <section id="home-grid" class="home-grid" aria-label="Workspace overview" hidden></section>
+    <div id="folders" class="folders"></div>
+    <section class="file-section" id="file-section" aria-label="Files">
+      <div class="table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col"><button id="sort" class="flat">Last updated ↓</button></th><th scope="col"><span class="sr-only">File actions</span></th></tr></thead><tbody id="files"></tbody></table></div>
+      <div id="file-grid" class="library-grid" hidden></div>
+      <p id="empty" hidden>No files found.</p><p class="count" id="count" aria-live="polite"></p>
+    </section>
+    <section class="file-section" id="connector" aria-label="Workspace app" hidden>
+      <div id="local-workspace"></div>
+    </section>
+    <section id="plugin-catalog" aria-label="App catalog" hidden>
+      <div class="catalog-toolbar">
+        <label class="catalog-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+          <span class="sr-only">Search apps</span><input id="plugin-search" type="search" placeholder="Search apps">
+        </label>
+        <details class="catalog-options" id="plugin-filter-menu">
+          <summary class="icon-button" aria-label="Filter apps" title="Filter apps">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg>
+          </summary>
+          <div class="catalog-popover" id="plugin-filters" aria-label="Filter apps"></div>
+        </details>
+        <details class="catalog-options" id="plugin-sort-menu">
+          <summary class="icon-button" aria-label="Sort apps" title="Sort apps">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16m-4-4 4 4 4-4m3-11h5m-5 5h4m-4 5h3"/></svg>
+          </summary>
+          <div class="catalog-popover" id="plugin-sorts" aria-label="Sort apps"></div>
+        </details>
+      </div>
+      <div id="plugin-results"></div>
+    </section>
+  </div>
+  <section id="editor" class="editor-workspace" aria-label="File editor" hidden><div id="editor-body"></div></section>
+</main>
+<dialog id="presentation"><div id="presentation-slide"></div><div id="presentation-controls" class="actions"></div></dialog>
+<aside id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title" hidden>
+  <header class="assistant-header"><strong id="assistant-title">Assistant</strong><button class="icon-button" id="assistant-new" aria-label="New assistant conversation" title="New assistant conversation"></button><button class="icon-button" id="assistant-close" aria-label="Close assistant" title="Close assistant"></button></header>
+  <div class="assistant-context-bar">
+    <span id="assistant-context"></span>
+    <label><input id="assistant-use-context" type="checkbox" checked> Include context</label>
+  </div>
+  <div id="assistant-thread" class="assistant-thread" role="log" aria-label="Conversation"></div>
+  <div id="assistant-tools" class="assistant-tools"></div>
+  <form id="assistant-form" class="assistant-composer">
+    <div id="assistant-attachments" class="assistant-attachments"></div>
+    <textarea id="assistant-prompt" aria-label="Message" placeholder="Ask about this workspace…" rows="3" required></textarea>
+    <p id="assistant-status" role="status"></p>
+    <div class="assistant-composer-actions">
+      <details id="assistant-add" class="catalog-options">
+        <summary id="assistant-add-icon" class="icon-button" aria-label="Add context" title="Add context"></summary>
+        <div class="assistant-add-menu">
+          <button id="assistant-upload" type="button">Upload a text file</button>
+          <button id="assistant-attach" type="button">Attach workspace file</button>
+        </div>
+      </details>
+      <input id="assistant-file" type="file" accept=".txt,.md,.csv,.json,.tsv,.log" multiple hidden>
+      <label class="sr-only" for="assistant-model">Model</label>
+      <select id="assistant-model"><option value="local">Local tools</option></select>
+      <button id="assistant-mic" type="button" class="icon-button" aria-label="Start dictation" title="Start dictation"></button>
+      <button id="assistant-send" type="submit" class="icon-button primary" aria-label="Send message" title="Send message"></button>
+    </div>
+  </form>
+</aside>
+<dialog id="assistant-attach-dialog">
+  <form method="dialog" class="dialog-top"><strong>Attach workspace file</strong><button aria-label="Close file picker">×</button></form>
+  <div id="assistant-files" class="dialog-content"></div>
+</dialog>
+<dialog id="plugin-detail" aria-labelledby="plugin-detail-title">
+  <form class="dialog-top" method="dialog"><strong id="plugin-detail-title">App details</strong><button aria-label="Close app details">×</button></form>
+  <div id="plugin-detail-body" class="dialog-content"></div>
+</dialog>
+<dialog id="file-action-dialog"><form class="dialog-top" method="dialog"><strong id="file-action-title"></strong><button aria-label="Close">×</button></form><div id="file-action-body" class="dialog-content"></div></dialog>
+<div id="file-menu" class="menu file-menu" popover aria-label="File actions"></div>
+<dialog id="settings-dialog">
+  <form method="dialog" class="dialog-top"><strong>Workspace settings</strong><button aria-label="Close settings">×</button></form>
+  <div class="dialog-content"><label class="setting"><input type="checkbox" id="compact"> Compact file rows</label>
+    <label class="setting" id="office-autosave-setting"><input type="checkbox" id="office-autosave"> Automatically save workspace edits</label>
+    <section class="backup-settings" aria-label="Workspace backup"><h3>Workspace backup</h3>
+      <div class="actions"><button type="button" id="backup-export">Download backup</button><button type="button" id="backup-import">Restore backup…</button></div>
+      <input type="file" accept=".syncbackup" id="backup-picker" hidden><p id="backup-status" role="status"></p>
+      <button type="button" id="backup-confirm" hidden>Restore as copies</button></section></div>
+</dialog>
+</body>
+</html>

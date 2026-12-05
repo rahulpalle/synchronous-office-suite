@@ -1,0 +1,214 @@
+// Run with Playwright installed and a Chromium browser available.
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { chromium } = require('playwright');
+
+async function verifyWorkspace(browser, url, width, signIn) {
+  const context = await browser.newContext({ viewport: { width, height: 850 } });
+  try {
+    await context.route('https://**/*', route => route.abort());
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    if(signIn)await signIn(page);else await page.goto(url);
+    const button = (name, parent = page) => parent.getByRole('button', { name, exact: true });
+    const editor = page.locator('#editor');
+    const navigate = name => page.locator('#nav').getByRole('button', { name, exact: true }).click();
+
+    const toggle=page.locator('#sidebar-toggle');
+    assert.equal(await toggle.getAttribute('aria-expanded'),String(width>760));
+    async function checkSidebar(expanded){
+      const layout=await page.evaluate(()=>{
+        const box=selector=>document.querySelector(selector).getBoundingClientRect();
+        const center=selector=>{const b=box(selector);return b.top+b.height/2;};
+        const wordmark=document.createRange();wordmark.selectNodeContents(document.querySelector('#brand'));
+        return {
+          brand:wordmark.getBoundingClientRect().left,icon:box('#new svg').left,
+          navIcons:Array.from(document.querySelectorAll('#nav button svg'),i=>i.getBoundingClientRect().left),
+          centerlines:['#sidebar-toggle','#search-toggle','#settings','#assistant'].map(center),
+          brandCenter:center('#brand')
+        };
+      });
+      assert.ok(layout.navIcons.every(left=>Math.abs(left-layout.icon)<=1),'Sidebar icons should share a left edge');
+      const centers=expanded?[...layout.centerlines,layout.brandCenter]:layout.centerlines;
+      assert.ok(Math.max(...centers)-Math.min(...centers)<=1,'Header controls should share a centerline: '+centers);
+      if(expanded)assert.ok(Math.abs(layout.brand-layout.icon)<=1,'Wordmark and sidebar icons should share a left edge: '+[layout.brand,layout.icon]);
+    }
+    await checkSidebar(width>760);
+    await toggle.click();await checkSidebar(width<=760);await toggle.click();
+    const pages = await page.locator('#nav button[data-view]').evaluateAll(nodes => nodes.map(node => node.title));
+    for (const name of pages) {
+      await navigate(name);
+      assert.equal(await page.locator('#crumb').innerText(), name);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, name);
+      const unnamed = await page.getByRole('button',{name:'',exact:true})
+        .evaluateAll(buttons=>buttons.map(button=>button.outerHTML.slice(0,180)));
+      assert.deepEqual(unnamed,[],name+' has a button without an accessible name');
+      const appearance=await page.evaluate(()=>{
+        const root=getComputedStyle(document.documentElement);
+        const inconsistent=[...document.querySelectorAll('button,input,textarea,select')].filter(el=>
+          el.getClientRects().length && !getComputedStyle(el).fontFamily.includes('Instrument Sans'));
+        return {background:root.backgroundColor,controls:inconsistent.map(el=>el.ariaLabel || el.title || el.tagName)};
+      });
+      assert.deepEqual(appearance,{background:'rgb(0, 0, 0)',controls:[]},name+' workspace theme');
+    }
+
+    assert.equal(await page.locator('.home-panel').count(),13);
+    await navigate('Plugins');
+    const marks = await page.evaluate(() => Promise.all(pluginApps.map(async app => {
+      const img = pluginIcon(app).querySelector('img');
+      img.loading = 'eager';
+      await img.decode();
+      if (!img.naturalWidth || !img.src.startsWith('data:image/')) throw Error('Missing local icon for ' + app.name);
+      return img.src;
+    })));
+    assert.equal(new Set(marks).size, marks.length, 'Every catalog app has a distinct mark');
+    await page.getByRole('searchbox',{name:'Search apps'}).fill('Figma');
+    await page.locator('#plugin-results button').first().click();
+    await button('Add to workspace').click();
+    await button('Remove from Added').waitFor();
+    await page.keyboard.press('Escape');
+
+    const record = page.locator('#file-action-dialog');
+    await navigate('Meetings');
+    await button('Schedule meeting').click();
+    await record.getByLabel('Title',{exact:true}).fill('Pilot review');
+    await record.getByLabel('Start',{exact:true}).fill('2031-09-18T11:00');
+    await record.getByLabel('Notes',{exact:true}).fill('Review the export.');
+    await button('Save',record).click();
+    await navigate('Scheduled');
+    await page.getByRole('button',{name:/Pilot review/}).click();
+    await button('Draft follow-up',record).click();
+    await record.getByLabel('To',{exact:true}).fill('pilot@example.test');
+    await button('Save',record).click();
+    for (const view of ['Drafts','Email']) {
+      await navigate(view);
+      await page.getByRole('searchbox',{name:'Search drafts'}).fill('Pilot review');
+      await page.getByRole('button',{name:/Follow-up · Pilot review/}).click();
+      assert.match(await record.getByLabel('Message',{exact:true}).inputValue(),/Review the export/);
+      await button('Close draft',record).click();
+    }
+
+    for (const [view,type] of [['Project','project'],['Folders','folder']]) {
+      await navigate(view);
+      await button('New '+type).click();
+      await page.getByRole('textbox',{name:'File name',exact:true}).fill('Pilot '+type);
+      await button('Save',editor).click();
+      await navigate(view);
+      await button('Pilot '+type).click();
+      await page.getByRole('button',{name:/Back to Home/}).waitFor();
+    }
+    await navigate('Notes');
+    await button('Actions for Team sync notes').click();
+    await button('Move to folder',page.locator('#file-menu')).click();
+    await record.locator('select').selectOption({label:'Pilot folder'});
+    await button('Move',record).click();
+    await navigate('Folders'); await button('Pilot folder').click();
+    await button('Team sync notes').click();
+    await editor.getByLabel('Content',{exact:true}).fill('Launch checklist');
+    await button('Checklist item',editor).click();
+    await button('Save',editor).click();
+    await button('Back to files').click();
+    await navigate('Recent'); await button('Team sync notes').waitFor();
+    await button('Actions for Team sync notes').click();
+    await button('Add to Starred',page.locator('#file-menu')).click();
+    await navigate('Starred'); await button('Team sync notes').waitFor();
+    await navigate('Chats'); await button('New chat').click();
+    await editor.getByLabel('Message',{exact:true}).fill('Ship the revised presentation');
+    await button('Post message',editor).click();
+    await button('Back to files').click();
+    await button('Untitled chat').click();
+    assert.match(await editor.locator('.chat-messages').innerText(),/revised presentation/);
+    await button('Back to files').click();
+    if(!signIn){
+    await navigate('Docs');
+    await button('Actions for Operating plan').click();
+    await button('Open lightweight editor', page.locator('#file-menu')).click();
+    const document = editor.getByRole('textbox', { name: 'Document content' });
+    await document.click();
+    await page.keyboard.type('/audit');
+    assert.match(await document.innerText(), /\/audit/);
+    await button('Insert table',editor).click();
+    const tableSize=page.getByRole('dialog',{name:'Insert table'});
+    await tableSize.getByRole('spinbutton',{name:'Rows'}).fill('3');
+    await tableSize.getByRole('spinbutton',{name:'Columns'}).fill('2');
+    await button('Insert',tableSize).click();
+    await document.locator('table').waitFor();
+    assert.equal(await document.locator('tr').count(),3);
+    assert.equal(await document.locator('td').count(),6);
+    await page.keyboard.type('First cell');
+    assert.equal(await document.locator('td').first().innerText(),'First cell');
+    await button('Save', editor).click();
+    await button('Back to files').click();
+    await button('Actions for Operating plan').click();
+    await button('Open lightweight editor', page.locator('#file-menu')).click();
+    assert.equal(await document.locator('td').count(),6);
+    await button('Back to files').click();
+    }
+
+    await navigate('Notes');
+    await button('Actions for Team sync notes').click();
+    await button('Move to Trash', page.locator('#file-menu')).click();
+    await navigate('Trash');
+    await button('Actions for Team sync notes').click();
+    await button('Restore', page.locator('#file-menu')).click();
+    await navigate('Notes');
+    assert.equal(await button('Team sync notes').count(), 1);
+
+    await navigate('Forms');
+    await button('New form').click();
+    await editor.getByRole('textbox', { name: 'Question', exact: true }).fill('What changed?');
+    await button('Add question').click();
+    const second = editor.locator('.form-question').nth(1);
+    await second.getByLabel('Question',{exact:true}).fill('Departments');
+    await second.getByLabel('Answer type').selectOption('checkbox');
+    await second.getByLabel('Choices (one per line)').fill('Design\nOperations');
+    await second.getByLabel('Required').check();
+    await button('Preview questions').click();
+    await editor.getByPlaceholder('Your answer').fill('Review flow');
+    await button(signIn?'Save response':'Save local response').click();
+    await editor.getByRole('alert').filter({hasText:'Answer this required question.'}).waitFor();
+    assert.equal(await editor.getByLabel('Operations',{exact:true}).isVisible(),true);
+    await editor.getByLabel('Operations',{exact:true}).check();
+    assert.equal(await editor.getByText('Answer this required question.',{exact:true}).isVisible(),false);
+    await editor.getByLabel('Design',{exact:true}).check();
+    await button(signIn?'Save response':'Save local response').click();
+    if(signIn)await page.waitForFunction(()=>document.querySelector('.sidebar-footer')?.textContent==='Saved to your account');
+    await page.reload();
+    await navigate('Forms');
+    await button('Untitled form').click();
+    await button('Responses', editor).click();
+    await editor.locator('.form-detail summary').click();
+    assert.match(await editor.locator('.form-detail').innerText(), /Review flow/);
+    assert.match(await editor.locator('.form-detail').innerText(),/Design, Operations/);
+    const csv = page.waitForEvent('download');
+    await button('Download responses as CSV').click();
+    assert.match((await csv).suggestedFilename(),/responses\.csv$/);
+    await button('Workspace assistant').click();
+    await button('Summarize file').click();
+    await page.locator('#assistant-thread').getByText(/Untitled form/i).last().waitFor();
+    await button('Close assistant').click();
+    assert.deepEqual(errors, []);
+    console.log(width + 'px passed for ' + pages.length + ' routes, file organization, meetings, drafts, chats, forms and assistant context');
+  } finally {
+    await context.close();
+  }
+}
+
+async function main() {
+  const { createWorkspaceHandler } = await import('../server.mjs');
+  const server = createServer(createWorkspaceHandler({ apiKey: '', models: [] }));
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  let browser;
+  try {
+    const url = 'http://127.0.0.1:' + server.address().port;
+    browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+    for (const width of [1366, 390]) await verifyWorkspace(browser, url, width);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+  }
+}
+
+module.exports={verifyWorkspace};
+if(require.main===module)main().catch(error => { console.error(error); process.exitCode = 1; });

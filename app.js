@@ -1,0 +1,1223 @@
+
+const types = {
+  Space: ['space', 'Space'], Project: ['project', 'Project'], Chat: ['chat', 'Chats'],
+  Doc: ['doc', 'Docs'], Slide: ['slide', 'Slides'], Sheet: ['sheet', 'Sheets'], Chart: ['chart', 'Charts'],
+  Note: ['note', 'Notes'],
+  Form: ['form', 'Forms'], Drawing: ['drawing', 'Drawings'], Folder: ['folder', 'Folders']
+};
+const connectors = { Drafts: 'draft', Scheduled: 'calendar', Meetings: 'video', Email: 'mail', Calendar: 'calendar' };
+const isContainer = file => ['Folder', 'Project', 'Space'].includes(file.type);
+const fileTypes = Object.keys(types).filter(type => !['Folder', 'Space'].includes(type));
+const providerViews = ['Email', 'Calendar', 'Meetings'];
+const seedTime=Number(window.betaAccount?.values['synchronous.created']) || Date.now();
+const seeds = [
+  ['Weekly Review', 'Folder'], ['Operations', 'Folder'], ['Team Resources', 'Folder'],
+  ['Weekly metrics', 'Sheet', [['Metric', 'Last week', 'This week'], ['Revenue', '42800', '45100'], ['Orders', '320', '349'], ['Refunds', '11', '8']]],
+  ['Weekly review', 'Slide', [['Weekly review', 'Team discussion']]],
+  ['Operating plan', 'Doc', 'List objectives, owners, and milestones for this quarter.'],
+  ['Team sync notes', 'Note', 'Decisions\n\nAction items\n'],
+  ['Workflow map', 'Drawing', '']
+].map(([name, type, content], index) => ({
+  id: 'sample-' + index, name, type, content, parent: index === 3 ? 'sample-0' : null,
+  updated: seedTime - index * 3600000, starred: index === 3
+}));
+
+const $ = id => document.getElementById(id);
+let files = JSON.parse(workspaceStorage.getItem('synchronous.files') ?? 'null') ?? seeds;
+if (!workspaceStorage.getItem('synchronous.files')) {
+  try { workspaceStorage.setItem('synchronous.files',JSON.stringify(files)); } catch {}
+}
+let view = 'Home';
+let folder = null;
+let newest = true;
+const librarySorts = [
+  ['newest', 'Newest first'], ['oldest', 'Oldest first'],
+  ['az', 'Name A–Z'], ['za', 'Name Z–A']
+];
+const libraryCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function libraryDefaults() {
+  return { search: '', starred: false, days: '', type: '', label: '', sort: 'newest' };
+}
+let library = libraryDefaults();
+function libraryView() {
+  if (library.layout) return library.layout;
+  const saved = workspaceStorage.getItem('synchronous.libraryView.' + view);
+  return saved === 'grid' || saved === 'list' ? saved : view === 'Notes' ? 'grid' : 'list';
+}
+const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+function element(tag, value, className) {
+  const node = document.createElement(tag);
+  if (value) node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+function button(value, click, className) {
+  const node = element('button', value, className);
+  node.type = 'button';
+  node.addEventListener('click', click);
+  return node;
+}
+// Apply only changed records so a save in one tab preserves unrelated edits in another.
+function persistRecords(key, previous, next) {
+  try {
+    const latest = JSON.parse(workspaceStorage.getItem(key) ?? 'null') ?? previous;
+    const old = new Map(previous.map(item => [item.id,item]));
+    const updated = new Map(next.map(item => [item.id,item]));
+    const current = new Map(latest.map(item => [item.id,item]));
+    const changed = new Set([...old.keys(),...updated.keys()].filter(id => old.get(id) !== updated.get(id)));
+    for (const id of changed) {
+      if (JSON.stringify(old.get(id)) !== JSON.stringify(current.get(id))) {
+        workspaceAlert('This item changed in another tab. Reopen the latest version before saving.');
+        return null;
+      }
+      if (updated.has(id)) current.set(id,updated.get(id));
+      else current.delete(id);
+    }
+    const merged = [...current.values()];
+    workspaceStorage.setItem(key,JSON.stringify(merged));
+    return merged;
+  } catch {
+    workspaceAlert('The browser could not save this change. Storage may be full or disabled.');
+    return null;
+  }
+}
+function save(next) {
+  const merged = persistRecords('synchronous.files',files,next);
+  if (!merged) return false;
+  files = merged;
+  render();
+  return true;
+}
+const iconPaths = {
+  richTextField:'M3 5h18v14H3zM6 9h9M6 12h12M6 15h7',
+  checkboxField:'M4 4h16v16H4zM7 12l3 3 7-7',
+  dropdownField:'M3 6h18v12H3zM6 12h5m3-1 2 2 2-2',
+  comboField:'M3 5h18v14H3zM14 5v14m2-8 2 2 2-2M6 9h4m-2 0v6m-2 0h4',
+  more: 'M4 12h.5m7.25 0h.5m7.25 0h.5',
+  libraryList: 'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
+  libraryGrid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  sliders:'M3 6h6m4 0h8M3 12h12m4 0h2M3 18h4m4 0h10M9 4v4m6 2v4m-8 2v4',
+  jumpToPage:'M9 3h8l4 4v14H9v-4m8-14v5h4M2 13h12m-4-4 4 4-4 4',
+  originalSize:'M3 3h18v18H3zM7 14l7-7m-5 0h5v5',
+  refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
+  chart:'M3 3v18h18M7 16v-5m5 5V6m5 10V9',
+  wrapText:'M3 6h18M3 11h13a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 16h4',
+  mergeCells:'M3 4h18v16H3zM12 4v3m0 10v3m-8-8h5m-2-2 2 2-2 2m13-2h-5m2-2-2 2 2 2',
+  textColor:'M5 16 11 3h2l6 13M8 12h8M3 21h18',
+  fillColor:'m4 12 8-8 8 8-8 8zM8 3l6 6M5 12h14m2 3s-4 4-2 6c2 2 5-1 2-6z',
+  pointer:'m4 3 5 18 3-7 8-2z',
+  connector:'M3 4h4v4H3zm14 12h4v4h-4zM7 6h5v12h5',
+  layout:'M3 4h18v16H3zM3 9h18m-10 0v11',
+  addLayer:'m3 9 8-5 8 5-8 5zM3 13l8 5 3-2m4-2v7m-3-3.5h6',
+  editLayer:'m3 8 8-5 8 5-8 5zM3 12l7 4m2 4 1-4 6-6 3 3-6 6z',
+  sort:'M8 20V4m-4 4 4-4 4 4m3-1h6m-6 5h4m-4 5h2',
+  paint:'M3 4h13v6H3zM16 7h4v6h-9v3m-2 0h4v5H9z',
+  justify:'M3 5h18M3 10h18M3 15h18M3 20h18',
+  slidePlus:'M3 4h18v12H3zM8 20h8m-4-13v6m-3-3h6',
+  picture:'M3 4h18v16H3zM4 17l5-5 4 3 3-4 5 6M8 8h.01',
+  type:'M3 5h18m-9 0v15m-4 0h8',
+  group:'M3 3h13v13H3zM8 16v5h13V8h-5',
+  subscript:'M3 6l11 12M14 6 3 18m14-3c4-3 6 1 3 3l-3 3h5',
+  superscript:'M3 7l11 13M14 7 3 20m14-16c4-3 6 1 3 3l-3 3h5',
+  filter:'M3 6h7m4 0h7m-18 6h12m4 0h2M3 18h2m4 0h12M10 4v4m5 2v4M5 16v4',
+  pin: 'm9 3 9 3-2 2-1 5 2 3-1 1-6-2-5 6 2-7-4-2 1-1 4-1 2-5z',
+  archive: 'M3 4h18v5H3zM5 9v11h14V9m-10 4h6',
+  tag: 'M3 3h8l10 10-8 8L3 11zM7 7h.01',
+  hand: 'M8 13V6a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-12 5l-5-6a1.6 1.6 0 0 1 2-2l3 2',
+  left: 'M3 5h18M3 10h11M3 15h18M3 20h11',
+  center: 'M3 5h18M7 10h10M3 15h18M7 20h10',
+  right: 'M3 5h18M10 10h11M3 15h18M10 20h11',
+  sum: 'M18 4H6l8 8-8 8h12',
+  paste: 'M9 5H5v16h14V5h-4M9 3h6v5H9z',
+  cut: 'M9 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM8 15 18 3M16 15 6 3',
+  copy: 'M8 8h12v13H8zM16 5V3H4v14h2',
+  play: 'm7 4 14 8-14 8z',
+  previous: 'm15 5-7 7 7 7',
+  next: 'm9 5 7 7-7 7',
+  rectangle: 'M3 5h18v14H3z',
+  ellipse: 'M21 12a9 7 0 1 1-18 0 9 7 0 1 1 18 0Z',
+  line: 'M4 20 20 4',
+  grid: 'M3 3h18v18H3zM3 12h18M12 3v18',
+  row: 'M3 3h18v10H3zm9 12v7m-4-3h8',
+  column: 'M3 3h10v18H3zm15 5v8m-4-4h8',
+  up: 'M12 21V3m-6 6 6-6 6 6',
+  down: 'M12 3v18m-6-6 6 6 6-6',
+  percent: 'M4 20 20 4M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  back: 'M20 12H4m7-7-7 7 7 7',
+  save: 'M4 3h13l4 4v14H3V3zm3 0v6h9V3M7 21v-8h10v8',
+  export: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+  close: 'm6 6 12 12M18 6 6 18',
+  microphone: 'M9 7a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zm-3 5a6 6 0 0 0 12 0m-6 6v3m-3 0h6',
+  send: 'M12 20V4m-6 6 6-6 6 6',
+  undo: 'M8 6 3 11l5 5M3 11h12a5 5 0 0 1 0 10',
+  redo: 'm16 6 5 5-5 5m5-5H9a5 5 0 0 0 0 10',
+  print: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zm11-3h1',
+  find: 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-2 4 6 6',
+  bold: 'M7 4h6a4 4 0 0 1 0 8H7zm0 8h7a4 4 0 0 1 0 8H7z',
+  italic: 'M10 4h8M6 20h8m1-16-6 16',
+  underline: 'M6 4v7a6 6 0 0 0 12 0V4M4 21h16',
+  strike: 'M18 7a5 5 0 0 0-10-1c-1 3 3 4 5 5m3 3c4 2 2 6-2 6-3 0-5-1-6-3M3 12h18',
+  bullets: 'M9 6h12M9 12h12M9 18h12M3 6h.01M3 12h.01M3 18h.01',
+  numbered: 'M9 6h12M9 12h12M9 18h12M3 4h1v4m-1 3h2l-2 3h2m-2 3h2v3H3',
+  rule: 'M3 12h18',
+  link: 'm10 13 4-4m-7 7-1 1a3 3 0 0 1-4-4l5-5a3 3 0 0 1 4 0m6 0 1-1a3 3 0 0 1 4 4l-5 5a3 3 0 0 1-4 0',
+  clear: 'M5 5h14m-5 0-4 11M5 20l14-14',
+  indent: 'M3 5h18M3 19h18M12 10h9m-9 4h9M3 9l4 3-4 3',
+  outdent: 'M3 5h18M3 19h18M12 10h9m-9 4h9M7 9l-4 3 4 3',
+  contract: 'm6 15 6-6 6 6',
+  summary: 'M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5',
+  plus: 'M12 5v14M5 12h14',
+  import: 'M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5',
+  trash: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5',
+  panel: 'M3 5h18v14H3zM9 5v14',
+  plug: 'M9 3v5m6-5v5M7 8h10v3a5 5 0 0 1-5 5m-5-5a5 5 0 0 0 5 5v5',
+  home: 'm3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9',
+  space: 'M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z',
+  recent: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+  star: 'm12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z',
+  doc: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
+  sheet: 'M4 5h16v14H4zM4 10h16m-16 4h16M10 5v14',
+  slide: 'M4 5h16v13H4zm5 15h6M8 9h8m-8 4h4',
+  note: 'M5 4h14v16H5zM9 8h6m-6 4h6',
+  form: 'M6 4h12v16H6zM9 8h1m3 0h2m-6 4h1m3 0h2m-6 4h1m3 0h2',
+  drawing: 'm5 16-1 4 4-1L19 8l-3-3Z M13 8l3 3',
+  folder: 'M3 7h7l2 2h9v10H3z',
+  project: 'M4 6h16v13H4zM8 6V4h8v2m-12 6h16',
+  chat: 'M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5h-2l-5 2v-4a7.5 7.5 0 0 1 5-13h2a7.5 7.5 0 0 1 7.5 7.5Z M8.5 11.5h.01m3.5 0h.01m3.5 0h.01',
+  video: 'M3 6h12v12H3zM15 9l6-3v12l-6-3',
+  draft: 'M13 4H5v16h14v-8M10 14l1-4 8-8 3 3-8 8z',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  calendar: 'M4 6h16v14H4zM8 4v4m8-4v4M4 10h16',
+};
+
+function outlineIcon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const path = document.createElementNS(ns, 'path');
+  svg.setAttribute('class', 'outline-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', iconPaths[name]);
+  svg.append(path);
+  return svg;
+}
+function ribbonTool(label, glyph, action, showLabel = false) {
+  const control = button('', action, 'ribbon-tool');
+  control.title = label;
+  control.setAttribute('aria-label', label);
+  control.append(outlineIcon(glyph));
+  if (showLabel) control.append(element('span', label));
+  return control;
+}
+
+function ribbonGroup(label, ...controls) {
+  const group = element('div', '', 'ribbon-group');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', label);
+  const items = element('div', '', 'ribbon-controls');
+  items.append(...controls);
+  group.append(items, element('small', label));
+  return group;
+}
+
+function ribbonSelect(label, options, change) {
+  const select = element('select');
+  select.title = label;
+  select.setAttribute('aria-label', label);
+  for (const value of options) select.append(new Option(value, value));
+  select.onchange = () => change(select.value);
+  return select;
+}
+
+function insertText(control,text) {
+  control.setRangeText(text,control.selectionStart,control.selectionEnd,'end');
+  control.focus();
+  control.dispatchEvent(new Event('input',{bubbles:true}));
+}
+
+function icon(type) {
+  const node = element('span', '', 'file-icon');
+  node.append(outlineIcon(types[type][0]));
+  node.setAttribute('aria-hidden', 'true');
+  return node;
+}
+function navigate(next, parent = null) {
+  if (!closeEditor(()=>navigate(next,parent))) return;
+  library = libraryDefaults();
+  view = next;
+  folder = parent;
+  $('search').value = '';
+  $('search-box').hidden = true;
+  $('search-toggle').setAttribute('aria-expanded','false');
+  render();
+}
+let menuTrigger;
+function closeFileMenu() {
+  const menu = $('file-menu');
+  if (menu.matches(':popover-open')) menu.hidePopover();
+  menuTrigger?.setAttribute('aria-expanded', 'false');
+  menuTrigger = undefined;
+}
+function actionTrigger(file) {
+  const actions = button('', () => showFileMenu(file, actions), 'icon-button file-actions');
+  actions.dataset.id = file.id;
+  actions.setAttribute('aria-label', 'Actions for ' + file.name);
+  actions.setAttribute('aria-controls', 'file-menu');
+  actions.setAttribute('aria-expanded', 'false');
+  actions.title = 'File actions';
+  const dots = element('span', '', 'action-dots');
+  dots.setAttribute('aria-hidden', 'true');
+  actions.append(dots);
+  return actions;
+}
+function showFileMenu(file, trigger) {
+  const wasOpen = menuTrigger === trigger && $('file-menu').matches(':popover-open');
+  closeFileMenu();
+  if (wasOpen) return;
+
+  const menu = $('file-menu');
+  const original=file.cloudOriginal && providerLink(file.cloudOriginal,'Open cloud original');
+  if (file.trash) menu.replaceChildren(
+    button('Restore', () => { closeFileMenu(); restoreFile(file); }),
+    ...(workspaceStorage.getItem(shareKey(file)) ? [button('Manage share link', () => { closeFileMenu(); manageShare(file); })] : []),
+    button('Delete permanently', () => { closeFileMenu(); manageFile(file, 'Delete permanently'); }, 'delete-action')
+  );
+  else menu.replaceChildren(
+    button(isContainer(file) ? 'Open ' + file.type.toLowerCase() : 'Open file', () => {
+      closeFileMenu();
+      openWorkspaceFile(file);
+    }),
+    ...(!window.betaAccount && (canRunOffice || location.protocol === 'file:') && !file.officeBlob && nativeExport[file.type] ? [button('Open lightweight editor', () => { closeFileMenu(); openWorkspaceFile(file, false, { lightweight: true }); })] : []),
+    ...(file.type === 'Note' ? noteFileActions(file) : []),
+    ...(location.protocol !== 'file:' ? [button('Share…', () => { closeFileMenu(); manageShare(file); })] : []),
+    button('Rename', () => { closeFileMenu(); manageFile(file, 'Rename'); }),
+    button('Move to folder', () => { closeFileMenu(); manageFile(file, 'Move'); }),
+    ...(original ? [original] : []),
+    button('Make a copy', () => { closeFileMenu(); duplicateFile(file); }),
+    ...(file.officeBlob ? [button('Version history', () => { closeFileMenu(); showOfficeHistory(file); })] : []),
+    button('Export ' + (file.officeExtension?.toUpperCase() ?? nativeExport[file.type]?.[0] ?? exportFormat(file)[0]), () => { closeFileMenu(); exportFile(file); }),
+    ...(file.type === 'Sheet' && !file.officeBlob ? [button('Export CSV', () => { closeFileMenu(); exportFile(file, true); })] : []),
+    button('Move to Trash', () => { closeFileMenu(); trashFile(file); }, 'delete-action'),
+    button(file.starred ? 'Remove from Starred' : 'Add to Starred', () => {
+      closeFileMenu();
+      save(files.map(item => item.id === file.id ? { ...item, starred: !item.starred } : item));
+      const replacement = [...document.querySelectorAll('.file-actions')].find(item => item.dataset.id === file.id);
+      (replacement ?? document.querySelector('.library-toolbar:not([hidden]) .library-search input') ?? $('sort')).focus();
+    })
+  );
+  menuTrigger = trigger;
+  trigger.setAttribute('aria-expanded', 'true');
+  menu.showPopover({ source: trigger });
+  const position = trigger.getBoundingClientRect();
+  menu.style.left = Math.max(8, position.right - menu.offsetWidth) + 'px';
+  menu.style.top = (position.bottom + menu.offsetHeight + 12 <= window.innerHeight
+    ? position.bottom + 4 : Math.max(8, position.top - menu.offsetHeight - 4)) + 'px';
+  menu.firstElementChild.focus({preventScroll:true});
+}
+
+const sidebarTypes = ['Project', 'Folder', 'Chat', 'Doc', 'Slide', 'Sheet', 'Chart', 'Note', 'Form', 'Drawing'];
+
+function renderHome() {
+  const panels = [
+    ...providerViews.map(label => {
+      const items = localRecordsFor(label).slice(0, 3);
+      return [label, connectors[label], items.map(record => [record.title, () => editRecord(record)])];
+    }),
+    ...sidebarTypes.map(type => {
+      const [name, label] = types[type];
+      const items = files.filter(file => !file.trash && file.type === type).sort((a, b) => b.updated - a.updated).slice(0, 3);
+      return [label, name, items.map(file => [file.name, () => openWorkspaceFile(file)])];
+    })
+  ];
+  $('home-grid').replaceChildren(...panels.map(([label, name, items]) => {
+    const panel = element('section', '', 'home-panel');
+    const heading = element('h2');
+    const link = button('', () => navigate(label), 'home-panel-link');
+    link.append(outlineIcon(name), element('span', label), element('span', '›', 'home-panel-arrow'));
+    heading.append(link);
+    panel.append(heading);
+    if (items.length) {
+      const list = element('ul');
+      for (const [title, openItem] of items) {
+        const row = element('li');
+        row.append(button(title, openItem, 'home-item'));
+        list.append(row);
+      }
+      panel.append(list);
+    } else panel.append(element('p', 'Nothing here yet.', 'home-empty'));
+    return panel;
+  }));
+}
+
+function fileMatchesQuery(file, query) {
+  if (file.name.toLowerCase().includes(query)) return true;
+  if (file.trash) return false;
+  const terms = [file.officeExcerpt, ...(file.note?.labels || [])];
+  if (file.type === 'Note') terms.push(noteText(file));
+  if (file.type === 'Doc' && !file.officeBlob) terms.push(documentContent(file).textContent);
+  if (file.type === 'Form') terms.push(file.content.description,...(file.content.questions || []));
+  if (file.type === 'Chat') terms.push(...file.content.slice(-500).map(messageText));
+  if (file.type === 'Chart') terms.push(file.content.source.name,...file.content.columns,...file.content.pages.flatMap(p=>[p.name,...p.visuals.map(v=>v.title)]));
+  if (file.type === 'Project') for(const task of file.tasks || []) terms.push(task.title,task.assignee,task.description);
+  if (file.type === 'Sheet' && !file.officeBlob) for (const sheet of workbookSheets(file.content)) {
+    terms.push(sheet.name);for(const row of sheet.rows.slice(0,500)) terms.push(row.join(' '));
+  }
+  if (file.type === 'Slide' && !file.officeBlob) for(const [title,body,,right] of file.content) terms.push(title,body,right);
+  return terms.some(term=>typeof term==='string' && term.toLowerCase().includes(query));
+}
+
+function activeSidebarPage() {
+  const editing=activeEditor?.type;
+  if(editing && types[editing]) return types[editing][1];
+  const current=files.find(f=>f.id===folder);
+  return current && types[current.type] ? types[current.type][1] : view;
+}
+function syncSidebarSelection() {
+  const current=activeSidebarPage();
+  for(const link of $('nav').querySelectorAll('[data-view]')) {
+    const selected=link.title===current;
+    link.classList.toggle('active',selected);
+    if(selected) link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
+  }
+}
+function render() {
+  closeFileMenu();
+  syncAssistantConversation();
+  refreshAssistantContext();
+  const current = files.find(file => file.id === folder);
+  $('crumb').textContent = current ? types[current.type][1] + ' / ' + current.name : view;
+  $('nav').replaceChildren();
+  const providerLinks = providerViews.map(label => [label, connectors[label]]);
+  const groups = [
+    [['Home', 'home'], ['Plugins', 'plug'], ['Recent', 'recent'], ['Scheduled', 'calendar'], ['Starred', 'star'], ['Drafts', 'draft']],
+    providerLinks,
+    sidebarTypes.map(type => [types[type][1], types[type][0]]),
+    [['Trash', 'trash']]
+  ];
+  for (const [index, links] of groups.entries()) {
+    if (index) $('nav').append(element('hr', '', 'nav-divider'));
+    for (const [label, name] of links) {
+      const item = button('', () => navigate(label));
+      item.title = label;
+      item.dataset.view = label;
+      item.append(outlineIcon(name), element('span', label, 'nav-label'));
+      $('nav').append(item);
+      if (label === 'Chats') renderAssistantLinks($('nav'));
+    }
+  }
+  syncSidebarSelection();
+  const connector = connectors[view];
+  const notes = view === 'Notes' && !$('search').value.trim();
+  disposeCalendar();
+  $('local-workspace').replaceChildren();
+  const plugins = view === 'Plugins';
+  const query = $('search').value.trim().toLowerCase();
+  const home = view === 'Home' && !folder && !query;
+  $('home-grid').hidden = !home;
+  $('workspace-content').classList.toggle('calendar-content', view === 'Calendar');
+  $('plugin-catalog').hidden = !plugins;
+  $('connector').hidden = !connector && !notes;
+  $('file-section').hidden = Boolean(connector) || plugins || home || notes;
+  $('folders').replaceChildren();
+  $('file-section').querySelector('.project-board')?.remove();
+  $('file-section').querySelector('.report-library')?.remove();
+  $('file-section').querySelector('.library-toolbar')?.remove();
+  if (plugins) {
+    renderPluginCatalog();
+    return;
+  }
+  if (notes) { renderNotes($('local-workspace')); return; }
+  if (connector) {
+    if (view === 'Calendar') renderMonthCalendar($('local-workspace'));
+    else renderLocalWorkspace(view, $('local-workspace'));
+    return;
+  }
+  if (home) {
+    renderHome();
+    return;
+  }
+  const kind = sidebarTypes.find(type => types[type][1] === view);
+  const globalSearch = view === 'Home' && !!query;
+  const matches = files.filter(file => {
+    if (view === 'Trash') return file.trash?.root === file.id;
+    if (file.trash) return false;
+    if (globalSearch) return fileMatchesQuery(file, query);
+    if (view === 'Starred') return file.starred;
+    if (view === 'Recent') return file.type !== 'Folder';
+    if (view === 'Home') return file.parent === folder;
+    return file.type === kind;
+  });
+  if (window.betaAccount && officeDefaults[kind]) matches.push(...betaLibraryFiles(kind));
+  if (current) {
+    const parentName = files.find(file => file.id === current.parent)?.name || 'Home';
+    $('folders').append(button('← Back to ' + parentName, () => navigate('Home', current.parent), 'folder'));
+  }
+  const section = $('file-section');
+  const table = section.querySelector('.table-wrap');
+  const grid = $('file-grid');
+  function draw() {
+    const layout = globalSearch ? 'list' : libraryView();
+    const shown = globalSearch ? matches : filterLibraryFiles(matches);
+    table.hidden = layout !== 'list';
+    grid.hidden = layout !== 'grid';
+    grid.replaceChildren();
+    $('files').replaceChildren();
+    if (layout === 'grid') grid.append(...shown.map(file => libraryFileEntry(file, true)));
+    else $('files').append(...shown.map(file => libraryFileEntry(file, false)));
+    const dateLabel = view === 'Trash' ? 'Deleted' : 'Last updated';
+    const sort = globalSearch ? (newest ? 'newest' : 'oldest') : library.sort;
+    $('sort').textContent = dateLabel + ({newest: ' ↓', oldest: ' ↑'}[sort] || '');
+    const headers = table.querySelectorAll('th');
+    headers.forEach(header => header.removeAttribute('aria-sort'));
+    const byName = sort === 'az' || sort === 'za';
+    headers[byName ? 0 : 2].setAttribute('aria-sort', sort === 'az' || sort === 'oldest' ? 'ascending' : 'descending');
+    if (globalSearch) {
+      appendWorkspaceSearchRecords(query, shown.length);
+      return;
+    }
+    const restricted = library.search.trim() || library.starred || library.days || library.type;
+    const starters = section.querySelector('.report-library');
+    if (starters) starters.hidden = Boolean(restricted);
+    $('empty').textContent = restricted ? 'No matching files.' : view === 'Trash' ? 'Trash is empty.' : view === 'Charts' ? 'No saved reports yet.' : 'No files found.';
+    $('empty').hidden = shown.length > 0;
+    $('count').textContent = shown.length + (shown.length === 1 ? ' file' : ' files');
+  }
+  if (!globalSearch) {
+    const actions = [], extraActions = [];
+    if (kind || current) {
+      const itemType = kind || 'Folder';
+      actions.push(ribbonTool('New ' + itemType.toLowerCase(), 'plus', () => openWorkspaceFile(create(itemType), true, {blank: true}), true));
+    }
+    if (kind === 'Chat') actions.push(ribbonTool('New assistant chat', 'chat', () => openAssistantThread(null), true));
+    if (canRunOffice && officeDefaults[kind]) extraActions.push(ribbonTool('Import ' + officeDefaults[kind].toUpperCase(), 'import', () => importOfficeFile(kind), true));
+    if (canRunOffice && kind === 'Drawing') extraActions.push(ribbonTool('Import diagram', 'import', importDiagram, true));
+    if (location.protocol !== 'file:' && (officeDefaults[kind] || kind === 'Folder' || current)) {
+      extraActions.push(ribbonTool('Cloud files', 'folder', () => browseCloudFiles(), true));
+    }
+    if (kind === 'Chart') extraActions.push(ribbonTool('Import report', 'import', importChartReport, true));
+    if (kind === 'Sheet') extraActions.push(ribbonTool('Import CSV', 'import', () => $('csv').click(), true));
+    const name = current ? current.name : view === 'Project' ? 'projects' : view.toLowerCase();
+    const toolbar = libraryToolbar(name, actions, draw, { mixed: !kind, extraActions });
+    section.prepend(toolbar);
+    if (kind === 'Chart') toolbar.after(chartLibrarySources());
+    if (current?.type === 'Project') toolbar.after(renderProjectBoard(current));
+  }
+  draw();
+}
+
+function libraryFileTime(file) {
+  return file.trash?.at ?? file.updated ?? 0;
+}
+
+function filterLibraryFiles(source) {
+  const term = library.search.trim().toLowerCase();
+  const cutoff = library.days ? Date.now() - Number(library.days) * 86400000 : 0;
+  const shown = source.filter(file =>
+    (!library.starred || file.starred) && (!library.type || file.type === library.type) &&
+    (!library.label || file.note?.labels?.includes(library.label)) && libraryFileTime(file) >= cutoff &&
+    (!term || (file.sharedDocument ? file.name.toLowerCase().includes(term) : fileMatchesQuery(file, term)))
+  );
+  return shown.sort((a, b) => {
+    const byName = libraryCollator.compare(a.name, b.name);
+    if (library.sort === 'az') return byName;
+    if (library.sort === 'za') return -byName;
+    const byDate = libraryFileTime(b) - libraryFileTime(a);
+    return (library.sort === 'oldest' ? -byDate : byDate) || byName;
+  });
+}
+
+function libraryFileEntry(file, useGrid) {
+  const entry = element(useGrid ? 'article' : 'tr', '', useGrid ? 'library-card' : '');
+  const stamp = libraryFileTime(file);
+  entry.dataset.sortTime = String(stamp);
+  const type = file.sharedDocument ? file.type + ' · Shared with you' : (file.assistantChat ? 'Assistant' : file.type);
+  const when = stamp ? date.format(stamp) : '';
+  const actions = file.sharedDocument ? null : actionTrigger(file);
+  const open = button('', () => {
+    if (file.trash) showFileMenu(file, actions);
+    else if (file.sharedDocument) betaOpenShared(file);
+    else openWorkspaceFile(file);
+  }, useGrid ? 'library-card-open' : 'flat file-name');
+  open.setAttribute('aria-label', file.name);
+  open.append(icon(file.type), element('span', file.name, 'library-filename'));
+  const preview = view === 'Chats' && file.assistantChat && file.content.at(-1);
+  if (useGrid) {
+    open.append(element('small', [type, when].filter(Boolean).join(' · '), 'library-card-meta'));
+    if (preview) open.append(element('small', messageText(preview), 'chat-preview'));
+    entry.append(open);
+    if (actions) entry.append(actions);
+  } else {
+    const name = element('td'), tools = element('td', '', 'actions-cell');
+    name.append(open);
+    if (preview) name.append(element('small', messageText(preview).replace(/\s+/g,' ').slice(0,120), 'chat-preview'));
+    if (actions) tools.append(actions);
+    entry.append(name, element('td', type), element('td', when), tools);
+  }
+  return entry;
+}
+
+function libraryPopup(label, glyph, caption = '') {
+  const trigger = element('button', '', 'library-button');
+  trigger.type = 'button';
+  trigger.title = label;
+  trigger.setAttribute('aria-label', label);
+  trigger.append(outlineIcon(glyph));
+  if (caption) trigger.append(element('span', caption));
+  const panel = element('div', '', 'library-popup');
+  panel.popover = 'auto';
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', label);
+  trigger.popoverTargetElement = panel;
+  panel.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(214, window.innerWidth - 16);
+    panel.style.width = width + 'px';
+    panel.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
+    const below = window.innerHeight - rect.bottom;
+    const above = below < 260 && rect.top > below;
+    panel.style.top = above ? 'auto' : rect.bottom + 5 + 'px';
+    panel.style.bottom = above ? window.innerHeight - rect.top + 5 + 'px' : 'auto';
+    panel.style.maxHeight = Math.max(64, (above ? rect.top : below) - 13) + 'px';
+  });
+  return {trigger, panel};
+}
+
+const compactLibrary = window.matchMedia('(max-width: 760px)');
+function arrangeLibraryExtras(commands) {
+  const trigger = commands.querySelector('.library-more');
+  const panel = commands.querySelector('.library-extras');
+  if (panel.matches(':popover-open')) panel.hidePopover();
+  panel.popover = compactLibrary.matches ? 'auto' : null;
+  if (!compactLibrary.matches) panel.removeAttribute('style');
+  trigger.hidden = !compactLibrary.matches;
+}
+compactLibrary.addEventListener('change', () => {
+  for (const extras of document.querySelectorAll('.library-extras')) arrangeLibraryExtras(extras.parentElement);
+});
+
+function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extraActions = []} = {}) {
+  const bar = element('div', '', 'library-toolbar');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Library controls');
+  const searchBox = element('label', '', 'library-search');
+  const search = element('input');
+  search.type = 'search';
+  search.placeholder = 'Search ' + name;
+  search.setAttribute('aria-label', search.placeholder);
+  search.value = library.search;
+  search.oninput = () => { library.search = search.value; draw(); };
+  searchBox.append(outlineIcon('find'), search);
+  bar.append(searchBox);
+  const commands = element('div', '', 'library-actions');
+  commands.append(...actions);
+  if (!actions.length && view !== 'Trash') {
+    const createMenu = libraryPopup('Create a file', 'plus', 'New');
+    createMenu.panel.append(...sidebarTypes.map(createOption));
+    createMenu.panel.addEventListener('click', () => {
+      if (createMenu.panel.matches(':popover-open')) createMenu.panel.hidePopover();
+    }, { capture: true });
+    commands.append(createMenu.trigger, createMenu.panel);
+  }
+  if (extraActions.length) {
+    const more = libraryPopup('More file actions', 'more');
+    more.trigger.classList.add('library-more');
+    more.panel.classList.add('library-extras');
+    more.panel.append(...extraActions);
+    more.panel.addEventListener('click', event => {
+      if (event.target.closest('button') && more.panel.matches(':popover-open')) more.panel.hidePopover();
+    });
+    commands.append(more.trigger, more.panel);
+    arrangeLibraryExtras(commands);
+  }
+  if (commands.childElementCount) bar.append(commands);
+
+  const controls = element('div', '', 'library-display');
+  const filter = libraryPopup('Filter files', 'filter');
+  const filterFields = [];
+  function addSelect(key, title, choices) {
+    const field = element('label', title, 'library-filter-field');
+    const select = element('select');
+    select.setAttribute('aria-label', title);
+    for (const [value, text] of choices) select.add(new Option(text, value));
+    select.value = library[key];
+    if (select.selectedIndex < 0) { select.selectedIndex = 0; library[key] = select.value; }
+    select.onchange = () => { library[key] = select.value; update(); };
+    field.append(select);
+    filter.panel.append(field);
+    filterFields.push([key, select]);
+  }
+  if (mixed) addSelect('type', 'File type', [['', 'All types'], ...Object.keys(types).map(type => [type, type])]);
+  if (labels) addSelect('label', 'Filter notes by label', [['', 'All labels'], ...labels.map(label => [label, label])]);
+  addSelect('days', view === 'Trash' ? 'Deleted' : 'Last updated', [
+    ['', 'Any time'], ['1', 'Past 24 hours'], ['7', 'Past 7 days'], ['30', 'Past 30 days']
+  ]);
+  const star = element('input');
+  if (view !== 'Starred' && view !== 'Trash') {
+    const check = element('label', '', 'library-filter-check');
+    star.type = 'checkbox';
+    star.checked = library.starred;
+    star.onchange = () => { library.starred = star.checked; update(); };
+    check.append(star, document.createTextNode('Starred only'));
+    filter.panel.append(check);
+  }
+  const reset = button('Clear filters', () => {
+    for (const [key, select] of filterFields) library[key] = select.value = '';
+    library.starred = star.checked = false;
+    update();
+    filter.panel.hidePopover();
+    filter.trigger.focus();
+  }, 'library-clear');
+  filter.panel.append(reset);
+
+  const sort = libraryPopup('Sort files', 'sort');
+  const sortButtons = librarySorts.map(([value, title]) => {
+    const option = button(title, () => {
+      library.sort = value;
+      update();
+      sort.panel.hidePopover();
+      sort.trigger.focus();
+    });
+    sort.panel.append(option);
+    return option;
+  });
+  const views = element('div', '', 'library-views');
+  views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', 'File layout');
+  const viewButtons = ['list', 'grid'].map((layout, index) => {
+    const control = ribbonTool(index ? 'Grid view' : 'List view', index ? 'libraryGrid' : 'libraryList', () => {
+      library.layout = layout;
+      try { workspaceStorage.setItem('synchronous.libraryView.' + view, layout); } catch { /* Keep this layout for the current visit. */ }
+      update();
+    });
+    views.append(control);
+    return control;
+  });
+  function syncControls() {
+    const active = !!(library.starred || library.days || library.type || library.label);
+    filter.trigger.classList.toggle('is-filtered', active);
+    filter.trigger.title = active ? 'Filter files (active)' : 'Filter files';
+    reset.disabled = !active;
+    librarySorts.forEach(([value], i) => sortButtons[i].setAttribute('aria-pressed', String(library.sort === value)));
+    sort.trigger.title = 'Sort files · ' + librarySorts.find(([value]) => value === library.sort)[1];
+    viewButtons.forEach((btn, i) => btn.setAttribute('aria-pressed', String(libraryView() === (i ? 'grid' : 'list'))));
+  }
+  function update() { syncControls(); draw(); }
+  controls.append(filter.trigger, filter.panel, sort.trigger, sort.panel, views);
+  bar.append(controls);
+  syncControls();
+  return bar;
+}
+
+function appendWorkspaceSearchRecords(query, fileCount) {
+  const found = workspaceRecords.filter(r=>[r.title,r.body,r.recipient,r.location,...(r.guests || [])].some(v=>v?.toLowerCase().includes(query)));
+  for (const record of found) {
+    const row=element('tr'), title=element('td'), type={draft:'Email draft',event:'Calendar event',meeting:'Meeting'}[record.type];
+    row.dataset.sortTime=String(record.updated || (record.when ? calendarDate(record.when).getTime() : 0));
+    const open=button('',()=>editRecord(record),'flat file-name');
+    open.append(outlineIcon({draft:'mail',event:'calendar',meeting:'video'}[record.type]),document.createTextNode(record.title));
+    title.append(open);row.append(title,element('td',type),element('td',record.when?calendarDate(record.when).toLocaleDateString():''),element('td'));$('files').append(row);
+  }
+  $('sort').textContent='Date'+(newest?' ↓':' ↑');
+  $('files').append(...[...$('files').children].sort((a,b)=>(newest?-1:1)*(a.dataset.sortTime-b.dataset.sortTime)));
+  const count=fileCount+found.length;
+  $('empty').textContent='No matching workspace items.';$('empty').hidden=count>0;
+  $('count').textContent=count+(count===1?' result':' results');
+}
+
+function create(type, name = 'Untitled ' + type.toLowerCase(), content) {
+  return {
+    id: crypto.randomUUID(), name, type, content: content ?? (type === 'Chart' ? newChartReport() : ({
+      Sheet: Array.from({length: 8}, () => Array(5).fill('')), Slide: [['', '']], Form: { description: '', questions: [] }, Chat: []
+    }[type] ?? '')),
+    updated: Date.now(), starred: false, parent: folder
+  };
+}
+function field(label, tag, value, parent) {
+  const wrapper = element('label', label);
+  const input = element(tag);
+  input.setAttribute('aria-label', label);
+  input.value = value;
+  wrapper.append(input);
+  parent.append(wrapper);
+  return input;
+}
+let activeEditor;
+const autosaveKey = 'synchronous.officeAutosave';
+const autosaveDelay = 1500;
+function autosaveEnabled() { return $('office-autosave').checked; }
+function applyAutosave(enabled) {
+  $('office-autosave').checked = enabled;
+  for (const control of document.querySelectorAll('.autosave-switch:not(:disabled)')) {
+    control.setAttribute('aria-checked', String(enabled));
+  }
+  window.dispatchEvent(new Event('workspace-autosave-change'));
+  activeEditor?.scheduleSave?.();
+}
+function setAutosave(enabled) {
+  try { workspaceStorage.setItem(autosaveKey, String(enabled)); }
+  catch {
+    applyAutosave(workspaceStorage.getItem(autosaveKey) !== 'false');
+    workspaceAlert('The autosave preference could not be saved.');
+    return;
+  }
+  applyAutosave(enabled);
+}
+function autosaveSwitch(shared = false) {
+  const control = button('Autosave', () => setAutosave(!autosaveEnabled()), 'autosave-switch');
+  control.setAttribute('role','switch');
+  control.setAttribute('aria-checked',String(shared || autosaveEnabled()));
+  control.disabled = shared;
+  control.title = shared ? 'Autosave is always on for collaborative documents' : 'Automatically save edits in workspace editors';
+  return control;
+}
+function closeEditor(resume) {
+  if (!activeEditor) return true;
+  const editor=activeEditor;
+  if(editor.saveBeforeLeave && !editor.closeConfirmed){
+    if(typeof resume==='function')editor.afterClose=resume;
+    if(editor.closing)return false;
+    const pending=editor.saveBeforeLeave();
+    if(pending){
+      editor.closing=true;
+      pending.then(allowClose=>{
+        if(activeEditor!==editor)return;
+        if(allowClose===false){editor.closing=false;editor.afterClose=undefined;return;}
+        editor.closeConfirmed=true;editor.closing=false;
+        if(closeEditor())editor.afterClose?.();
+      },()=>{editor.closing=false;editor.afterClose=undefined;});
+      return false;
+    }
+  }
+  if (activeEditor.busy?.()) return false;
+  if (!editor.closeConfirmed && editor.dirty()) {
+    if (editor.closing) return false;
+    editor.closing = true;
+    workspaceConfirm('Discard unsaved changes?', 'Discard').then(discard => {
+      editor.closing = false;
+      if (!discard || activeEditor !== editor) return;
+      editor.closeConfirmed = true;
+      if (closeEditor() && typeof resume === 'function') resume();
+    });
+    return false;
+  }
+  const trigger = activeEditor.trigger;
+  activeEditor.dispose?.();
+  activeEditor = undefined;
+  syncSidebarSelection();
+  $('file-path').replaceChildren();
+  $('file-path').hidden = true;
+  $('workspace-path').hidden = false;
+  refreshAssistantContext();
+  $('editor').hidden = true;
+  $('editor').closest('main').classList.remove('office-open');
+  $('workspace-content').hidden = false;
+  restoreSidebar();
+  if (trigger?.isConnected) trigger.focus();
+  return true;
+}
+
+function openWorkspaceFile(file, isNew = false, options = {}) {
+  if (file.type === 'Chat' && file.assistantChat) return openAssistantThread(file.id);
+  if (location.protocol === 'file:' && nativeExport[file.type] && !file.officeBlob && !options.lightweight) {
+    if (closeEditor(() => transferLocalOfficeFile(file))) transferLocalOfficeFile(file);
+    return;
+  }
+  if (file.officeBlob && !canRunOffice) {
+    workspaceConfirm('This file needs the Synchronous local server for editing. Download the saved file?', 'Download')
+      .then(download => { if (download) downloadSavedOfficeFile(file); });
+    return;
+  }
+  if (isContainer(file) && !isNew) return navigate('Home', file.id);
+  if (!closeEditor(()=>openWorkspaceFile(file,isNew,options))) return;
+  const trigger = document.activeElement;
+  const body = $('editor-body');
+  const form = element('form', '', 'editor-form');
+  form.id = 'active-file-form';
+  const back = ribbonTool('Back to files', 'back', closeEditor);
+  const name = element('input');
+  name.value = file.name;
+  name.required = true;
+  name.pattern = '.*\\S.*';
+  name.title = 'Rename file';
+  name.setAttribute('aria-label', 'File name');
+  name.setAttribute('form', form.id);
+  const path = $('file-path');
+  path.replaceChildren(back, element('span','Workspace','path-root'), element('span','/','path-root'),
+    element('span',types[file.type][1]), element('span','/'), name);
+  path.hidden = false;
+  $('workspace-path').hidden = true;
+  const savedMessage=window.betaAccount?'Saved to your account':'Saved on this browser';
+  const status = element('span', isNew ? 'Unsaved' : savedMessage, 'sr-only');
+  status.setAttribute('role','status');
+  const submit = ribbonTool('Save', 'save', () => form.requestSubmit());
+  submit.title = 'Save · ' + status.textContent;
+  let readFile;
+  const download = ribbonTool('Export', 'export', () => {
+    if (!useOffice && name.reportValidity()) exportFile(readFile());
+  });
+  const actions = element('div', '', 'editor-file-actions');
+  actions.setAttribute('role','group');
+  actions.setAttribute('aria-label','File actions');
+  const useOffice = canRunOffice && !options.lightweight && (file.officeBlob || nativeExport[file.type]);
+  const editableFile = !isContainer(file);
+  if (editableFile) actions.append(autosaveSwitch(Boolean(useOffice && window.betaAccount)));
+  actions.append(submit, download, status);
+  if (location.protocol !== 'file:') actions.append(ribbonTool('Share saved version','link',() => {
+    const savedFile=files.find(f=>f.id===file.id && !f.trash);
+    if (!savedFile || activeEditor?.dirty()) {
+      workspaceAlert('Save your edits before sharing this version.');return;
+    }
+    manageShare(savedFile);
+  }));
+  if (location.protocol === 'file:' && nativeExport[file.type]) {
+    const full = button('Open in full editor', () => transferLocalOfficeFile(readFile()), 'open-full-office');
+    actions.append(full);
+  }
+  const surface = element('div', '', 'editor-surface');
+  form.append(surface);
+  body.replaceChildren(form);
+  if (useOffice) {
+    activeEditor = (window.betaAccount ? mountHostedOffice : mountOfficeFile)(file, isNew, { form, surface, name, actions, submit, download, trigger, status, blank: options.blank, csv: options.csv, drawingSource: options.drawingSource });
+    showFileEditor(isNew ? name : back);
+    return;
+  }
+  let content = () => file.content;
+  let afterSave,dispose;
+  let metadata = () => ({});
+  if (file.type === 'Sheet') {
+    content = sheetEditor(file, surface, actions);
+  } else if (file.type === 'Slide') {
+    content = slideEditor(file, surface);
+  } else if (file.type === 'Chart') {
+    const editor = chartEditor(file, surface, options);
+    content = editor.content;
+    dispose = editor.dispose;
+  } else if (file.type === 'Chat') {
+    const editor=chatEditor(file,surface,form);
+    content=editor.content;
+    metadata=editor.metadata;
+    afterSave=editor.afterSave;dispose=editor.dispose;
+  } else if (file.type === 'Form') {
+    content = formEditor(file,surface,form);
+  } else if (file.type === 'Doc') {
+    content = documentEditor(file, surface);
+  } else if (file.type === 'Note') {
+    const editor = buildNoteEditor(file, surface);
+    content = editor.content;
+    metadata = () => ({ note: editor.metadata() });
+  } else if (file.type === 'Drawing') {
+    content = drawingEditor(file, surface);
+  }
+  if (file.type !== 'Sheet') {
+    let toolbar = surface.querySelector('.document-toolbar, .app-ribbon');
+    if (!toolbar) {
+      toolbar = element('div','','app-ribbon');
+      surface.prepend(toolbar);
+    }
+    toolbar.prepend(actions);
+  }
+  readFile = () => ({ ...file, name: name.value.trim(), content: content(), ...metadata() });
+  const snapshot = () => JSON.stringify([name.value, content(), metadata()]);
+  let saved = snapshot();
+  let autosaveTimer, accountSave;
+  const dirty = () => saved !== snapshot();
+  function showStatus(message) {
+    status.textContent = message;
+    submit.title = 'Save · ' + message;
+    submit.classList.toggle('unsaved', message !== savedMessage);
+  }
+  showStatus(status.textContent);
+  function scheduleSave() {
+    clearTimeout(autosaveTimer);
+    if (!editableFile) return;
+    autosaveTimer = setTimeout(() => {
+      if (!dirty()) {
+        if (!accountSave) showStatus(isNew ? 'Unsaved' : savedMessage);
+      } else if (autosaveEnabled() && name.validity.valid) persist();
+    }, autosaveDelay);
+  }
+  function markDirty() {
+    // Read and serialize the editor after typing pauses, especially for large workbooks.
+    showStatus('Unsaved changes');
+    scheduleSave();
+  }
+  form.addEventListener('input', markDirty);
+  form.addEventListener('change', markDirty);
+  name.addEventListener('input', markDirty);
+  function persist() {
+    clearTimeout(autosaveTimer);
+    if (!name.reportValidity()) return false;
+    const latest = files.find(item => item.id === file.id);
+    if (!isNew && JSON.stringify(file) !== JSON.stringify(latest)) {
+      showStatus('Save conflict');
+      workspaceAlert('This file changed in another tab. Export your edits before reopening the latest version.');
+      return false;
+    }
+    const updated = { ...structuredClone(readFile()), updated: Date.now() };
+    if (!save(isNew ? [...files, updated] : files.map(item => item.id === file.id ? updated : item))) {
+      showStatus('Could not save changes');
+      return false;
+    }
+    const openContainer = isNew && isContainer(file);
+    isNew = false;
+    file = updated;
+    afterSave?.();
+    saved = snapshot();
+    if (window.betaAccount) {
+      showStatus('Saving to your account…');
+      const writing = accountSave = betaFlush();
+      writing.then(() => {
+        if (accountSave === writing) {
+          accountSave = undefined;
+          if (!dirty()) showStatus(savedMessage);
+        }
+      }, error => showStatus(error.message));
+    } else showStatus(savedMessage);
+    if (openContainer) navigate('Home', updated.id);
+    return true;
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    persist();
+  });
+  function saveBeforeLeave() {
+    if (dirty()) {
+      if (!editableFile || !autosaveEnabled()) return;
+      if (!name.validity.valid) return;
+      if (!persist()) return Promise.reject();
+    }
+    if (accountSave) {
+      // Leave only once the server acknowledges the last edit.
+      form.inert = true;
+      name.readOnly = true;
+      return betaFlush().catch(error => {
+        form.inert = false;
+        name.readOnly = false;
+        showStatus(error.message);
+        throw error;
+      });
+    }
+  }
+  activeEditor = {type:file.type, trigger, form, readFile, isNew:()=>isNew, dirty, scheduleSave, saveBeforeLeave,
+    dispose() { clearTimeout(autosaveTimer); dispose?.(); }};
+  showFileEditor(isNew ? name : back);
+}
+function showFileEditor(focusTarget) {
+  $('editor').closest('main').classList.toggle('office-open',Boolean($('editor-body').querySelector('.office-surface')));
+  syncSidebarSelection();
+  $('search-box').hidden = true;
+  $('search-toggle').setAttribute('aria-expanded', 'false');
+  $('workspace-content').hidden = true;
+  $('editor').hidden = false;
+  setSidebarCollapsed(true);
+  refreshAssistantContext();
+  focusTarget.focus();
+}
+
+window.addEventListener('beforeunload', event => {
+  if (activeEditor?.dirty()) event.preventDefault();
+});
+
+
+function analyze(sheet) {
+  const sheets = workbookSheets(sheet.content);
+  const [headers = [], ...rows] = sheet.officeExtension ? (sheet.officeSheetPreview || []) : evaluateSheet(sheets[0].rows,sheets,sheets[0].name);
+  const shape = sheet.officeExtension ? 'First worksheet · comparing ' + rows.length + ' rows in the first three columns' : rows.length + ' data rows · ' + headers.length + ' columns';
+  const changes = rows.flatMap(([label, before, after], index) => {
+    if (!label?.trim() || !before?.trim() || !after?.trim()) return [];
+    const change = Number(after) - Number(before);
+    if (!Number.isFinite(change)) return [];
+    return [label + ': ' + (change >= 0 ? '+' : '') + new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: 6
+    }).format(change) + ' (row ' + (index + 2) + ')'];
+  });
+  return { shape, body: changes.slice(0, 8).join('\n') || 'No comparable numeric values in columns 2 and 3.' };
+}
+
+function toggleMenu(open) {
+  $('new-menu').hidden = !open;
+  $('new').setAttribute('aria-expanded', String(open));
+}
+const quickCreate = ['Folder', 'Project', 'Chat'];
+function createOption(type) {
+  const item = button('', () => {
+    toggleMenu(false);
+    openWorkspaceFile(create(type), true, { blank: true });
+  });
+  item.append(icon(type), 'New ' + type);
+  return item;
+}
+const importOption = button('', () => {
+  toggleMenu(false);
+  $('csv').click();
+});
+importOption.append(outlineIcon('import'), 'Import CSV');
+$('new-menu').replaceChildren(
+  ...quickCreate.map(createOption),
+  element('hr', '', 'menu-divider'),
+  ...fileTypes.filter(type => !quickCreate.includes(type)).map(createOption),
+  element('hr', '', 'menu-divider'),
+  ...(canRunOffice ? [button('Import Office file', () => { toggleMenu(false); importOfficeFile(); })] : []),
+  importOption
+);
+$('brand').onclick = event => { event.preventDefault(); navigate('Home'); };
+$('new').textContent = '';
+$('new').append(outlineIcon('plus'), element('span', 'New', 'nav-label'));
+$('new').setAttribute('aria-label', 'New');
+$('new').title = 'New';
+$('sidebar-toggle').append(outlineIcon('panel'));
+const narrowSidebar = window.matchMedia('(max-width: 760px)');
+let mobileSidebarCollapsed = true;
+
+function setSidebarCollapsed(collapsed) {
+  document.body.classList.toggle('sidebar-collapsed', collapsed);
+  $('sidebar-toggle').setAttribute('aria-expanded', String(!collapsed));
+  $('sidebar-toggle').setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+}
+
+function restoreSidebar() {
+  setSidebarCollapsed(narrowSidebar.matches ? mobileSidebarCollapsed :
+    workspaceStorage.getItem('synchronous.sidebarCollapsed') === 'true');
+}
+
+restoreSidebar();
+narrowSidebar.addEventListener('change', () => {
+  mobileSidebarCollapsed = true;
+  if (activeEditor) setSidebarCollapsed(true);
+  else restoreSidebar();
+});
+$('sidebar-toggle').onclick = () => {
+  const collapsed = !document.body.classList.contains('sidebar-collapsed');
+  setSidebarCollapsed(collapsed);
+  if (narrowSidebar.matches) {
+    mobileSidebarCollapsed = collapsed;
+  } else {
+    try { workspaceStorage.setItem('synchronous.sidebarCollapsed', String(collapsed)); } catch {}
+  }
+};
+$('new').onclick = () => toggleMenu($('new-menu').hidden);
+document.addEventListener('click', event => {
+  if (!event.target.closest('.new-wrap')) toggleMenu(false);
+});
+document.addEventListener('keydown', event => {
+  if (activeEditor && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    activeEditor.form.requestSubmit();
+    return;
+  }
+  if (event.key === 'Escape') {
+    toggleMenu(false);
+    if (event.target === $('search')) {
+      toggleSearch(false);
+      $('search-toggle').focus();
+    }
+  }
+  if (event.key === '/' && !document.querySelector('dialog[open]') && !event.target.isContentEditable && !event.target.closest('input, textarea, select')) {
+    event.preventDefault();
+    toggleSearch(true);
+  }
+});
+$('sort').onclick = () => {
+  if (view === 'Home' && $('search').value.trim()) newest = !newest;
+  else library.sort = library.sort === 'newest' ? 'oldest' : 'newest';
+  render();
+  $('sort').focus();
+};
+function toggleSearch(visible) {
+  if (visible && !closeEditor(()=>toggleSearch(visible))) return;
+  if (visible && view === 'Plugins') {
+    $('plugin-search').focus();
+    return;
+  }
+  if (visible && (view !== 'Home' || folder)) navigate('Home');
+  $('search-box').hidden = !visible;
+  $('search-toggle').setAttribute('aria-expanded', String(visible));
+  if (visible) {
+    $('search').focus();
+  } else {
+    $('search').value = '';
+    render();
+  }
+}
+$('search-toggle').onclick = () => toggleSearch($('search-box').hidden);
+$('search').addEventListener('input', render);
+$('file-menu').addEventListener('toggle', event => {
+  if (event.newState === 'closed' && !$('file-menu').matches(':popover-open')) closeFileMenu();
+});
+window.addEventListener('resize', closeFileMenu);
+document.addEventListener('scroll', event => {
+  if (!$('file-menu').contains(event.target)) closeFileMenu();
+}, true);
+$('settings').onclick = () => $('settings-dialog').showModal();
+$('office-autosave').checked = workspaceStorage.getItem(autosaveKey) !== 'false';
+$('office-autosave').onchange = () => setAutosave(autosaveEnabled());
+$('compact').checked = workspaceStorage.getItem('synchronous.compact') === 'true';
+document.body.classList.toggle('compact', $('compact').checked);
+$('compact').onchange = () => {
+  const compact = $('compact').checked;
+  document.body.classList.toggle('compact', compact);
+  try {
+    workspaceStorage.setItem('synchronous.compact', String(compact));
+  } catch {
+    workspaceAlert('The browser could not save this preference.');
+  }
+};
+$('csv').onchange = async () => {
+  const upload = $('csv').files[0];
+  $('csv').value = '';
+  if (!upload) return;
+  try {
+    if (canRunOffice) return openWorkspaceFile(create('Sheet', upload.name.replace(/\.csv$/i, '')), true, { csv: upload });
+    if (upload.size > 1024 * 1024) throw new Error('Choose a CSV up to 1 MB.');
+    const rows = parseCSV(await upload.text());
+    if (rows.length > 500 || rows.some(row => row.length > 50)) {
+      throw new Error('Use up to 500 rows and 50 columns.');
+    }
+    openWorkspaceFile(create('Sheet', upload.name.replace(/\.csv$/i, ''), rows), true);
+  } catch (error) {
+    workspaceAlert('Could not import CSV. ' + error.message);
+  }
+};
+window.addEventListener('storage',event => {
+  if (event.key === autosaveKey) return applyAutosave(event.newValue !== 'false');
+  if (event.key === 'synchronous.files' && event.newValue) files = JSON.parse(event.newValue);
+  else if (event.key === recordsKey && event.newValue) workspaceRecords = JSON.parse(event.newValue);
+  else return;
+  render();
+});
+initializeRecovery();
+initializeAssistant();
+const connectedKey = /^#account-(drive|onedrive|gmail|outlook)$/.exec(location.hash)?.[1];
+if (connectedKey) {
+  let previous;
+  try {previous=JSON.parse(sessionStorage.getItem('synchronous.cloudReturn'));} catch {}
+  sessionStorage.removeItem('synchronous.cloudReturn');
+  const views = ['Folders','Docs','Sheets','Slides','Drawings'];
+  view = driveService(connectedKey) ? (views.includes(previous?.view) ? previous.view : 'Folders') : 'Email';
+  if (!driveService(connectedKey)) activeMailbox=connectedKey;
+  history.replaceState(null,'',location.pathname + location.search);
+}
+if (['#calendar-connected','#calendar-auth-cancelled','#notes-account'].includes(location.hash)) {
+  view = location.hash === '#notes-account' ? 'Notes' : 'Calendar';
+  history.replaceState(null,'',location.pathname + location.search);
+}
+render();
+if (connectedKey && driveService(connectedKey)) browseCloudFiles(connectedKey);
+if (location.protocol === 'file:') {
+  const full = element('a', 'Open full workspace', 'full-workspace-link');
+  full.href = 'http://127.0.0.1:8080/';
+  full.target = '_blank';
+  full.rel = 'noopener';
+  full.title = 'Open the local server workspace';
+  document.querySelector('.sidebar-footer').before(full);
+} else {
+  openTransferredOfficeFile();
+  const fileId = new URLSearchParams(location.search).get('file');
+  if (!window.betaAccount && fileId) {
+    const target = files.find(file=>file.id===fileId && !file.trash);
+    if (target) { navigate(types[target.type][1]); openWorkspaceFile(target); }
+    else workspaceAlert('This file is unavailable in this browser.');
+  }
+}

@@ -1,0 +1,99 @@
+Synchronous plugin catalog marks
+
+Product names and marks identify their respective owners. Iconify data packages used:
+@iconify-json/logos 1.2.21, CC0 1.0, https://github.com/gilbarbara/logos
+@iconify-json/simple-icons 1.2.105, CC0 1.0, https://github.com/simple-icons/simple-icons
+License text: https://creativecommons.org/publicdomain/zero/1.0/
+
+Microsoft product artwork comes from Microsoft's Office Fabric brand icon CDN, Microsoft Adoption (Lists),
+and the individual application's site icon. Whiteboard uses the Microsoft Whiteboard icon from the
+English Wikipedia file page. Google product artwork comes from Google's product icons, site icons and
+the Google Vids logo on Wikimedia Commons. Other product images come from the respective site's favicon.
+
+Notion — simple-icons:notion
+Google Docs — simple-icons:googledocs
+Google Sheets — Product image: google-sheets
+Google Slides — Product image: google-slides
+Google Keep — logos:google-keep-2020
+Microsoft Word — Product image: word
+Microsoft Excel — Product image: excel
+Microsoft PowerPoint — Product image: powerpoint
+Microsoft OneNote — Product image: onenote
+Microsoft Loop — Product image: loop1
+Microsoft Lists — Product image: lists-mark
+Coda — logos:coda-icon
+Airtable — logos:airtable
+Miro — logos:miro-icon
+Evernote — simple-icons:evernote
+Gmail — Product image: google-gmail
+Google Chat — Product image: google-chat
+Microsoft Outlook — Product image: outlook
+Microsoft Teams — Product image: teams
+Slack — logos:slack-icon
+Discord — logos:discord-icon
+Twist — Product image: twist
+Intercom — logos:intercom-icon
+Zendesk — simple-icons:zendesk
+Google Meet — logos:google-meet-2020
+Zoom — logos:zoom-icon
+Webex — simple-icons:webex
+Loom — logos:loom-icon
+Whereby — Product image: whereby
+Google Calendar — logos:google-calendar-2020
+Calendly — simple-icons:calendly
+Cal.com — Product image: cal
+Doodle — Product image: doodle
+Google Drive — logos:google-drive-2020
+Microsoft OneDrive — Product image: onedrive
+Microsoft SharePoint — Product image: sharepoint
+Dropbox — logos:dropbox
+Box — simple-icons:box
+WeTransfer — simple-icons:wetransfer
+Egnyte — simple-icons:egnyte
+Figma — logos:figma
+Canva — simple-icons:canva
+Google Vids — Product image: vids-wiki
+Google Drawings — Product image: google-drawings
+Microsoft Whiteboard — Product image: whiteboard-wiki
+Microsoft Visio — Product image: visio
+Microsoft Clipchamp — Product image: clipchamp-web
+Adobe Express — Product image: adobe-express
+Framer — simple-icons:framer
+Webflow — simple-icons:webflow
+Penpot — simple-icons:penpot
+Unsplash — simple-icons:unsplash
+Google Tasks — simple-icons:googletasks
+Microsoft Planner — Product image: planner-web
+Microsoft To Do — Product image: todo
+Asana — logos:asana-icon
+Trello — logos:trello
+Linear — simple-icons:linear
+Jira — logos:jira
+ClickUp — logos:clickup-icon
+Monday.com — Product image: monday
+Basecamp — logos:basecamp-icon
+Todoist — logos:todoist-icon
+Google Forms — simple-icons:googleforms
+Microsoft Forms — Product image: forms
+Typeform — logos:typeform-icon
+Tally — Product image: tally
+Jotform — Product image: jotform
+SurveyMonkey — simple-icons:surveymonkey
+Shopify — logos:shopify
+Stripe — simple-icons:stripe
+Square — simple-icons:square
+WooCommerce — logos:woocommerce-icon
+BigCommerce — simple-icons:bigcommerce
+Google Sites — Product image: google-sites
+Microsoft Power Apps — simple-icons:powerapps
+GitHub — simple-icons:github
+GitLab — logos:gitlab-icon
+Bitbucket — logos:bitbucket
+Postman — logos:postman-icon
+Vercel — simple-icons:vercel
+Microsoft Power Automate — simple-icons:powerautomate
+Zapier — logos:zapier-icon
+Make — simple-icons:make
+n8n — logos:n8n-icon
+Microsoft Power BI — logos:microsoft-power-bi
+Tableau — logos:tableau-icon

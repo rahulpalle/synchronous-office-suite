@@ -1,0 +1,9 @@
+**
+!*.js
+!*.mjs
+!*.html
+!*.css
+!vendor/
+!vendor/**
+!beta/
+!beta/**

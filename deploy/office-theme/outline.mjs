@@ -1,0 +1,49 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+
+// The pinned editor paints each visible Writer page here, including side-by-side pages.
+// Paint just outside the same rectangle, before its content and selection are drawn.
+function drawPaperEdge(page, fill) {
+  if (fill?.trim().toLowerCase() !== '#000000') return;
+  const context = this.context;
+  const pixel = app.dpiScale;
+  context.save();
+  context.strokeStyle = '#606060';
+  context.lineWidth = pixel;
+  // The raster tile includes its last pixel on the right and bottom edges.
+  const left = Math.floor(page.v1X) - pixel / 2;
+  const top = Math.floor(page.v1Y) - pixel / 2;
+  const right = Math.ceil(page.v2X) + 1 + pixel / 2;
+  const bottom = Math.ceil(page.v3Y) + 1 + pixel / 2;
+  context.strokeRect(left, top, right - left, bottom - top);
+  context.restore();
+}
+
+const [input,output] = process.argv.slice(2);
+const bundle = readFileSync(input,'utf8');
+const entry = /drawWriterPageBackground\((\w+),(\w+)\)\{(?=this\.context\.\s*fillStyle=\2,)/g;
+if ([...bundle.matchAll(entry)].length !== 1) {
+  throw Error('Check the Writer page painter in the selected Collabora release before building.');
+}
+let themed = bundle.replace(entry,(match,page,fill) =>
+  match + '(' + drawPaperEdge.toString() + ').call(this,' + page + ',' + fill + ');');
+
+// Writer already has Equation. Add the native command next to Symbol in the
+// other three Insert ribbons. Preserve the remaining notebookbar descriptors.
+const commands = {ZS:'.uno:InsertObjectStarMath',IM:'.uno:InsertMath',CM:'.uno:InsertMath'};
+const matched = [];
+const symbolButton = /\{id:"CharmapControl",class:"unoCharmapControl",[\s\S]{1,200}?command:"\.uno:InsertSymbol",accessibility:\{[^{}]+\}\}/g;
+themed = themed.replace(symbolButton, descriptor => {
+  const shortcut = /combination:"([A-Z]+)"/.exec(descriptor.replaceAll('\\\n',''))?.[1];
+  if (!Object.hasOwn(commands,shortcut)) return descriptor;
+  matched.push(shortcut);
+  return descriptor + ',{id:"workspace-equation",type:"toolitem",text:_("Equation"),icon:"lc_insertobjectstarmath.svg",command:"' + commands[shortcut] + '"}';
+});
+const hiddenCommand = /this\._toolitemHandlers\["\.uno:InsertMath"\]=function\(\)\{\},/g;
+if (matched.sort().join(',') !== 'CM,IM,ZS' || [...themed.matchAll(hiddenCommand)].length !== 1)
+  throw Error('Review the native equation controls in this Collabora release.');
+function routeSheetEquation(event) {
+  if (window.app?.map?.getDocType() !== 'spreadsheet' || !event.target.closest?.('button[id^="workspace-equation"]')) return;
+  event.preventDefault();event.stopImmediatePropagation();
+  app.map.fire('postMessage',{msgId:'UI_WorkspaceSheetEquation',args:{}});
+}
+writeFileSync(output,themed.replace(hiddenCommand,'') + '\ndocument.addEventListener("click",'+routeSheetEquation.toString()+',true);\n');
