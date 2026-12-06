@@ -25,6 +25,22 @@ docker compose ps
 
 The proxy obtains public certificates and forwards editor WebSockets. The workspace runs as an unprivileged user with a read-only root filesystem. Its named data volume holds accounts, sessions, file revisions and published shares. Use a single application replica and a single editor instance for this configuration. Set `OFFICE_IMAGE` to a compatible supported Collabora release if required. The pinned test build is Collabora Online Development Edition. Collabora describes CODE as a rolling release without a production SLA. [Collabora editions](https://www.collaboraonline.com/faqs/)
 
+### Vercel public URL
+
+To use a Vercel project as the public entry point, set `BETA_HOST` to its public domain and `BETA_UPSTREAM_HOST` to the workspace server’s DNS name. Point `BETA_UPSTREAM_HOST`, `EDITOR_HOST` and `TURN_HOST` at the Linux host. Caddy serves TLS for the upstream workspace and editor. The workspace checks requests against the public origin, Collabora calls WOPI directly through the upstream hostname, and browsers reach TURN directly.
+
+From the repository root, generate the Vercel routing package and deploy it to the new project with the authenticated CLI.
+
+```sh
+front_door=$(node deploy/vercel-front-door.mjs https://workspace-origin.example.com)
+vercel link --cwd "${front_door}" --project synchronous-meetings-beta
+vercel deploy --cwd "${front_door}" --prod
+```
+
+Use a public production deployment so signed-out guests can reach the invite. Verify login cookies, `/healthz`, and public and private meeting joins on the public domain before sharing a link.
+
+When deploying the Node backend directly behind an HTTPS rewrite, set `SYNCHRONOUS_UPSTREAM_ORIGIN` to the exact HTTPS origin reached by the rewrite. Keep `SYNCHRONOUS_ORIGIN` on the public workspace domain. This accepts the upstream hostname on the server while retaining the public domain for browser requests and invite links.
+
 Compose builds the black editor surfaces, dialog colors and Writer page outline into the editor image. When changing `OFFICE_IMAGE`, rebuild the image and run the hosted Office test with `SYNCHRONOUS_WRITER_PAGE_THEME=1` to check the page edges and collaborative editing.
 
 Monitor `https://<workspace-host>/healthz` for the database and `/readyz` for editor discovery. Monitor free disk, container restarts, memory, certificate expiry and elapsed time since the last successful off-host backup. Readiness can cache successful discovery for five minutes. Use a two-account document edit to exercise the WebSocket and WOPI path after upgrades.
@@ -60,6 +76,8 @@ Set `SYNCHRONOUS_REPORT_SOURCES` to a JSON array of approved SQLite views. Each 
 ```
 
 Choose **Data source → Database view** in Charts. Local standalone workspaces can omit `accounts`. Use a view that filters or aggregates to the report limits of 10,000 rows, 128 fields and 2 MB. For saved beta reports, the server can keep the configured view current on a schedule while the browser is closed. Reports load the refreshed data when opened. In the standalone workspace, refresh runs while the report is open and visible.
+
+For account-specific rows, set `accountColumn` to the view column containing beta account IDs. Keep this column out of `columns` and list the accounts allowed to connect. The server binds the signed-in account to the view query and caches scheduled results separately per account. Publishing a chart still shares the selected aggregate snapshot through its review link.
 
 ## Connected accounts and AI
 
@@ -104,6 +122,14 @@ Restoration verifies SQLite integrity in a staging directory. A failed validatio
 
 `npm run test:hosted-office` uses Chromium, Python 3, real temporary accounts and a separate Collabora test server. Set `BETA_TEST_EDITOR_ORIGIN` to the editor's browser-accessible URL, `BETA_TEST_WOPI_ORIGIN` to the address it can reach on the test host, and `BETA_TEST_PORT` if using a port other than 19285. Configure that WOPI host in the editor allowlist. `CHROME_PATH` optionally selects an installed Chromium executable. Set `BETA_TEST_BROWSER=webkit` to run the same checks with the Playwright WebKit browser. `npm run test:turn` uses test TURN service credentials and forces two browser contexts through the relay.
 
+Use the repository’s rebuilt Office image and set `SYNCHRONOUS_WRITER_PAGE_THEME=1` when running the live suite to include Scout selection edits in Writer, Calc, Impress, and Draw. The tests check the saved content and original file IDs. `npm run test:hosted-scout` checks the selection bridge in Chromium with a simulated editor.
+
 After deploying, set `BETA_QA_EMAIL` and `BETA_QA_INVITE` for a new disposable account on the target domain and run `npm run test:deployed`. The test redeems the invitation, edits a document through the proxy, verifies the downloaded DOCX and checks a recalculated XLOOKUP in a downloaded XLSX. To test collaboration on the same deployment, also set `BETA_QA_PEER_EMAIL` and `BETA_QA_PEER_INVITE` for a second disposable account. The test grants that account edit access and checks that both people’s contributions appear in its export. It uses the system’s normal DNS and certificate validation by default.
 
 Before external invitations, use the actual beta domains and two separate networks to verify sign-in, a shared DOCX edit, XLSX recalculation and save, meeting media and screen sharing. Check the target host's backup and restoration, real provider consent for any enabled integrations and actual phone browsers offered to testers.
+
+For the meeting check, choose **Start meeting** in the signed-in workspace. Choose **Public link** for immediate entry after you start, or **Private · Host approval** to admit each guest yourself. Copy the invite from the room and open that exact link on a second device on cellular without a beta session. Turn on both cameras and microphones, then verify each person can see the other camera and hear speech in both directions.
+
+`npm run test:hosted-meeting` checks the guest path and two-way WebRTC media with two isolated Chrome profiles and synthetic devices. With `BETA_TEST_REQUIRE_RELAY=1`, `SYNCHRONOUS_TURN_URLS` and `SYNCHRONOUS_TURN_SECRET`, the test forces both profiles through the relay and verifies the selected candidate pair.
+
+Set `BETA_TEST_MEETING_ORIGIN` to the deployed HTTPS origin and provide `BETA_QA_EMAIL` and `BETA_QA_INVITE` for a fresh disposable organizer to run the same browser check against the public host. Use `BETA_TEST_REQUIRE_RELAY=1` to verify its configured relay. The test creates a meeting and exercises both public entry and private admission.

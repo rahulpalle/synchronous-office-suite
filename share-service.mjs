@@ -1,10 +1,11 @@
 import questions from './form-questions.js';
+import chartVisualOptions from './chart-visual-options.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const types = new Set(['Note','Form','Chat','Chart','Doc','Sheet','Slide','Drawing','Folder','Project','Space']);
+const types = new Set(['Note','Form','Chat','Chart','Doc','Sheet','Slide','Drawing','Folder','Project','Space','Calendar']);
 const fileFormats = {Doc:['doc','docx','odt','rtf'],Sheet:['xls','xlsx','ods'],Slide:['ppt','pptx','odp'],Drawing:['odg']};
 const digest = value => createHash('sha256').update(value).digest('hex');
 function fail(status, message) { throw Object.assign(new Error(message), {status}); }
@@ -29,13 +30,31 @@ function advanceSharedNote(state,note) {
 function snapshot(data) {
   demand(data && types.has(data.type) && string(data.name,512) && data.name.trim(),'A saved file with a title is required.');
   const clean = {type:data.type,name:data.name};
+  if(data.type==='Calendar'){
+    const {start,end,events}=data.calendar || {};
+    const date=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+    const time=value=>typeof value==='string' && value.length===24 && Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString()===value;
+    demand(date(start) && date(end) && Date.parse(end)-Date.parse(start)>=0 &&
+      Date.parse(end)-Date.parse(start)<366*86400000 && Array.isArray(events) && events.length<=5000,
+      'Choose a calendar range of up to 366 days and 5,000 events.');
+    clean.calendar={start,end,events:events.map(event=>{
+      demand(event && string(event.title,512) && event.title.trim() && typeof event.allDay==='boolean',
+        'Invalid shared calendar event.');
+      const valid=event.allDay?date:time;
+      demand(valid(event.start) && (event.end===null || valid(event.end) && event.end>event.start),
+        'Invalid shared calendar event time.');
+      return {title:event.title,start:event.start,end:event.end,allDay:event.allDay};
+    })};
+  }
   if(data.type==='Chart' && data.dashboard) {
     demand(Array.isArray(data.dashboard) && data.dashboard.length<=100 && Buffer.byteLength(JSON.stringify(data.dashboard))<=3*1024*1024,'Filter the dashboard to under 3 MB before publishing.');
     clean.dashboard=data.dashboard.map(page=>{
       demand(string(page.name,1000) && Array.isArray(page.visuals) && page.visuals.length<=100,'Invalid report page.');
       return {name:page.name,visuals:page.visuals.map(v=>{
-        demand(['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','waterfall','pareto','pie','solidPie','rose',
-          'funnel','treemap','sunburst','sankey','scatter','dot','heatmap','histogram','boxplot','radar','gauge','table','kpi'].includes(v.kind) &&
+        demand(['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','combo','waterfall','pareto','pie','solidPie','rose',
+          'funnel','treemap','sunburst','sankey','scatter','bubble','dot','heatmap','histogram','boxplot','radar','gauge','table','kpi'].includes(v.kind) &&
           [v.title,v.x,v.y,v.series].every(s=>string(s,2000)) && ['Studio','Mono','Ocean','Ember'].includes(v.palette) &&
           ['Number','Integer','Percent','USD','EUR'].includes(v.format) && Array.isArray(v.points) && v.points.length<=10000 &&
           (v.target==null || v.kind==='gauge' && Number.isFinite(v.target) && v.target>0),'Invalid report visual.');
@@ -46,9 +65,48 @@ function snapshot(data) {
             demand(Array.isArray(pt.box) && pt.box.length===5 && pt.box.every((n,i)=>Number.isFinite(n) && (!i || n>=pt.box[i-1])),'Invalid box plot values.');
             point.box=pt.box;
           }
+          if(['combo','bubble'].includes(v.kind)){
+            demand(pt.secondary===null || Number.isFinite(pt.secondary),'Invalid secondary chart value.');
+            point.secondary=pt.secondary;
+          }
+          if(pt.interval!==undefined){
+            demand(Number.isFinite(pt.value) && Array.isArray(pt.interval) && pt.interval.length===2 &&
+              pt.interval.every(Number.isFinite) && pt.interval[0]<=pt.value && pt.interval[1]>=pt.value,'Invalid error bar bounds.');
+            point.interval=pt.interval;
+          }
           return point;
         };
         const visual={title:v.title,kind:v.kind,x:v.x,y:v.y,series:v.series,palette:v.palette,format:v.format,points:v.points.map(readPoint)};
+        if(v.appearance!==undefined){
+          demand(chartVisualOptions.validChartAppearance(v.appearance),'Invalid chart formatting.');
+          visual.appearance=v.appearance;
+        }
+        if(v.analytics!==undefined){
+          demand(chartVisualOptions.validChartAnalytics(v.analytics),'Invalid chart analytics.');
+          visual.analytics=v.analytics;
+        }
+        if(v.panels!==undefined){
+          const panels=v.panels;
+          demand(panels && chartVisualOptions.reportFacetKinds.includes(v.kind),'Invalid small multiples.');
+          if(panels.issue!==undefined){
+            demand(string(panels.issue,240),'Invalid small multiples message.');
+            visual.panels={issue:panels.issue};
+          }else{
+            demand([1,2,3,4].includes(panels.columns) && typeof panels.sharedScale==='boolean' &&
+              Array.isArray(panels.groups) && panels.groups.length>0 && panels.groups.length<=chartVisualOptions.reportFacetLimit,
+              'Invalid small multiples settings.');
+            let count=0;
+            visual.panels={columns:panels.columns,sharedScale:panels.sharedScale,groups:panels.groups.map(group=>{
+              demand(group && string(group.label,16000) && Array.isArray(group.points) &&
+                (count+=group.points.length)<=10000,'Invalid small multiples panel.');
+              return {label:group.label,points:group.points.map(readPoint)};
+            })};
+          }
+        }
+        if(['combo','bubble'].includes(v.kind)){
+          demand(string(v.secondary,2000),'Invalid secondary chart field.');
+          visual.secondary=v.secondary;
+        }
         if(v.target!=null)visual.target=v.target;
         if(v.kind==='kpi' && v.breakdown){
           demand(Array.isArray(v.breakdown) && v.breakdown.length<=10000,'Invalid KPI breakdown.');
@@ -178,6 +236,7 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
       const assets={'/shared/':['share.html','text/html'],'/shared/view.js':['share-view.js','text/javascript'],
         '/shared/view.css':['share.css','text/css'],'/shared/questions.js':['form-questions.js','text/javascript'],
         '/shared/activity.js':['share-activity.js','text/javascript'],'/shared/font.ttf':['vendor/fonts/instrument-sans.ttf','font/ttf'],
+        '/shared/chart-visual-options.js':['chart-visual-options.js','text/javascript'],
         '/shared/chart-data.js':['chart-data.js','text/javascript'],'/shared/plot.js':['vendor/charts/echarts-6.0.0.min.js','text/javascript']};
       if (Object.hasOwn(assets,path)) {
         if(req.method!=='GET')fail(405,'Use GET.');
@@ -207,7 +266,8 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
           const staging = join(directory,'.new-'+randomUUID());
           await mkdir(staging,{mode:0o700});
           try {
-            const state = {account:req.workspaceAccount,owner:digest(auth),reader:item.type==='Form'?null:randomUUID(),revision:1,note:item.note || null,messages:[],responses:[]};
+            const state = {account:req.workspaceAccount,owner:digest(auth),reader:item.type==='Form'?null:randomUUID(),
+              readOnly:item.type==='Calendar',revision:1,note:item.note || null,messages:[],responses:[]};
             await atomic(join(staging,'state.json'),state);
             await atomic(join(staging,'item.json'),item);
             if (item.ext) {
@@ -231,7 +291,7 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
       await serialized(id,async () => {
         const state = JSON.parse(await readFile(join(dir,'state.json')));
         if (viewOnly && state.reader!==auth) fail(404,'This share is unavailable.');
-        if (viewOnly && req.method!=='GET') fail(403,'This link grants view-only access.');
+        if (!owner && (viewOnly || state.readOnly) && req.method!=='GET') fail(403,'This link grants view-only access.');
         if (owner && (digest(auth) !== state.owner || state.account!==req.workspaceAccount)) fail(404,'This share is unavailable.');
         if (owner && req.method === 'DELETE') {
           if(state.reader) await rm(join(directory,'.reader-'+state.reader),{force:true});
@@ -240,7 +300,13 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
           return send(200,{revoked:true});
         }
         if (owner && req.method === 'POST') {
-          if(body && Object.hasOwn(body,'form')){
+          if(body && Object.hasOwn(body,'calendar')){
+            const savedItem=JSON.parse(await readFile(join(dir,'item.json')));
+            demand(savedItem.type==='Calendar','Choose an updated calendar.');
+            const updated=snapshot({...savedItem,calendar:body.calendar});
+            await atomic(join(dir,'item.json'),updated);
+            return send(200,{published:true});
+          }else if(body && Object.hasOwn(body,'form')){
             const savedItem=JSON.parse(await readFile(join(dir,'item.json')));
             demand(savedItem.type==='Form' && body.form && typeof body.form==='object','Choose an updated form.');
             const updated=snapshot({...savedItem,fields:body.form.fields,description:body.form.description});
@@ -276,11 +342,11 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
         if (path === '/shared/activity' && req.method === 'GET') {
           const version=state.messages.length+'-'+Number(acceptingChanges(state))+'-'+state.revision;
           if(req.headers['x-activity-version']===version) return waitForActivity(id,res,version,send);
-          return send(200,{version,messages:state.messages,revision:state.revision,accepting:!viewOnly && acceptingChanges(state),readOnly:viewOnly});
+          return send(200,{version,messages:state.messages,revision:state.revision,accepting:!viewOnly && !state.readOnly && acceptingChanges(state),readOnly:viewOnly || Boolean(state.readOnly)});
         }
         const item = JSON.parse(await readFile(join(dir,'item.json')));
         if (req.method === 'GET' && (owner || path === '/shared/item')) {
-          const result = {item,note:state.note,revision:state.revision,messages:state.messages,accepting:!viewOnly && acceptingChanges(state),readOnly:viewOnly};
+          const result = {item,note:state.note,revision:state.revision,messages:state.messages,accepting:!viewOnly && !state.readOnly && acceptingChanges(state),readOnly:viewOnly || Boolean(state.readOnly)};
           if(item.type==='Form'){
             result.closesAt=state.closesAt ?? null;
             result.schemaRevision=item.schemaRevision || 1;

@@ -1,7 +1,8 @@
-{$BETA_HOST} {
+{$BETA_UPSTREAM_HOST} {
 	header Strict-Transport-Security "max-age=31536000"
 	header Referrer-Policy "no-referrer"
 	reverse_proxy workspace:8090 {
+		header_up Host {$BETA_HOST}
 		header_up X-Synchronous-Client-IP {http.request.remote.host}
 	}
 }

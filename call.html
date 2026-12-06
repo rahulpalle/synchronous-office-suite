@@ -2,9 +2,12 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Meeting · Synchronous</title><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="workspace-dialog.css"><script src="workspace-dialog.js" defer></script>
 <script src="zip-store.js" defer></script><script src="call-recorder.js" defer></script><script src="call.js" defer></script></head>
 <body><main>
-<header><span>Synchronous</span><div class="room-indicators"><span id="record-indicator" hidden role="status">Recording</span><span id="transcript-indicator" hidden role="status">Transcription enabled</span></div><button id="invite">Copy invite link</button></header>
+<header><span>Synchronous</span><div class="room-indicators"><span id="meeting-code" hidden></span><span id="meeting-access-status" hidden></span><span id="record-indicator" hidden role="status">Recording</span><span id="transcript-indicator" hidden role="status">Transcription enabled</span></div><button id="invite">Copy invite link</button></header>
 <section id="lobby"><div id="preview" class="tile"><video id="local-video" muted autoplay playsinline></video><span class="initial">You</span></div>
-<form id="join"><h1>Join meeting</h1><label>Your name<input id="name" maxlength="80" autocomplete="given-name" required></label><button class="primary">Join now</button><button type="button" id="cancel-wait" hidden>Cancel request</button></form></section>
+<form id="join"><h1 id="join-title">Join meeting</h1><label>Your name<input id="name" maxlength="80" autocomplete="given-name" required></label>
+<label id="meeting-access-option" hidden>Meeting access<select id="meeting-access" aria-describedby="meeting-access-help"><option value="public">Public link</option><option value="private">Private · Host approval</option></select></label>
+<p id="meeting-access-help" class="meeting-hint" hidden></p><button id="join-submit" class="primary">Join now</button><button type="button" id="cancel-wait" hidden>Cancel request</button><p id="join-status" role="status" hidden></p>
+<a id="open-local-meetings" href="http://127.0.0.1:8080/#meetings" hidden>Open local workspace</a></form></section>
 <section id="stage" hidden>
   <div class="meeting-video"><div id="tiles"></div><p id="live-caption" role="status" hidden></p></div>
   <aside id="side" aria-labelledby="side-title" hidden>
@@ -50,6 +53,7 @@
   </aside>
 </section>
 <footer><div id="media-controls"></div><div id="room-controls" hidden></div></footer>
+<button type="button" id="enable-meeting-audio" hidden>Enable meeting audio</button>
 <details id="devices"><summary>Device settings</summary><label>Camera<select id="cameras"><option value="">System default</option></select></label><label>Microphone<select id="mics"><option value="">System default</option></select></label></details>
 <div id="downloads">
   <button type="button" id="export-meeting" hidden>Download meeting archive</button>

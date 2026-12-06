@@ -33,6 +33,17 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
     const owner=await sign('author@example.test'),editor=await sign('reviewer@example.test'),stranger=await sign('third@example.test');
     const nav=(p,name)=>p.locator('#nav').getByRole('button',{name,exact:true}).click();
     const button=(p,name)=>p.getByRole('button',{name,exact:true});
+    async function scoutEdit(page,prompt){
+      await button(page,'Scout').click();
+      await page.locator('#assistant-document-context').click();
+      await page.getByRole('radio',{name:'Use current Office selection'}).check();
+      const input=page.locator('#assistant-prompt');
+      await input.fill(prompt);await input.press('Enter');
+      const reply=page.locator('#assistant-thread .assistant-assistant').filter({hasText:'Updated and saved the selection'}).last();
+      try{await reply.waitFor({timeout:90000});}
+      catch(error){throw Error(await page.locator('#assistant-status').textContent(),{cause:error});}
+      await button(page,'Close Scout').click();
+    }
     for(const name of await owner.locator('#nav button[data-view]').evaluateAll(bs=>bs.map(b=>b.title))){await nav(owner,name);assert.equal(await owner.locator('#crumb').textContent(),name);}
     await nav(owner,'Docs');await button(owner,'Operating plan').click();const writer=await ready(owner);console.log('Writer loaded');
     if(await owner.evaluate(()=>betaAccount.writerPageTheme)){
@@ -60,7 +71,18 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
     await button(editor,'Save').click();
     try{await expectEventually(()=>['Author collaboration marker','Reviewer collaboration marker'].every(x=>documentText().includes(x)),'Saved DOCX includes both editors’ changes');}
     catch(error){console.log('Read-back document',documentText().slice(-800));throw error;}
-    await button(editor,'Scout').click();await button(editor,'Summarize file').click();
+    if(await owner.evaluate(()=>betaAccount.writerPageTheme)){
+      const before=doc().id;
+      await owner.bringToFront();await insert(owner,writer,'Hosted Scout Writer old');
+      await owner.keyboard.press('Shift+Home');
+      await scoutEdit(owner,'Replace selection with Hosted Scout Writer updated');
+      assert.equal(doc().id,before);
+      assert.match(documentText(),/Hosted Scout Writer updated/);
+      assert.doesNotMatch(documentText(),/Hosted Scout Writer old/);
+    }
+    await button(editor,'Scout').click();
+    await editor.locator('#assistant-prompt').fill('Summarize this file');
+    await editor.locator('#assistant-prompt').press('Enter');
     await editor.locator('#assistant-thread').getByText(/Author collaboration marker/).last().waitFor();
     await button(editor,'Close Scout').click();
     console.log('Two named accounts edited one DOCX; both edits survived in the saved package and the assistant read their text.');
@@ -126,10 +148,31 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
     assert.match(xml(exported,'xl/worksheets/sheet1.xml'),/XLOOKUP/);
     await owner.evaluate(()=>activeEditor.requestContext());assert.equal(await owner.evaluate(()=>activeEditor.readFile().officeSheetPreview[1][3]),'55555');
     console.log('XLOOKUP returned 45100 and recalculated to 55555 after editing its source cell. Both saved XLSX versions retained the formula and result.');
+    if(await owner.evaluate(()=>betaAccount.writerPageTheme)){
+      const before=sheet().id;
+      await address.fill('C2');await address.press('Enter');
+      await scoutEdit(owner,'Set selected cells to 55666');
+      assert.equal(sheet().id,before);
+      await verifyCalc(55666);
+    }
     await button(owner,'Back to files').click();
     for(const [view,title] of [['Slides','Weekly review'],['Drawings','Workflow map']]){
       await nav(owner,view);await button(owner,title).click();const frame=await ready(owner);
       await dismissIntro(frame);
+      if(await owner.evaluate(()=>betaAccount.writerPageTheme)){
+        const record=()=>filesOf(db,user).find(file=>file.name===title);
+        const before=record().id;
+        const label=view==='Slides'?'Impress':'Draw';
+        await frame.evaluate(()=>app.map.sendUnoCommand('.uno:Text'));
+        await frame.locator('#document-container').click({position:{x:320,y:200}});
+        await owner.keyboard.type('Hosted Scout '+label+' old',{delay:25});
+        await owner.keyboard.press('Shift+Home');
+        await scoutEdit(owner,'Replace selection with Hosted Scout '+label+' updated');
+        assert.equal(record().id,before);
+        const contents=xml(bytes(record()),view==='Slides'?'ppt/slides/slide1.xml':'content.xml');
+        assert.ok(contents.includes('Hosted Scout '+label+' updated'));
+        assert.ok(!contents.includes('Hosted Scout '+label+' old'));
+      }
       if(view==='Slides' && await owner.evaluate(()=>betaAccount.writerPageTheme)){
         const rail=frame.locator('#slide-sorter');
         await frame.waitForFunction(()=>{

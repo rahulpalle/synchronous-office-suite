@@ -55,7 +55,7 @@ function chartEditor(file,surface,options={}) {
   }
   function editVisual(changes) {
     if (!visual()) return;
-    if (['x','drill','kind'].some(key=>Object.hasOwn(changes,key))) {
+    if (['x','drill','kind','filters','filterMode'].some(key=>Object.hasOwn(changes,key))) {
       drills.delete(visualId);if (cross?.id===visualId) cross=null;
     }
     commit(()=>Object.assign(visual(),changes));
@@ -78,18 +78,24 @@ function chartEditor(file,surface,options={}) {
     box.append(button('Apply',apply,'primary'));input.onkeydown=e=>{if(e.key==='Enter')apply();};input.select();
   }
   function acceptData(matrix,source,refresh=false,prepared,automatic=false) {
-    const data=prepared || chartDataset(matrix);
+    const base=prepared || chartDataset(matrix);
+    const data=refresh?prepareReportData(base,report.preparation || []):base;
     if (refresh) for (const calc of report.calculations || []) addReportCalculation(data,calc);
     if (refresh && report.columns.some(c=>!data.columns.includes(c))) throw Error('The source fields changed. The last successful data is still available.');
-    if(automatic && JSON.stringify([data.columns,data.rows,source.stamp,source.joins || []])===
-      JSON.stringify([report.columns,report.rows,report.source.stamp,report.source.joins || []])){
+    const prepBase=refresh && report.preparation?.length?base:undefined;
+    if(automatic && JSON.stringify([data.columns,data.rows,source.stamp,source.joins || [],prepBase])===
+      JSON.stringify([report.columns,report.rows,report.source.stamp,report.source.joins || [],report.prepBase])){
       setRefreshStatus(refreshStatus);return;
     }
     const apply=()=>{
       Object.assign(report,data,{source});
+      report.prepBase=prepBase;
       if (!refresh) {
         refreshRequest?.abort();refreshRequest=null;
         report.calculations=[];
+        report.preparation=[];
+        report.measures=[];
+        report.bookmarks=[];
         const first=newChartPage('Page 1');report.pages=[first];pageId=first.id;
         const v=newReportVisual(report);first.visuals.push(v);visualId=v.id;
         report.refreshSeconds=0;refreshStatus='';
@@ -100,6 +106,94 @@ function chartEditor(file,surface,options={}) {
     };
     if(automatic){report=copySettings();apply();dirty();draw();}
     else commit(apply);
+  }
+  function baseData(){
+    if(report.prepBase)return report.prepBase;
+    const calculated=new Set((report.calculations || []).map(calc=>calc.name));
+    const fields=report.columns.flatMap((name,index)=>calculated.has(name)?[]:[index]);
+    return {columns:fields.map(index=>report.columns[index]),rows:report.rows.map(row=>fields.map(index=>row[index]))};
+  }
+  function rebuildReport(base,steps){
+    const data=prepareReportData(base,steps);
+    for(const calc of report.calculations || [])addReportCalculation(data,calc);
+    return data;
+  }
+  function editPreparation(){
+    const box=makeDialog('Prepare data'),base=baseData();
+    reportPreparationDialog(box,base,report.preparation || [],steps=>{
+      const latest=baseData(),data=rebuildReport(latest,steps);
+      if((report.measures || []).some(measure=>!validReportMeasure(measure,data.columns))){
+        throw Error('A calculated measure uses a field this change removes. Edit or remove that measure first.');
+      }
+      commit(()=>{
+        Object.assign(report,data,{preparation:steps,prepBase:steps.length?latest:undefined});
+        for(const page of report.pages){
+          if(page.filterField && !data.columns.includes(page.filterField)){page.filterField='';page.filterValue=null;}
+          if(page.filters)page.filters=page.filters.filter(filter=>data.columns.includes(filter.field));
+          for(const visual of page.visuals){
+            if(visual.filters)visual.filters=visual.filters.filter(filter=>data.columns.includes(filter.field));
+            if(visual.facets && !data.columns.includes(visual.facets.field))delete visual.facets;
+            if(visual.errorBars?.mode==='Fields' && [visual.errorBars.lower,visual.errorBars.upper].some(field=>!data.columns.includes(field)))
+              delete visual.errorBars;
+            for(const key of ['x','series','drill','secondary'])if(visual[key] && !data.columns.includes(visual[key]))visual[key]='';
+            if(visual.y && !data.columns.includes(visual.y)){
+              visual.y=chartMeasures(data)[0] || '';
+              if(!visual.y)visual.aggregate='Count';
+            }
+          }
+        }
+        cross=null;drills.clear();dataPage=0;
+      });
+    });
+  }
+  function editMeasures(){
+    reportMeasureDialog(makeDialog,report,definitions=>{
+      const ids=new Set(definitions.map(measure=>measure.id));
+      commit(()=>{
+        report.measures=definitions;
+        for(const page of report.pages)for(const visual of page.visuals)if(visual.measure && !ids.has(visual.measure))delete visual.measure;
+      });
+    });
+  }
+  function editBookmarks(){
+    const box=makeDialog('Report bookmarks'),name=field('Bookmark name','input',page().name,box);
+    name.maxLength=80;
+    const status=element('p','','report-status'),list=element('ul','','report-prep-list');
+    status.setAttribute('role','status');
+    function drawBookmarks(){
+      list.replaceChildren(...(report.bookmarks || []).map(bookmark=>{
+        const item=element('li');
+        const restore=button(bookmark.name,()=>{
+          const target=report.pages.find(item=>item.id===bookmark.pageId);
+          if(!target){status.textContent='The bookmarked page was removed.';return;}
+          commit(()=>{
+            pageId=target.id;visualId=page().visuals[0]?.id;
+            Object.assign(page(),{
+              filterField:report.columns.includes(bookmark.filterField)?bookmark.filterField:'',
+              filterValue:bookmark.filterValue,filters:bookmark.filters.filter(filter=>report.columns.includes(filter.field))
+            });
+            cross=null;drills.clear();mode='Report';dataPage=0;
+          });
+          box.close();
+        });
+        item.append(restore,ribbonTool('Remove '+bookmark.name,'trash',()=>{
+          commit(()=>{report.bookmarks=report.bookmarks.filter(item=>item.id!==bookmark.id);});drawBookmarks();
+        }));
+        return item;
+      }));
+    }
+    box.append(button('Save current view',()=>{
+      const title=name.value.trim();
+      if(!title){status.textContent='Enter a name for this view.';return;}
+      const existing=(report.bookmarks || []).find(bookmark=>bookmark.name.toLowerCase()===title.toLowerCase());
+      if(!existing && report.bookmarks?.length>=30){status.textContent='A report supports up to 30 bookmarks.';return;}
+      const {filterField,filterValue,filters=[]}=page();
+      const bookmark={id:existing?.id || crypto.randomUUID(),name:title,pageId:pageId || page().id,
+        filterField,filterValue,filters:structuredClone(filters)};
+      commit(()=>{report.bookmarks=[...(report.bookmarks || []).filter(item=>item.id!==bookmark.id),bookmark];});
+      status.textContent='Bookmark saved.';drawBookmarks();
+    },'primary'),status,list);
+    drawBookmarks();
   }
   function chooseData() {
     const box=makeDialog('Data source'),status=element('p','','report-status');
@@ -239,7 +333,7 @@ function chartEditor(file,surface,options={}) {
   }
   async function refreshData(automatic=false) {
     const source=report.source;
-    if(disposed || !canRefresh() || refreshRequest)return;
+    if(disposed || !canRefresh() || refreshRequest || automatic && dialog?.open)return;
     const controller=new AbortController();
     refreshRequest=controller;
     setRefreshStatus('Refreshing…');
@@ -261,7 +355,7 @@ function chartEditor(file,surface,options={}) {
         const other=findSource(step.sheetId);
         if(!other)throw Error('A joined worksheet is unavailable.');
         const otherBook=await chartWorkbook(other);
-        data=joinedReportData(data,chartDataset(otherBook.read(step.tab)),step);
+        data=joinedReportData(data,chartDataset(otherBook.read(step.tab),{allowEmpty:true}),step);
         joins.push({...step,stamp:sourceStamp(other)});
       }
       if(disposed || source!==report.source)return;
@@ -278,7 +372,7 @@ function chartEditor(file,surface,options={}) {
     const box=makeDialog('Join worksheet'), status=element('p');status.setAttribute('role','status');
     const sources=files.filter(f=>!f.trash && f.type==='Sheet');
     if(!sources.length){box.append(element('p','Create or import a worksheet to join its rows.'));return;}
-    const left=report.columns.filter(c=>!report.calculations?.some(calc=>calc.name===c));
+    const left=report.prepBase?.columns || report.columns.filter(c=>!report.calculations?.some(calc=>calc.name===c));
     const control=(label,options)=>{
       const wrap=element('label',label),select=element('select');select.setAttribute('aria-label',label);
       for(const [id,name] of options)select.add(new Option(name,id));
@@ -286,22 +380,29 @@ function chartEditor(file,surface,options={}) {
     };
     const src=control('Join source',sources.map(f=>[f.id,f.name])),tabs=control('Join worksheet tab',[]);
     const leftKey=control('Report key',reportPairs(left)),rightKey=control('Worksheet key',[]);
-    const mode=control('Join type',[['left','Left join · keep all report rows'],['inner','Inner join · matching rows']]);
+    const mode=control('Join type',[['left','Left join · keep all report rows'],['inner','Inner join · matching rows'],
+      ['right','Right join · keep all worksheet rows'],['full','Full outer join · keep rows from both']]);
+    const uniqueRight=field('Require a unique worksheet key','input','',box);
+    uniqueRight.type='checkbox';
     let data,book,bookSource,sequence=0;
     const apply=button('Apply join',()=>{
       try {
-        const used=new Set(report.columns),fields=data.columns.filter(c=>c!==rightKey.value).map(from=>{
+        const used=new Set([...left,...report.columns]),fields=data.columns.filter(c=>c!==rightKey.value).map(from=>{
           let to=from,index=2;while(used.has(to))to=from+' ('+(index++)+')';used.add(to);return {from,to};
         });
-        const step={sheetId:src.value,tab:tabs.value,left:leftKey.value,right:rightKey.value,mode:mode.value,fields,stamp:sourceStamp(bookSource)};
-        const result=joinedReportData(report,data,step);
-        commit(()=>{Object.assign(report,result);report.source={...report.source,joins:[...(report.source.joins || []),step]};cross=null;dataPage=0;});
+        const step={sheetId:src.value,tab:tabs.value,left:leftKey.value,right:rightKey.value,mode:mode.value,
+          uniqueRight:uniqueRight.checked,fields,stamp:sourceStamp(bookSource)};
+        const base=joinedReportData(baseData(),data,step),result=rebuildReport(base,report.preparation || []);
+        commit(()=>{
+          Object.assign(report,result,{prepBase:report.preparation?.length?base:undefined});
+          report.source={...report.source,joins:[...(report.source.joins || []),step]};cross=null;dataPage=0;
+        });
         box.close();
       } catch(e) {status.textContent=e.message;}
     },'primary');
     function readTab() {
       try {
-        data=chartDataset(book.read(tabs.value));
+        data=chartDataset(book.read(tabs.value),{allowEmpty:true});
         rightKey.replaceChildren(...data.columns.map(c=>new Option(c,c)));
         if(data.columns.includes(leftKey.value))rightKey.value=leftKey.value;
         apply.disabled=false;status.textContent='';
@@ -329,10 +430,11 @@ function chartEditor(file,surface,options={}) {
     dataPage=0;draw();
   }
   function visualData(v) {
-    const parent=drills.get(v.id),shape=parent?{...v,x:v.drill}:v;
+    const parent=drills.get(v.id),measure=report.measures?.find(item=>item.id===v.measure);
+    const shape={...v,x:parent?v.drill:v.x,title:chartTitle({...v,x:parent?v.drill:v.x},report)};
     let rows=chartFilteredRows(report,page(),cross?.id===v.id?null:cross);
     if (parent) rows=rows.filter(row=>row[report.columns.indexOf(parent.field)]===parent.value);
-    return {shape,points:chartGroups(report,shape,rows)};
+    return {shape:measure?{...shape,y:measure.name}:shape,points:chartGroups(report,shape,rows),panels:chartFacets(report,shape,rows)};
   }
   function renderPlot(target,v,points,ticket) {
     const issue=reportPlotIssue(v,points);
@@ -345,18 +447,20 @@ function chartEditor(file,surface,options={}) {
       loading.remove();
       const plot=engine.init(target,null,{renderer:'svg'});
       plots.set(target,plot);observer.observe(target);
-      plot.setOption(reportPlotOption(v,points));
+      const messages=[];
+      plot.setOption(reportPlotOption(v,points,messages));
+      for(const message of messages)target.after(element('p',message,'report-analytics-message'));
       if(reportCategoryInteractive(v.kind))plot.on('click',e=>selectMark(v.id,v.x,e.data?.category));
     }).catch(e=>{if(ticket===renderId)target.textContent=e.message;});
   }
   function card(v,ticket) {
     const box=element('article','','report-card');
     box.classList.toggle('is-selected',v.id===visualId);box.classList.toggle('is-wide',v.wide);
-    const header=element('header'),pick=button(chartTitle(v),()=>{
+    const header=element('header'),pick=button(chartTitle(v,report),()=>{
       visualId=v.id;syncInspector();
       if (matchMedia('(max-width:720px)').matches) host.querySelector('.report-inspector select')?.focus();
     },'report-card-name');
-    box.dataset.visual=v.id;pick.title='Edit '+chartTitle(v);
+    box.dataset.visual=v.id;pick.title='Edit '+chartTitle(v,report);
     header.draggable=true;
     header.ondragstart=event=>{
       event.dataTransfer.effectAllowed='move';
@@ -372,7 +476,7 @@ function chartEditor(file,surface,options={}) {
         visualId=id;
       });
     });
-    const {shape,points}=visualData(v);
+    const {shape,points,panels}=visualData(v);
     const drill=drills.get(v.id);
     const inspect=()=>{visualId=v.id;syncInspector();};
     box.addEventListener('pointerdown',inspect);
@@ -382,8 +486,23 @@ function chartEditor(file,surface,options={}) {
       back.title='Drill up to '+v.x;back.setAttribute('aria-label',back.title);header.append(back);
     }
     const plot=element('div','','report-plot');
+    if(panels){
+      box.append(header);
+      if(panels.issue)box.append(element('p',panels.issue,'report-analytics-message'));
+      else{
+        const grid=element('div','','report-facets'),panelVisual=reportPanelVisual(shape,panels);
+        grid.style.setProperty('--report-columns',panels.columns);
+        for(const {label,points} of panels.groups){
+          const panel=element('section','','report-facet'),target=element('div','','report-plot');
+          panel.append(element('h3',label || '(blank)'),target);grid.append(panel);
+          renderPlot(target,panelVisual,points,ticket);
+        }
+        box.append(grid);
+      }
+      return box;
+    }
     if(v.kind==='table') {
-      const table=reportTable([shape.x || 'Category',...(v.series?[v.series]:[]),v.y || 'Rows'],points.map(p=>[p.x,...(v.series?[p.series]:[]),chartFormat(p.value,v.format)]));
+      const table=reportTable([shape.x || 'Category',...(v.series?[v.series]:[]),shape.y || 'Rows'],points.map(p=>[p.x,...(v.series?[p.series]:[]),chartFormat(p.value,v.format)]));
       table.querySelectorAll('tbody tr').forEach((row,i)=>{
         row.firstChild.replaceChildren(button(points[i].x || '(blank)',()=>selectMark(v.id,shape.x,points[i].x),'report-cell-link'));
       });
@@ -422,16 +541,22 @@ function chartEditor(file,surface,options={}) {
       const changes={kind};
       if(!reportUsesSeries(kind))changes.series='';
       if(!reportCategoryInteractive(kind))changes.drill='';
-      if (kind==='scatter') {
+      if (reportNumericCategory(kind)) {
         if (!measures.includes(v.x) && measures.length) changes.x=measures.find(c=>c!==v.y) || measures[0];
       }
-      if(['histogram','boxplot'].includes(kind) && !measures.includes(v.y))changes.y=measures[0] || '';
+      if(reportSecondary(kind) && !measures.includes(v.secondary)){
+        changes.secondary=measures.find(field=>field!==v.y && field!==(changes.x || v.x)) || measures.find(field=>field!==v.y) || measures[0] || '';
+      }
+      if(reportDistribution(kind)){
+        changes.measure='';
+        if(!measures.includes(v.y))changes.y=measures[0] || '';
+      }
       if(['heatmap','sankey'].includes(kind) && (!v.series || v.series===v.x)){
         changes.series=report.columns.find(c=>c!==v.x && !measures.includes(c)) || '';
       }
       editVisual(changes);
     },reportVisualFamilies));
-    const title=field('Visual title','input',v.title,old);title.placeholder=chartTitle({...v,title:''});
+    const title=field('Visual title','input',v.title,old);title.placeholder=chartTitle({...v,title:''},report);
     title.onchange=()=>editVisual({title:title.value.trim()});
     const fields=element('div','','report-fields');
     fields.setAttribute('aria-label','Data fields');
@@ -442,10 +567,15 @@ function chartEditor(file,surface,options={}) {
       item.append(element('b',measures.includes(c)?'#':'Aa'),document.createTextNode(c));fields.append(item);
     }
     old.append(element('h3','Fields'),fields);
-    const distribution=['histogram','boxplot'].includes(v.kind);
-    if(reportCategoryInteractive(v.kind))old.append(fieldBinding('Category','x',v.kind==='scatter'?measures:report.columns,false));
-    old.append(fieldBinding('Value','y',distribution?measures:report.columns,!distribution));
-    if(!distribution)old.append(reportSelect('Aggregation',reportPairs(v.y?chartAggregates:['Count']),v.aggregate,val=>editVisual({aggregate:val})));
+    const distribution=reportDistribution(v.kind);
+    if(reportCategoryInteractive(v.kind))old.append(fieldBinding('Category','x',reportNumericCategory(v.kind)?measures:report.columns,false));
+    if(!distribution && report.measures?.length)old.append(reportSelect('Calculated measure',
+      [['','Use field aggregation'],...report.measures.map(measure=>[measure.id,measure.name])],v.measure || '',measure=>editVisual({measure})));
+    if(!v.measure){
+      old.append(fieldBinding('Value','y',distribution?measures:report.columns,!distribution));
+      if(!distribution)old.append(reportSelect('Aggregation',reportPairs(v.y?chartAggregates:['Count']),v.aggregate,val=>editVisual({aggregate:val})));
+    }
+    if(reportSecondary(v.kind))old.append(fieldBinding(v.kind==='combo'?'Line field':'Size field','secondary',measures,false));
     if(reportCategoryInteractive(v.kind))old.append(fieldBinding('Drill down to','drill',report.columns.filter(c=>c!==v.x),true));
     if(v.kind==='gauge'){
       const target=field('Gauge target','input',v.target ?? '',old);
@@ -460,6 +590,17 @@ function chartEditor(file,surface,options={}) {
     if(reportUsesSeries(v.kind))old.append(fieldBinding('Series','series',report.columns,true));
     if(reportCategoryInteractive(v.kind) && !['boxplot','pareto'].includes(v.kind))old.append(reportSelect('Sort',reportPairs(['Source order','Category A–Z','Value descending','Value ascending']),v.sort,val=>editVisual({sort:val})));
     if(!['kpi','table'].includes(v.kind)) old.append(reportSelect('Palette',reportPairs(Object.keys(chartPalettes)),v.palette,val=>editVisual({palette:val})));
+    if(!['kpi','table'].includes(v.kind)){
+      const visualOptions=element('div','','report-mini-actions');
+      visualOptions.append(button('Format visual',()=>reportAppearanceDialog(makeDialog,v,appearance=>editVisual({appearance}))));
+      if(reportReferenceKinds.includes(v.kind) || reportLinearKinds.includes(v.kind)){
+        visualOptions.append(button('Analytics',()=>reportAnalyticsDialog(makeDialog,v,analytics=>editVisual({analytics}))));
+      }
+      if(reportSupportsErrorBars(v.kind))visualOptions.append(button('Error bars',()=>reportErrorBarsDialog(makeDialog,v,report,errorBars=>editVisual({errorBars}))));
+      if(reportFacetKinds.includes(v.kind))visualOptions.append(button('Small multiples',()=>reportFacetsDialog(makeDialog,v,report,facets=>editVisual({facets}))));
+      old.append(visualOptions);
+    }
+    old.append(reportVisualFilters(v,report,makeDialog,editVisual));
     const operations=element('div','','report-mini-actions'),items=page().visuals,index=items.indexOf(v);
     const move=offset=>commit(()=>{const list=page().visuals;list.splice(index+offset,0,list.splice(index,1)[0]);});
     const earlier=ribbonTool('Move visual earlier','previous',()=>move(-1)),later=ribbonTool('Move visual later','next',()=>move(1));
@@ -496,6 +637,7 @@ function chartEditor(file,surface,options={}) {
       const next=newChartPage('Page '+(report.pages.length+1));report.pages.push(next);pageId=next.id;visualId=null;cross=null;
     })),ribbonTool('Rename report page','draft',()=>askName('Rename report page',page().name,name=>commit(()=>{page().name=name;}))));
     const remove=ribbonTool('Remove report page','trash',()=>commit(()=>{
+      if(report.bookmarks)report.bookmarks=report.bookmarks.filter(item=>item.pageId!==pageId);
       report.pages=report.pages.filter(p=>p.id!==pageId);pageId=report.pages[0].id;visualId=page().visuals[0]?.id;cross=null;
     }));
     remove.disabled=report.pages.length===1;tabs.append(remove);area.append(tabs);
@@ -517,6 +659,9 @@ function chartEditor(file,surface,options={}) {
       host.append(empty);return;
     }
     addTool('Join worksheet','link',chooseJoin);
+    addTool('Prepare data','filter',editPreparation);
+    addTool('Measures','sum',editMeasures);
+    addTool('Bookmarks','star',editBookmarks);
     addTool('Add visual','plus',addVisual);
     addTool('Calculated field','sum',()=>reportCalculationDialog(makeDialog,report,(calc,data)=>commit(()=>{
       Object.assign(report,data);report.calculations=[...(report.calculations || []),calc];
@@ -524,17 +669,39 @@ function chartEditor(file,surface,options={}) {
     for (const tab of ['Report','Data']) addTool(tab,tab==='Report'?'layout':'grid',()=>{mode=tab;draw();}).setAttribute('aria-pressed',String(mode===tab));
     if (visual() && mode==='Report') {
       addTool('Insert into Office','plus',()=> {
-        const {shape,points}=visualData(visual());
-        try { chooseOfficeTarget(makeDialog,reportOfficeVisual(shape,points),file.parent); }
+        const {shape,points,panels}=visualData(visual());
+        try { chooseOfficeTarget(makeDialog,reportOfficeFigures(shape,points,panels),shape.title,file.parent); }
         catch(error) { workspaceAlert(error.message); }
       });
       addTool('Export visual','export',()=>{
-        const v=visual(),{points:rows}=visualData(v);
+        const v=visual(),{shape,points:rows,panels}=visualData(v);
+        if(panels){
+          if(panels.issue){workspaceAlert(panels.issue);return;}
+          const card=[...host.querySelectorAll('.report-card')].find(box=>box.dataset.visual===v.id);
+          const svg=reportPanelsSvg(card?.querySelector('.report-facets'),plots);
+          if(svg)downloadFile(chartTitle(v,report)+'.svg','image/svg+xml',svg);
+          else workspaceAlert('Wait for the panels to render before exporting the visual.');
+          return;
+        }
         const plot=plots.get([...host.querySelectorAll('.report-card')].find(b=>b.dataset.visual===v.id)?.querySelector('.report-plot'));
-        if (plot) downloadFile(chartTitle(v)+'.svg','image/svg+xml',plot.renderToSVGString());
-        else if(v.kind==='boxplot' && rows.length)chartExportCsv(chartTitle(v),reportOfficeVisual(v,rows).matrix);
-        else if(rows.length)chartExportCsv(chartTitle(v),[['Category','Series','Value'],...rows.map(p=>[p.x,p.series,p.value])]);
+        if (plot) downloadFile(chartTitle(v,report)+'.svg','image/svg+xml',plot.renderToSVGString());
+        else if((v.kind==='boxplot' || reportSecondary(v.kind)) && rows.length)chartExportCsv(chartTitle(v,report),reportOfficeVisual(shape,rows).matrix);
+        else if(rows.length)chartExportCsv(chartTitle(v,report),[['Category','Series','Value'],...rows.map(p=>[p.x,p.series,p.value])]);
         else workspaceAlert('This visual has no data to export.');
+      });
+      addTool('Export visual values','sheet',()=>{
+        const {shape,points,panels}=visualData(visual());
+        if(panels?.issue){workspaceAlert(panels.issue);return;}
+        if(!points.length && !panels){workspaceAlert('This visual has no data to export.');return;}
+        const groups=panels?.groups || [{points}];
+        if(!panels && (shape.kind==='boxplot' || reportSecondary(shape.kind))){
+          chartExportCsv(shape.title,reportOfficeVisual(shape,points).matrix);return;
+        }
+        const intervals=groups.some(group=>group.points.some(point=>point.interval));
+        chartExportCsv(shape.title,[[...(panels?[shape.facets.field]:[]),'Category','Series','Value',
+          ...(intervals?['Lower bound','Upper bound']:[])],...groups.flatMap(({label,points})=>points.map(p=>[
+          ...(panels?[label]:[]),p.x,p.series,p.value,...(intervals?p.interval || ['','']:[])
+        ]))]);
       });
     }
     const meta=element('div','','report-meta');
@@ -606,6 +773,399 @@ function addReportDrop(target,type,effect,onDrop) {
   };
 }
 
+function reportOptionSection(box,title){
+  const section=element('fieldset','','report-option-section');
+  section.append(element('legend',title));
+  box.append(section);
+  return section;
+}
+function reportAppearanceDialog(makeDialog,visual,apply){
+  const box=makeDialog('Format visual'),appearance={...visual.appearance};
+  const controls=[];
+  function select(parent,label,key,options,initial,convert=value=>value){
+    const control=reportSelect(label,options,String(appearance[key] ?? initial),()=>{});
+    parent.append(control);controls.push([key,()=>convert(control.querySelector('select').value)]);
+  }
+  function text(parent,label,key,value='',type='text'){
+    const control=field(label,'input',appearance[key] ?? value,parent);
+    control.type=type;if(type==='text')control.maxLength=120;
+    if(type==='number')control.step='any';
+    controls.push([key,()=>type==='number'?(control.value===''?undefined:control.valueAsNumber):control.value.trim() || undefined]);
+    return control;
+  }
+  function toggle(parent,label,key){
+    select(parent,label,key,[['auto','Default'],['true','On'],['false','Off']],'auto',value=>value==='auto'?undefined:value==='true');
+  }
+  function optionalColor(parent,label,key,initial){
+    const enabled=field('Use custom '+label.toLowerCase(),'input','',parent);
+    enabled.type='checkbox';enabled.checked=Boolean(appearance[key]);enabled.parentElement.classList.add('report-option-check');
+    const color=field(label,'input',appearance[key] || initial,parent);color.type='color';
+    enabled.onchange=()=>{color.disabled=!enabled.checked;};
+    enabled.onchange();controls.push([key,()=>enabled.checked?color.value:undefined]);
+  }
+  const general=reportOptionSection(box,'Marks and labels');
+  if(reportHasLegend(visual.kind))select(general,'Legend position','legend',reportPairs(reportLegendPositions),'Auto',value=>value==='Auto'?undefined:value);
+  if(reportHasLabels(visual.kind)){
+    const modes=reportPieKinds.includes(visual.kind)?reportLabelModes:reportLabelModes.slice(0,3);
+    if(!modes.includes(appearance.labels))delete appearance.labels;
+    select(general,'Data labels','labels',reportPairs(modes),'Auto',value=>value==='Auto'?undefined:value);
+  }
+  toggle(general,'Tooltips','tooltips');
+  optionalColor(general,'Primary color','color',chartPalettes[visual.palette]?.[0] || '#8ab4ff');
+  optionalColor(general,'Chart background','background','#080808');
+  if(reportCartesian(visual.kind)){
+    const axes=reportOptionSection(box,'Axes and navigation');
+    toggle(axes,'Horizontal axis','horizontalAxis');
+    toggle(axes,['combo','pareto'].includes(visual.kind)?'Primary vertical axis':'Vertical axis','verticalAxis');
+    text(axes,'Horizontal axis title','horizontalTitle');text(axes,'Vertical axis title','verticalTitle');
+    if(reportNumericCategory(visual.kind)){
+      text(axes,'Horizontal axis minimum','horizontalMinimum','','number');
+      text(axes,'Horizontal axis maximum','horizontalMaximum','','number');
+    }
+    if(!reportNumericCategory(visual.kind) && !reportHorizontalKinds.includes(visual.kind)){
+      select(axes,'Horizontal label angle','rotation',[[0,'0°'],[30,'30°'],[45,'45°'],[60,'60°'],[90,'90°']],0,Number);
+    }
+    toggle(axes,'Grid lines','grid');toggle(axes,'Zoom slider','zoom');
+    if(reportLogKinds.includes(visual.kind)){
+      select(axes,'Value scale','scale',reportPairs(['Linear','Logarithmic']),'Linear');
+    }
+    if(!['percentStack','heatmap'].includes(visual.kind)){
+      text(axes,'Value axis minimum','minimum','','number');
+      text(axes,'Value axis maximum','maximum','','number');
+    }
+  }
+  if(['combo','pareto'].includes(visual.kind)){
+    const secondary=reportOptionSection(box,'Secondary vertical axis');
+    toggle(secondary,'Show secondary axis','secondaryAxis');
+    text(secondary,'Secondary axis title','secondaryTitle');
+    if(visual.kind==='combo'){
+      text(secondary,'Secondary axis minimum','secondaryMinimum','','number');
+      text(secondary,'Secondary axis maximum','secondaryMaximum','','number');
+    }
+  }
+  if(['line','step','area','stackArea','combo'].includes(visual.kind)){
+    const line=reportOptionSection(box,'Lines');
+    toggle(line,'Point markers','markers');
+    if(visual.kind!=='step')toggle(line,'Smooth lines','smooth');
+  }
+  if(reportThresholdKinds.includes(visual.kind)){
+    const conditional=reportOptionSection(box,'Conditional color');
+    const threshold=text(conditional,'Color at or above','threshold','','number');
+    const color=field('Threshold color','input',appearance.thresholdColor || '#ee9271',conditional);color.type='color';
+    controls.push(['thresholdColor',()=>threshold.value===''?undefined:color.value]);
+  }
+  const status=element('p','','report-status');status.setAttribute('role','status');
+  box.append(button('Apply formatting',()=>{
+    for(const [key,read] of controls){
+      const value=read();
+      if(value===undefined)delete appearance[key];else appearance[key]=value;
+    }
+    if(!validChartAppearance(appearance)){
+      status.textContent=appearance.scale==='Logarithmic'?'Use positive bounds in increasing order for a logarithmic axis.':
+        'Use valid numbers and set the minimum below the maximum.';return;
+    }
+    apply(Object.keys(appearance).length?appearance:undefined);box.close();
+  },'primary'),button('Reset formatting',()=>{apply(undefined);box.close();}),status);
+}
+function reportAnalyticsDialog(makeDialog,visual,apply){
+  const box=makeDialog('Chart analytics');
+  const analytics=structuredClone(visual.analytics || {references:[],trend:'None',window:3});
+  const status=element('p','','report-status');status.setAttribute('role','status');
+  if(reportReferenceKinds.includes(visual.kind)){
+    const section=reportOptionSection(box,'Reference lines and bands'),list=element('ul','','report-prep-list');
+    section.append(list);
+    const type=reportSelect('Reference type',reportPairs(reportReferenceTypes),'Constant',update);
+    section.append(type);
+    const axis=reportNumericCategory(visual.kind)?reportSelect('Reference axis',
+      [['value','Vertical'],['horizontal','Horizontal']],'value',()=>{}).querySelector('select'):null;
+    if(axis)section.append(axis.parentElement);
+    const label=field('Reference label','input','',section);label.maxLength=120;
+    const start=field('Reference value','input','',section),end=field('Band upper value','input','',section),
+      percentile=field('Reference percentile','input','75',section);
+    for(const input of [start,end,percentile]){input.type='number';input.step='any';}
+    const styles=reportSelect('Line style',[['solid','Solid'],['dashed','Dashed'],['dotted','Dotted']],'dashed',()=>{});
+    section.append(styles);
+    const color=field('Reference color','input','#90b9ff',section);color.type='color';
+    let selected=-1;
+    const currentType=()=>type.querySelector('select').value;
+    function update(){
+      const kind=currentType();
+      start.parentElement.hidden=!['Constant','Band'].includes(kind);
+      end.parentElement.hidden=kind!=='Band';
+      styles.hidden=kind==='Band';
+      percentile.parentElement.hidden=kind!=='Percentile';
+    }
+    const save=button('Add reference',()=>{
+      if(selected<0 && analytics.references.length>=10){status.textContent='A visual supports up to ten references.';return;}
+      const type=currentType();
+      const reference={type,label:label.value.trim(),color:color.value,style:styles.querySelector('select').value,
+        ...(axis?.value==='horizontal'?{axis:'horizontal'}:{}),
+        ...(['Constant','Band'].includes(type)?{value:start.valueAsNumber}:{}),
+        ...(type==='Band'?{end:end.valueAsNumber}:{}),
+        ...(type==='Percentile'?{percentile:percentile.valueAsNumber}:{})};
+      if(!validChartReference(reference)){
+        status.textContent='Enter valid reference values. For a band, set the lower value below the upper value.';return;
+      }
+      if(selected<0)analytics.references.push(reference);else analytics.references[selected]=reference;
+      selected=-1;label.value='';status.textContent='';draw();
+    });
+    section.append(save);
+    function draw(){
+      save.textContent=selected<0?'Add reference':'Update reference';
+      list.replaceChildren(...analytics.references.map((reference,index)=>{
+        const item=element('li');
+        item.append(button(reference.label || reference.type,()=>{
+          selected=index;type.querySelector('select').value=reference.type;
+          if(axis)axis.value=reference.axis || 'value';
+          label.value=reference.label;color.value=reference.color;styles.querySelector('select').value=reference.style;
+          start.value=reference.value ?? '';end.value=reference.end ?? '';percentile.value=reference.percentile ?? 75;
+          update();draw();
+        }),ribbonTool('Remove reference '+(index+1),'trash',()=>{
+          analytics.references.splice(index,1);selected=-1;draw();
+        }));
+        return item;
+      }));
+    }
+    update();draw();
+  }
+  if(reportLinearKinds.includes(visual.kind)){
+    const section=reportOptionSection(box,'Trend');
+    const windowSize=field('Moving average period','input',analytics.window,section);
+    windowSize.type='number';windowSize.min=2;windowSize.max=100;windowSize.step=1;
+    windowSize.parentElement.hidden=analytics.trend!=='Moving average';
+    windowSize.oninput=()=>{analytics.window=windowSize.valueAsNumber;};
+    const kinds=reportTrendTypes.filter(kind=>kind!=='Moving average' || reportMovingKinds.includes(visual.kind));
+    const trend=reportSelect('Trend overlay',reportPairs(kinds),kinds.includes(analytics.trend)?analytics.trend:'None',value=>{
+      analytics.trend=value;windowSize.parentElement.hidden=value!=='Moving average';
+    });
+    section.prepend(trend);
+  }
+  let timeOptions;
+  if(reportTimeKinds.includes(visual.kind)){
+    const section=reportOptionSection(box,'Time-series analysis');
+    function toggle(label,enabled){
+      const input=field(label,'input','',section);
+      input.type='checkbox';input.checked=enabled;input.parentElement.classList.add('report-option-check');
+      return input;
+    }
+    function number(label,value,min,max,step=1){
+      const input=field(label,'input',value,section);
+      Object.assign(input,{type:'number',min,max,step});
+      return input;
+    }
+    const forecasting=toggle('Show forecast',Boolean(analytics.forecast));
+    const periods=number('Forecast periods',analytics.forecast ?? 6,1,60);
+    const season=number('Season length (optional)',analytics.seasonLength ?? '',2,52);
+    const detect=toggle('Detect anomalies',Boolean(analytics.anomaly));
+    const lookback=number('Anomaly lookback',analytics.anomaly?.window ?? 7,5,60);
+    const threshold=number('Anomaly threshold',analytics.anomaly?.threshold ?? 3.5,2,10,.1);
+    function showFields(){
+      periods.parentElement.hidden=season.parentElement.hidden=!forecasting.checked;
+      for(const input of [lookback,threshold])input.parentElement.hidden=!detect.checked;
+    }
+    forecasting.onchange=detect.onchange=showFields;showFields();
+    section.append(element('p','Forecasts show a 95% prediction interval. Leave season length blank for a linear trend. Anomalies are measured against preceding observations.','report-muted'));
+    timeOptions=()=>{
+      if(forecasting.checked)analytics.forecast=periods.valueAsNumber;else delete analytics.forecast;
+      if(forecasting.checked && season.value!=='')analytics.seasonLength=season.valueAsNumber;else delete analytics.seasonLength;
+      if(detect.checked)analytics.anomaly={window:lookback.valueAsNumber,threshold:threshold.valueAsNumber};else delete analytics.anomaly;
+    };
+  }
+  box.append(button('Apply analytics',()=>{
+    timeOptions?.();
+    if(!validChartAnalytics(analytics)){
+      status.textContent='Use 2–100 periods for a moving average, 1–60 for a forecast, 2–52 for season length, and an anomaly lookback of 5–60 with a threshold of 2–10.';
+      return;
+    }
+    apply(analytics);box.close();
+  },'primary'),button('Reset analytics',()=>{apply(undefined);box.close();}),status);
+}
+
+function reportErrorBarsDialog(makeDialog,visual,report,apply){
+  const box=makeDialog('Error bars'),settings=visual.errorBars;
+  const mode=reportSelect('Interval source',[['Off','Off'],['Percent','Percent of plotted value'],['Fields','Lower and upper fields']],settings?.mode || 'Off',update);
+  box.append(mode);
+  const options=[['','Choose a field'],...reportPairs(report.columns)];
+  const lower=reportSelect('Lower bound field',options,settings?.lower || '',()=>{});
+  const upper=reportSelect('Upper bound field',options,settings?.upper || '',()=>{});
+  const aggregate=reportSelect('Combine bounds',reportPairs(['Average','Sum','Range']),settings?.aggregate || 'Average',()=>{});
+  const percent=field('Error percentage','input',settings?.percent ?? 10,box);
+  Object.assign(percent,{type:'number',min:.01,max:1000,step:'any'});
+  const description=element('p','Bounds must enclose the plotted value. Range uses the lowest lower bound and highest upper bound.','report-muted');
+  const status=element('p','','report-status');status.setAttribute('role','status');
+  box.append(lower,upper,aggregate,description,button('Apply error bars',()=>{
+    const source=mode.querySelector('select').value;
+    const next=source==='Off'?undefined:source==='Percent'?{mode:source,percent:percent.valueAsNumber}:
+      {mode:source,lower:lower.querySelector('select').value,upper:upper.querySelector('select').value,aggregate:aggregate.querySelector('select').value};
+    if(next && !validChartErrorBars(next)){status.textContent='Choose both bound fields or enter a percentage greater than 0 and up to 1000.';return;}
+    apply(next);box.close();
+  },'primary'),status);
+  function update(source){
+    percent.parentElement.hidden=source!=='Percent';
+    lower.hidden=upper.hidden=aggregate.hidden=description.hidden=source!=='Fields';
+  }
+  update(settings?.mode || 'Off');
+}
+
+function reportFacetsDialog(makeDialog,visual,report,apply){
+  const box=makeDialog('Small multiples'),settings=visual.facets;
+  const split=reportSelect('Split by',[['','None'],...reportPairs(report.columns)],settings?.field || '',update);
+  const columns=reportSelect('Panel columns',[1,2,3,4].map(n=>[String(n),String(n)]),String(settings?.columns || 2),()=>{});
+  box.append(split,columns);
+  const scale=field('Use the same value scale in each panel','input','',box);
+  scale.type='checkbox';scale.checked=settings?.sharedScale!==false;scale.parentElement.classList.add('report-option-check');
+  const help=element('p','Small multiples show up to '+reportFacetLimit+' groups. Filter the visual or page to narrow the results.','report-muted');
+  box.append(help,button('Apply small multiples',()=>{
+    const field=split.querySelector('select').value;
+    apply(field?{field,columns:Number(columns.querySelector('select').value),sharedScale:scale.checked}:undefined);
+    box.close();
+  },'primary'));
+  function update(name){columns.hidden=scale.parentElement.hidden=help.hidden=!name;}
+  update(settings?.field || '');
+}
+
+function reportPreparationDialog(box,base,existing,onApply){
+  let steps=structuredClone(existing),selected=-1;
+  const status=element('p','','report-status'),preview=element('div'),list=element('ol','','report-prep-list');
+  status.setAttribute('role','status');
+  const action=reportSelect('Operation',reportPairs(reportPrepOperations),reportPrepOperations[0],updateFields);
+  const column=reportSelect('Field',[],'',()=>{});
+  const unpivot=reportSelect('Columns to unpivot',[],'',()=>{});
+  const multiple=unpivot.querySelector('select');
+  multiple.multiple=true;multiple.size=6;
+  const match=field('Match value','input','',box),replacement=field('New value','input','',box);
+  const labelName=field('Output label field','input','Attribute',box),valueName=field('Output value field','input','Value',box);
+  match.maxLength=replacement.maxLength=4000;
+  labelName.maxLength=valueName.maxLength=100;
+  const value=node=>node.querySelector('select').value;
+  function populate(columns,field='',picked=[]){
+    const select=column.querySelector('select');
+    select.replaceChildren(new Option('All fields',''),...columns.map(name=>new Option(name,name)));
+    select.value=columns.includes(field)?field:'';
+    multiple.replaceChildren(...columns.map(name=>new Option(name,name,false,picked.includes(name))));
+    updateFields();
+  }
+  function updateFields(){
+    const operation=value(action),select=column.querySelector('select');
+    const reshaping=operation==='Unpivot columns';
+    const all=['Trim whitespace','Remove blank rows','Remove duplicates'].includes(operation);
+    select.options[0].disabled=!all;
+    if(!all && !select.value)select.selectedIndex=1;
+    column.hidden=reshaping;unpivot.hidden=!reshaping;
+    labelName.parentElement.hidden=valueName.parentElement.hidden=!reshaping;
+    match.parentElement.hidden=!['Keep matching rows','Replace values'].includes(operation);
+    replacement.parentElement.hidden=!['Fill blanks','Replace values'].includes(operation);
+  }
+  function change(next){
+    try{
+      const prepared=prepareReportData(base,next);
+      steps=next;selected=-1;populate(prepared.columns,value(column));draw();
+    }
+    catch(error){status.textContent=error.message;}
+  }
+  const add=button('Add step',()=>{
+    if(selected<0 && steps.length>=30){status.textContent='A report supports up to 30 preparation steps.';return;}
+    const operation=value(action),reshaping=operation==='Unpivot columns';
+    const step=reshaping?{operation,field:'',match:labelName.value.trim(),value:valueName.value.trim(),
+      fields:[...multiple.selectedOptions].map(option=>option.value)}:
+      {operation,field:value(column),match:match.value,value:replacement.value};
+    const next=steps.slice();
+    if(selected<0)next.push(step);else next[selected]=step;
+    change(next);
+  });
+  function draw(){
+    const result=prepareReportData(base,steps);
+    add.textContent=selected<0?'Add step':'Update step';
+    status.textContent=result.rows.length.toLocaleString()+' rows after preparation';
+    preview.replaceChildren(reportTable(result.columns.slice(0,12),result.rows.slice(0,8).map(row=>row.slice(0,12))));
+    list.replaceChildren(...steps.map((step,index)=>{
+      const item=element('li'),desc=step.operation+(step.field?' · '+step.field:
+        step.fields?' · '+step.fields.join(', '):'');
+      const edit=button(desc,()=>{
+        selected=index;action.querySelector('select').value=step.operation;
+        populate(prepareReportData(base,steps.slice(0,index)).columns,step.field,step.fields);
+        if(step.operation==='Unpivot columns'){
+          labelName.value=step.match;valueName.value=step.value;
+        }else{match.value=step.match;replacement.value=step.value;}
+        draw();
+      });
+      const move=offset=>{
+        const next=steps.slice(),target=index+offset;
+        [next[target],next[index]]=[next[index],next[target]];
+        change(next);
+      };
+      const earlier=ribbonTool('Move step '+(index+1)+' earlier','previous',()=>move(-1));
+      const later=ribbonTool('Move step '+(index+1)+' later','next',()=>move(1));
+      earlier.disabled=index===0;later.disabled=index===steps.length-1;
+      edit.setAttribute('aria-pressed',String(selected===index));
+      item.append(edit,earlier,later,ribbonTool('Remove step '+(index+1),'trash',()=>{
+        change(steps.filter((_,i)=>i!==index));
+      }));
+      return item;
+    }));
+  }
+  box.querySelector('header').after(list,action,column,unpivot);
+  box.append(add,element('h3','Preview'),status,preview,
+    element('p','Unpivoting clears filters and visual bindings that use removed fields.','report-muted'),button('Apply preparation',()=>{
+    try{onApply(steps);box.close();}catch(error){status.textContent=error.message;}
+  },'primary'));
+  populate(prepareReportData(base,steps).columns);draw();
+}
+function reportMeasureDialog(makeDialog,report,onApply){
+  const box=makeDialog('Measures'),definitions=structuredClone(report.measures || []),list=element('ul','','report-prep-list');
+  box.append(list);
+  const name=field('Measure name','input','',box);name.maxLength=80;
+  const left=reportSelect('First field',reportPairs(report.columns),report.columns[0],()=>{});
+  const right=reportSelect('Second field',reportPairs(report.columns),report.columns[1] || report.columns[0],()=>{});
+  const operation=reportSelect('Measure calculation',reportPairs(reportMeasureOperations),reportMeasureOperations[0],updateFields);
+  const percentile=field('Percentile','input','90',box);
+  percentile.type='number';percentile.min=0;percentile.max=100;percentile.step='any';
+  const status=element('p','','report-status');status.setAttribute('role','status');
+  let selected='';
+  const input=control=>control.querySelector('select');
+  function updateFields(){
+    const kind=input(operation).value;
+    right.hidden=['Median','Percentile'].includes(kind);
+    percentile.parentElement.hidden=kind!=='Percentile';
+  }
+  const saveMeasure=button('Add measure',()=>{
+    if(!selected && definitions.length>=40){status.textContent='A report supports up to 40 measures.';return;}
+    const measure={id:selected || crypto.randomUUID(),name:name.value.trim(),operation:input(operation).value,
+      left:input(left).value,right:right.hidden?'':input(right).value,
+      ...(percentile.parentElement.hidden?{}:{percentile:percentile.valueAsNumber})};
+    if(!validReportMeasure(measure,report.columns)){
+      status.textContent='Enter a name and choose the fields or percentile for this calculation.';return;
+    }
+    if(definitions.some(item=>item.id!==selected && item.name.toLowerCase()===measure.name.toLowerCase())){
+      status.textContent='Choose a different measure name.';return;
+    }
+    if(selected)definitions.splice(definitions.findIndex(item=>item.id===selected),1,measure);
+    else definitions.push(measure);
+    selected='';name.value='';draw();name.focus();
+  });
+  function draw(){
+    status.textContent='';
+    saveMeasure.textContent=selected?'Update measure':'Add measure';
+    list.replaceChildren(...definitions.map(measure=>{
+      const item=element('li'),choose=button(measure.name+' · '+measure.operation,()=>{
+        selected=measure.id;name.value=measure.name;input(operation).value=measure.operation;
+        input(left).value=measure.left;input(right).value=measure.right || report.columns[0];
+        percentile.value=measure.percentile ?? 90;updateFields();draw();name.focus();
+      });
+      choose.setAttribute('aria-pressed',String(selected===measure.id));
+      item.append(choose,ribbonTool('Remove '+measure.name,'trash',()=>{
+        definitions.splice(definitions.findIndex(item=>item.id===measure.id),1);
+        if(selected===measure.id){selected='';name.value='';}
+        draw();
+      }));
+      return item;
+    }));
+  }
+  percentile.parentElement.before(operation,left,right);
+  box.append(saveMeasure,status,button('Apply measures',()=>{onApply(definitions);box.close();},'primary'));
+  updateFields();draw();
+}
+
 function reportCalculationDialog(makeDialog,report,onApply) {
   const box=makeDialog('Calculated field'),name=field('Field name','input','',box);
   const left=reportSelect('First field',reportPairs(report.columns),report.columns[0],()=>{}),
@@ -647,20 +1207,38 @@ function importChartReport() {
   picker.click();
 }
 
-function reportFilterDialog(makeDialog,report,apply) {
-  const box=makeDialog('Add filter rule');
+function reportVisualFilters(visual,report,makeDialog,apply) {
+  const section=element('section','','report-visual-filters');
+  const filters=visual.filters || [];
+  const add=button('Add visual filter',()=>reportFilterDialog(makeDialog,report,
+    rule=>apply({filters:[...filters,rule]}),'Add visual filter'));
+  add.disabled=!report.columns.length || filters.length>=30;
+  section.append(element('h3','Visual filters'),add);
+  if(filters.length>1) section.append(reportSelect('Match visual filters',
+    [['all','All rules'],['any','Any rule']],visual.filterMode || 'all',filterMode=>apply({filterMode})));
+  for(const [index,rule] of filters.entries()){
+    const label=[rule.field,rule.op.toLowerCase(),rule.value].filter(Boolean).join(' ');
+    const remove=button(label+' ×',()=>apply({filters:filters.filter((_,i)=>i!==index)}),'report-clear-filter');
+    remove.setAttribute('aria-label','Remove visual filter '+label);
+    section.append(remove);
+  }
+  return section;
+}
+
+function reportFilterDialog(makeDialog,report,apply,title='Add filter rule') {
+  const box=makeDialog(title);
   const column=reportSelect('Filter field',reportPairs(report.columns),report.columns[0],()=>{});
-  const op=reportSelect('Condition',reportPairs(reportFilterOps),'Equals',v=>{value.parentElement.hidden=v==='Is blank';});
+  const op=reportSelect('Condition',reportPairs(reportFilterOps),'Equals',v=>{value.parentElement.hidden=reportBlankFilterOps.includes(v);});
   box.append(column,op);
   const value=field('Comparison value','input','',box);
   const status=element('p','','report-status');status.setAttribute('role','status');
   box.append(button('Apply filter',()=>{
     const condition=op.querySelector('select').value;
     const cmp=value.value;
-    if (!['Equals','Contains','Is blank'].includes(condition) && chartNumber(cmp)===null) {
+    if (reportNumericFilterOps.includes(condition) && chartNumber(cmp)===null) {
       status.textContent='Enter a number to compare.';value.focus();return;
     }
-    apply({field:column.querySelector('select').value,op:condition,value:condition==='Is blank'?'':cmp});box.close();
+    apply({field:column.querySelector('select').value,op:condition,value:reportBlankFilterOps.includes(condition)?'':cmp});box.close();
   },'primary'),status);
 }
 
@@ -679,15 +1257,49 @@ async function saveReportArtifact(target, previous, visuals, sourceBlob) {
   return saved;
 }
 
-function chooseOfficeTarget(makeDialog,visual,parent) {
+function reportPanelsSvg(grid,plots){
+  if(!grid)return null;
+  const children=[...grid.querySelectorAll('.report-facet')];
+  if(!children.some(panel=>plots.has(panel.querySelector('.report-plot'))))return null;
+  const frame=grid.getBoundingClientRect(),ns='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('width',Math.ceil(frame.width));svg.setAttribute('height',Math.ceil(frame.height));
+  const background=document.createElementNS(ns,'rect');
+  background.setAttribute('width','100%');background.setAttribute('height','100%');background.setAttribute('fill','#080808');
+  svg.append(background);
+  const parser=new DOMParser();
+  for(const panel of children){
+    const heading=panel.querySelector('h3'),label=heading.getBoundingClientRect();
+    const target=panel.querySelector('.report-plot'),bounds=target.getBoundingClientRect(),plot=plots.get(target);
+    const title=document.createElementNS(ns,'text');
+    title.setAttribute('x',label.left-frame.left);title.setAttribute('y',label.bottom-frame.top-2);
+    title.setAttribute('fill','#ddd');title.setAttribute('font-family','sans-serif');title.setAttribute('font-size','13');
+    title.textContent=heading.textContent;svg.append(title);
+    if(plot){
+      const chart=parser.parseFromString(plot.renderToSVGString(),'image/svg+xml').documentElement;
+      chart.setAttribute('x',bounds.left-frame.left);chart.setAttribute('y',bounds.top-frame.top);
+      svg.append(chart);
+    }
+  }
+  return new XMLSerializer().serializeToString(svg);
+}
+
+function reportOfficeFigures(shape,points,panels){
+  if(!panels)return [reportOfficeVisual(shape,points)];
+  if(panels.issue)throw Error(panels.issue);
+  return panels.groups.map(group=>reportOfficeVisual({...shape,title:shape.title+' · '+(group.label || '(blank)')},group.points));
+}
+
+function chooseOfficeTarget(makeDialog,visuals,title,parent) {
   const box=makeDialog('Insert into Office');
-  if(visual.sourceKind)box.append(element('p',chartKinds[visual.sourceKind]+' will be inserted as an editable data table. Use Export visual for the chart as SVG.','report-muted'));
+  const sourceKind=visuals[0].sourceKind;
+  if(sourceKind)box.append(element('p',chartKinds[sourceKind]+' will be inserted as an editable data table. Use Export visual for the chart as SVG.','report-muted'));
   const select=element('select');select.setAttribute('aria-label','Destination');
   const candidates=files.filter(f=>!f.trash && ['Doc','Slide'].includes(f.type) && (!f.officeExtension || f.officeExtension===nativeExport[f.type][1]));
   select.add(new Option('New document','Doc'));select.add(new Option('New presentation','Slide'));
   for (const f of candidates) select.add(new Option(f.name+' · '+(f.type==='Doc'?'Document':'Presentation'),f.id));
   const label=element('label','Destination');label.append(select);box.append(label);
-  const name=field('File name','input',visual.title,box);
+  const name=field('File name','input',title,box);
   const status=element('p');status.setAttribute('role','status');
   select.onchange=()=>{
     name.parentElement.hidden=!['Doc','Slide'].includes(select.value);
@@ -699,7 +1311,7 @@ function chooseOfficeTarget(makeDialog,visual,parent) {
     const target=existing || {...create(select.value,name.value.trim(),select.value==='Slide'?[[name.value.trim(),'','cover']] : ''),parent:parent || null};
     insert.disabled=true;select.disabled=true;status.textContent='Inserting…';
     try {
-      const saved=await saveReportArtifact(target,existing,[visual]);
+      const saved=await saveReportArtifact(target,existing,visuals);
       status.textContent='Inserted into '+saved.name+'.';
       insert.replaceWith(button('Open '+saved.name,()=>{box.close();openWorkspaceFile(saved);},'primary'));
     } catch(error) {
@@ -711,7 +1323,7 @@ function chooseOfficeTarget(makeDialog,visual,parent) {
             const snapshot=files.find(f=>f.id===existing.id && !f.trash);
             if(!snapshot)throw Error('The selected file is unavailable.');
             const target={...create(snapshot.type,snapshot.name+' with chart',snapshot.content),parent:snapshot.parent};
-            const result=await saveReportArtifact(target,undefined,[visual],await savedOfficeBlob(snapshot));
+            const result=await saveReportArtifact(target,undefined,visuals,await savedOfficeBlob(snapshot));
             status.textContent='Inserted into '+result.name+'.';
             insert.replaceWith(button('Open '+result.name,()=>{box.close();openWorkspaceFile(result);},'primary'));
             copy.remove();select.disabled=true;
@@ -737,7 +1349,7 @@ function chooseChartForEditor(editor) {
   function populate(){
     const source=reports.find(f=>f.id===report.value);
     choices=source.content.pages.flatMap(page=>page.visuals.map(v=>({v,page,report:source.content})));
-    visual.replaceChildren(...choices.map(({v,page},i)=>new Option(page.name+' · '+chartTitle(v),String(i))));
+    visual.replaceChildren(...choices.map(({v,page,report},i)=>new Option(page.name+' · '+chartTitle(v,report),String(i))));
   }
   report.onchange=populate;populate();
   // A live collaboration session owns its document bytes. Export a composed
@@ -747,13 +1359,15 @@ function chooseChartForEditor(editor) {
     apply.disabled=true;
     try{
       const {v,page,report}=choices[Number(visual.value)];
-      const figure=reportOfficeVisual(v,chartGroups(report,v,chartFilteredRows(report,page)));
+      const measure=report.measures?.find(item=>item.id===v.measure);
+      const shape={...v,title:chartTitle(v,report),y:measure?.name || v.y},rows=chartFilteredRows(report,page);
+      const figures=reportOfficeFigures(shape,chartGroups(report,v,rows),chartFacets(report,v,rows));
       feedback.textContent='Saving the current file…';
       const snapshot=await editor.saveForInsertion();
       if(activeEditor!==editor)throw Error('The active editor changed.');
       const current=snapshot.file || snapshot;
       const target=copy?{...create(current.type,current.name+' with chart',current.content),parent:current.parent || null}:current;
-      const saved=await saveReportArtifact(target,copy?undefined:current,[figure],snapshot.bytes);
+      const saved=await saveReportArtifact(target,copy?undefined:current,figures,snapshot.bytes);
       box.close();
       if(!copy)editor.closeConfirmed=true;
       openWorkspaceFile(saved);

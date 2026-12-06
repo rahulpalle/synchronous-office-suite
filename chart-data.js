@@ -1,22 +1,28 @@
 // Reports persist their data snapshot alongside the field bindings so a saved report can reopen offline.
 const chartKinds = {
   column:'Column',bar:'Bar',stack:'Stacked column',stackBar:'Stacked bar',percentStack:'100% stacked column',
-  line:'Line',step:'Step line',area:'Area',stackArea:'Stacked area',waterfall:'Waterfall',pareto:'Pareto',
+  line:'Line',step:'Step line',area:'Area',stackArea:'Stacked area',combo:'Column and line',waterfall:'Waterfall',pareto:'Pareto',
   pie:'Donut',solidPie:'Pie',rose:'Rose chart',funnel:'Funnel',treemap:'Treemap',sunburst:'Sunburst',sankey:'Sankey',
-  scatter:'Scatter',dot:'Dot plot',heatmap:'Heatmap',histogram:'Histogram',boxplot:'Box plot',radar:'Radar',
+  scatter:'Scatter',bubble:'Bubble',dot:'Dot plot',heatmap:'Heatmap',histogram:'Histogram',boxplot:'Box plot',radar:'Radar',
   gauge:'Gauge',table:'Summary table',kpi:'KPI'
 };
 const reportVisualFamilies = {
-  'Comparison and trends':['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','waterfall','pareto'],
+  'Comparison and trends':['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','combo','waterfall','pareto'],
   'Parts and hierarchy':['pie','solidPie','rose','funnel','treemap','sunburst','sankey'],
-  'Distribution and relationships':['scatter','dot','heatmap','histogram','boxplot','radar'],
+  'Distribution and relationships':['scatter','bubble','dot','heatmap','histogram','boxplot','radar'],
   'Totals and tables':['gauge','kpi','table']
 };
 const reportWholeMeasure = kind => ['kpi','gauge'].includes(kind);
 const reportAreaWeighted = kind => ['pie','solidPie','rose','funnel','treemap','sunburst','sankey','percentStack','pareto'].includes(kind);
 const reportCategoryInteractive = kind => !['histogram','kpi','gauge'].includes(kind);
-const reportUsesSeries = kind => !['pie','solidPie','rose','funnel','waterfall','pareto','histogram','boxplot','gauge','kpi'].includes(kind);
+const reportUsesSeries = kind => !['pie','solidPie','rose','funnel','combo','waterfall','pareto','histogram','boxplot','gauge','kpi'].includes(kind);
+const reportSecondary=kind=>kind==='combo' || kind==='bubble';
+const reportNumericCategory=kind=>kind==='scatter' || kind==='bubble';
+const reportSupportsErrorBars=kind=>['column','bar','line','step','area','scatter','dot'].includes(kind);
 const chartAggregates = ['Sum','Average','Count','Distinct count','Min','Max'];
+const reportPrepOperations=['Trim whitespace','Lowercase','Uppercase','Fill blanks','Replace values','Remove blank rows','Remove duplicates','Keep matching rows','Unpivot columns'];
+const reportMeasureOperations=['Ratio of sums','Difference of sums','Percent change','Weighted average','Median','Percentile'];
+const reportDistribution=kind=>kind==='histogram' || kind==='boxplot';
 const chartPalettes = {
   Studio:['#8ab4ff','#6ad6b4','#f6bd78','#bca6fb','#f58ca8','#8bd3e6','#e1db82'],
   Mono:['#f1f1f1','#aaa','#777','#c6c6c6','#999','#ddd'],
@@ -58,12 +64,27 @@ function joinedReportData(left,right,step) {
     if(!index.has(row[b]))index.set(row[b],[]);
     index.get(row[b]).push(row);
   }
+  if(step.uniqueRight && [...index.values()].some(matches=>matches.length>1)){
+    throw Error('The worksheet key contains duplicates. Choose a unique key or allow multiple matches.');
+  }
   const columns=[...left.columns,...step.fields.map(f=>f.to)],rows=[];
+  const keepLeft=step.mode==='full' || step.mode==='left';
+  const keepRight=step.mode==='full' || step.mode==='right';
+  const matched=new Set();
   if(columns.length>128)throw Error('A joined report supports up to 128 fields.');
   for(const row of left.rows) {
-    const matches=index.get(row[a]) || (step.mode==='left'?[null]:[]);
+    const found=index.get(row[a]);
+    if(found)matched.add(row[a]);
+    const matches=found || (keepLeft?[null]:[]);
     if(rows.length+matches.length>10000)throw Error('The join exceeds 10,000 rows. Choose a more specific key.');
     for(const match of matches) rows.push([...row,...fields.map(i=>match?.[i] ?? '')]);
+  }
+  if(keepRight)for(const row of right.rows){
+    if(row[b] && matched.has(row[b]))continue;
+    if(rows.length===10000)throw Error('The join exceeds 10,000 rows. Choose a more specific key.');
+    const values=Array(left.columns.length).fill('');
+    values[a]=row[b];
+    rows.push([...values,...fields.map(i=>row[i])]);
   }
   if(new Blob([JSON.stringify([columns,rows])]).size>2*1024*1024)throw Error('The joined report exceeds 2 MB.');
   return {columns,rows};
@@ -106,15 +127,115 @@ function validChartReport(report) {
   if(report?.source?.databaseId && (typeof report.source.databaseId!=='string' ||
     !/^[a-z0-9][a-z0-9-]{0,63}$/.test(report.source.databaseId) || report.source.url || report.source.sheetId))return false;
   if(report?.refreshSeconds!==undefined && !reportRefreshIntervals.includes(report.refreshSeconds))return false;
+  if(report?.preparation && (!Array.isArray(report.preparation) || report.preparation.length>30 ||
+    !report.preparation.every(validReportPrep) || report.preparation.length && !validReportData(report.prepBase)))return false;
+  if(report?.preparation?.length){
+    try{prepareReportData({columns:report.prepBase.columns,rows:[]},report.preparation);}catch{return false;}
+  }
+  if(report?.measures && (!Array.isArray(report.measures) || report.measures.length>40 ||
+    !Array.isArray(report.columns) || !report.measures.every(measure=>validReportMeasure(measure,report.columns)) || !unique(report.measures)))return false;
+  if(report?.bookmarks && (!Array.isArray(report.bookmarks) || report.bookmarks.length>30 ||
+    !report.bookmarks.every(item=>item && str(item.id) && str(item.name) && item.name.length<=80 && str(item.pageId) &&
+      str(item.filterField) && (item.filterValue===null || str(item.filterValue)) &&
+      Array.isArray(item.filters) && item.filters.every(validReportFilter)) || !unique(report.bookmarks)))return false;
   return report?.version===1 && (!report.calculations || Array.isArray(report.calculations) && report.calculations.every(validCalculation)) && str(report.source?.name) && Array.isArray(report.columns) &&
-    report.columns.every(str) && new Set(report.columns).size===report.columns.length &&
-    Array.isArray(report.rows) && report.rows.length<=10000 && report.columns.length<=128 &&
-    report.rows.every(row=>Array.isArray(row) && row.length===report.columns.length && row.every(str)) &&
-    new Blob([JSON.stringify([report.columns,report.rows])]).size<=2*1024*1024 &&
+    validReportData(report) &&
     Array.isArray(report.pages) && report.pages.length>0 && report.pages.every(p=>p && str(p.id) && str(p.name) &&
       (!p.filters || Array.isArray(p.filters) && p.filters.every(validReportFilter)) && str(p.filterField) && (p.filterValue===null || str(p.filterValue)) && Array.isArray(p.visuals) && p.visuals.every(v=>v &&
         str(v.id) && str(v.title) && (!v.format || Object.hasOwn(reportFormats,v.format)) && (!v.drill || str(v.drill)) && (v.target==null || Number.isFinite(v.target) && v.target>0) && Object.hasOwn(chartKinds,v.kind) && Object.hasOwn(chartPalettes,v.palette) && chartAggregates.includes(v.aggregate) &&
+        (!v.measure || !reportDistribution(v.kind) && report.measures?.some(measure=>measure.id===v.measure)) &&
+        (v.secondary===undefined || str(v.secondary)) &&
+        (v.filters===undefined || Array.isArray(v.filters) && v.filters.length<=30 && v.filters.every(validReportFilter)) &&
+        (v.filterMode===undefined || ['all','any'].includes(v.filterMode)) &&
+        reportOptional(v.appearance,validChartAppearance) && reportOptional(v.analytics,validChartAnalytics) &&
+        reportOptional(v.errorBars,validChartErrorBars) && reportOptional(v.facets,validChartFacets) &&
         [v.x,v.y,v.series].every(str)) && unique(p.visuals)) && unique(report.pages);
+}
+function validReportData(data){
+  return Boolean(Array.isArray(data?.columns) && data.columns.length<=128 &&
+    data.columns.every(column=>typeof column==='string') && new Set(data.columns).size===data.columns.length &&
+    Array.isArray(data.rows) && data.rows.length<=10000 &&
+    data.rows.every(row=>Array.isArray(row) && row.length===data.columns.length && row.every(cell=>typeof cell==='string')) &&
+    new Blob([JSON.stringify([data.columns,data.rows])]).size<=2*1024*1024);
+}
+function validReportPrep(step){
+  return Boolean(step && reportPrepOperations.includes(step.operation) &&
+    ['field','match','value'].every(key=>typeof step[key]==='string' && step[key].length<=4000) &&
+    (step.operation==='Unpivot columns'?Array.isArray(step.fields) && step.fields.length>=2 && step.fields.length<=128 &&
+      new Set(step.fields).size===step.fields.length && step.fields.every(name=>typeof name==='string' && name) &&
+      step.match.trim() && step.match.length<=100 && step.value.trim() && step.value.length<=100 && step.match!==step.value
+      :step.field || ['Trim whitespace','Remove blank rows','Remove duplicates'].includes(step.operation)));
+}
+function prepareReportData(base,steps){
+  let {columns,rows}=base;
+  for(const step of steps){
+    const index=columns.indexOf(step.field);
+    if(!validReportPrep(step)){
+      throw Error(step.operation==='Unpivot columns'?'Choose at least two columns and distinct output field names.':'Complete the preparation step.');
+    }
+    if(step.field && index<0)throw Error('A preparation step refers to an unavailable field.');
+    const {operation,match,value}=step;
+    if(operation==='Unpivot columns'){
+      const picked=step.fields.map(field=>columns.indexOf(field));
+      if(picked.includes(-1))throw Error('An unpivot column is missing. Edit that preparation step.');
+      const indices=columns.flatMap((_,i)=>picked.includes(i)?[]:[i]);
+      const next=indices.map(i=>columns[i]);
+      if(next.includes(match) || next.includes(value))throw Error('Choose unique names for the unpivot output fields.');
+      if(rows.length*picked.length>10000)throw Error('Unpivot would exceed 10,000 rows. Filter the data first.');
+      const encoder=new TextEncoder(),expanded=[];
+      let bytes=encoder.encode(JSON.stringify([[...next,match,value],[]])).length;
+      for(const row of rows){
+        const retained=indices.map(i=>row[i]);
+        for(const i of picked){
+          const output=[...retained,columns[i],row[i]];
+          bytes+=encoder.encode(JSON.stringify(output)).length+1;
+          if(bytes>2*1024*1024)throw Error('Unpivot would exceed the 2 MB report data limit.');
+          expanded.push(output);
+        }
+      }
+      columns=[...next,match,value];rows=expanded;
+    }else if(operation==='Remove duplicates'){
+      const seen=new Set();
+      rows=rows.filter(row=>{
+        const key=index===-1?JSON.stringify(row):row[index];
+        if(seen.has(key))return false;
+        seen.add(key);return true;
+      });
+    }else if(operation==='Remove blank rows'){
+      rows=rows.filter(row=>index===-1?row.some(cell=>cell.trim()):row[index].trim());
+    }else if(operation==='Keep matching rows'){
+      rows=rows.filter(row=>row[index]===match);
+    }else{
+      const change=cell=>{
+        switch(operation){
+          case 'Trim whitespace':return cell.trim();
+          case 'Lowercase':return cell.toLowerCase();
+          case 'Uppercase':return cell.toUpperCase();
+          case 'Fill blanks':return cell.trim()?cell:value;
+          case 'Replace values':return cell===match?value:cell;
+        }
+      };
+      if(bytesAfterPreparation(rows,columns,index,change)>2*1024*1024)throw Error('This step exceeds the 2 MB report data limit.');
+      rows=rows.map(row=>row.map((cell,i)=>index===-1 || i===index?change(cell):cell));
+    }
+  }
+  return {columns,rows};
+}
+function bytesAfterPreparation(rows,columns,index,change){
+  const encoder=new TextEncoder();
+  let bytes=encoder.encode(JSON.stringify([columns,[]])).length;
+  for(const row of rows){
+    bytes+=encoder.encode(JSON.stringify(row.map((cell,i)=>index===-1 || i===index?change(cell):cell))).length+1;
+    if(bytes>2*1024*1024)return bytes;
+  }
+  return bytes;
+}
+function validReportMeasure(measure,columns){
+  return Boolean(measure && typeof measure.id==='string' && measure.id &&
+    typeof measure.name==='string' && measure.name.trim() && measure.name.length<=80 &&
+    reportMeasureOperations.includes(measure.operation) && columns.includes(measure.left) &&
+    (['Median','Percentile'].includes(measure.operation) || columns.includes(measure.right)) &&
+    (measure.operation!=='Percentile' || Number.isFinite(measure.percentile) && measure.percentile>=0 && measure.percentile<=100));
 }
 function chartDataset(matrix,{allowEmpty=false}={}) {
   const data = matrix.filter(row=>row.some(c=>c!=null && String(c).trim()!==''));
@@ -222,14 +343,20 @@ async function chartWorkbook(file) {
     return raw.map(row=>row.map(v=>v instanceof Date ? XLSX.SSF.format('yyyy-mm-dd hh:mm:ss',v).replace(/ 00:00:00$/,'') : v));
   }};
 }
-const reportFilterOps=['Equals','Contains','Greater than','Less than','At least','At most','Is blank'];
+const reportNumericFilterOps=['Greater than','Less than','At least','At most'];
+const reportBlankFilterOps=['Is blank','Is not blank'];
+const reportFilterOps=['Equals','Does not equal','Contains','Does not contain',...reportNumericFilterOps,...reportBlankFilterOps];
 function validReportFilter(f) {
   return f && typeof f.field==='string' && reportFilterOps.includes(f.op) && typeof f.value==='string';
 }
 function matchesReportFilter(cell,rule) {
   if (rule.op==='Is blank') return cell==='';
+  if (rule.op==='Is not blank') return cell!=='';
   if (rule.op==='Equals') return cell===rule.value;
-  if (rule.op==='Contains') return cell.toLowerCase().includes(rule.value.toLowerCase());
+  if (rule.op==='Does not equal') return cell!==rule.value;
+  if (rule.op==='Contains' || rule.op==='Does not contain') {
+    return cell.toLowerCase().includes(rule.value.toLowerCase())===(rule.op==='Contains');
+  }
   const x=chartNumber(cell),y=chartNumber(rule.value);
   if (x===null || y===null) return false;
   return rule.op==='Greater than'?x>y:rule.op==='Less than'?x<y:rule.op==='At least'?x>=y:x<=y;
@@ -240,21 +367,87 @@ function chartFilteredRows(report,page,selection) {
   return report.rows.filter(row=>rules.every(rule=>matchesReportFilter(row[rule.i] ?? '',rule)) && (field<0 || page.filterValue===null || row[field]===page.filterValue) &&
     (selected<0 || row[selected]===selection.value) && (!selection?.parent || row[report.columns.indexOf(selection.parent.field)]===selection.parent.value));
 }
+function chartVisualRows(report,visual,rows) {
+  if(!visual.filters?.length)return rows;
+  const rules=visual.filters.map(rule=>({...rule,index:report.columns.indexOf(rule.field)}));
+  const match=visual.filterMode==='any'?'some':'every';
+  return rows.filter(row=>rules[match](rule=>rule.index>=0 && matchesReportFilter(row[rule.index] ?? '',rule)));
+}
+function chartFacets(report,visual,rows){
+  if(!visual.facets || !reportFacetKinds.includes(visual.kind))return null;
+  const index=report.columns.indexOf(visual.facets.field);
+  if(index<0)return {issue:'Choose a small multiples field that exists in the data.'};
+  const groups=new Map();
+  for(const row of chartVisualRows(report,visual,rows)){
+    const label=row[index] ?? '';
+    if(!groups.has(label))groups.set(label,[]);
+    if(groups.size>reportFacetLimit)return {issue:'Filter to '+reportFacetLimit+' groups or fewer for small multiples.'};
+    groups.get(label).push(row);
+  }
+  if(!groups.size)return {issue:'No matching data for small multiples.'};
+  return {columns:visual.facets.columns,sharedScale:visual.facets.sharedScale,
+    groups:[...groups].sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true}))
+      .map(([label,group])=>({label,points:chartGroups(report,{...visual,filters:undefined},group)}))};
+}
 function chartGroups(report,visual,rows) {
+  rows=chartVisualRows(report,visual,rows);
   const xi=report.columns.indexOf(visual.x),yi=report.columns.indexOf(visual.y),si=reportUsesSeries(visual.kind)?report.columns.indexOf(visual.series):-1;
   if(visual.kind==='histogram')return reportHistogram(rows,yi);
   if(visual.kind==='boxplot')return reportBoxPlot(rows,xi,yi);
   const whole=reportWholeMeasure(visual.kind);
+  const secondary=reportSecondary(visual.kind)?report.columns.indexOf(visual.secondary):-1;
+  const custom=report.measures?.find(measure=>measure.id===visual.measure);
+  const left=custom?report.columns.indexOf(custom.left):-1,right=custom?report.columns.indexOf(custom.right):-1;
+  const error=reportSupportsErrorBars(visual.kind)?visual.errorBars:null;
+  const low=error?.mode==='Fields'?report.columns.indexOf(error.lower):-1;
+  const high=error?.mode==='Fields'?report.columns.indexOf(error.upper):-1;
   const buckets=new Map();
   for (const row of rows) {
     const x=whole ? '' : row[xi] ?? '', series=whole ? '' : row[si] ?? '';
     const key=JSON.stringify([x,series]);
-    if (!buckets.has(key)) buckets.set(key,{x,series,sum:0,count:0,min:Infinity,max:-Infinity,numeric:0,distinct:new Set()});
-    const b=buckets.get(key),raw=row[yi],n=chartNumber(raw);
+    if (!buckets.has(key)) buckets.set(key,custom?{x,series,left:0,right:0,a:0,b:0,product:0,weight:0,values:[]}:
+      {x,series,sum:0,count:0,min:Infinity,max:-Infinity,numeric:0,distinct:new Set()});
+    const b=buckets.get(key);
+    if(low>=0 && high>=0){
+      const lower=chartNumber(row[low]),upper=chartNumber(row[high]);
+      if(lower!==null && upper!==null && lower<=upper){
+        b.interval??={count:0,low:0,high:0,min:Infinity,max:-Infinity};
+        b.interval.count++;b.interval.low+=lower;b.interval.high+=upper;
+        b.interval.min=Math.min(b.interval.min,lower);b.interval.max=Math.max(b.interval.max,upper);
+      }
+    }
+    if(secondary>=0){
+      const value=chartNumber(row[secondary]);
+      if(value!==null && (visual.kind!=='bubble' || value>=0))b.secondary=(b.secondary || 0)+value;
+    }
+    if(custom){
+      const a=chartNumber(row[left]),c=chartNumber(row[right]);
+      if(a!==null){b.left+=a;b.a++;if(right===-1)b.values.push(a);}
+      if(c!==null){b.right+=c;b.b++;}
+      if(a!==null && c!==null){b.product+=a*c;b.weight+=c;}
+      continue;
+    }
+    const raw=row[yi],n=chartNumber(raw);
     if (yi===-1 || (raw!=='' && raw!=null)) {b.count++;if (yi>=0) b.distinct.add(raw);}
     if (n!==null) {b.sum+=n;b.min=Math.min(b.min,n);b.max=Math.max(b.max,n);b.numeric++;}
   }
   function measure(b) {
+    if(custom){
+      let result;
+      if(['Median','Percentile'].includes(custom.operation)){
+        if(!b.values.length)return null;
+        b.values.sort((a,c)=>a-c);
+        const index=(b.values.length-1)*(custom.operation==='Median'?0.5:custom.percentile/100);
+        const floor=Math.floor(index);
+        result=b.values[Math.ceil(index)]*(index-floor)+b.values[floor]*(1-index+floor);
+      }else if(custom.operation==='Weighted average')result=b.product/b.weight;
+      else if(b.a && b.b){
+        if(custom.operation==='Difference of sums')result=b.left-b.right;
+        else if(custom.operation==='Percent change')result=(b.left-b.right)/Math.abs(b.right);
+        else result=b.left/b.right;
+      }
+      return Number.isFinite(result)?result:null;
+    }
     if (visual.aggregate==='Count') return b.count;
     if (visual.aggregate==='Distinct count') return b.distinct.size;
     if (!b.numeric) return null;
@@ -265,8 +458,23 @@ function chartGroups(report,visual,rows) {
       default: return b.sum;
     }
   }
-  const points=[...buckets.values()].map(b=>({x:b.x,series:b.series,value:measure(b)}));
-  if (!points.length && whole && ['Count','Distinct count'].includes(visual.aggregate)) points.push({x:'',series:'',value:0});
+  const points=[...buckets.values()].map(b=>{
+    const point={x:b.x,series:b.series,value:measure(b)};
+    if(reportSecondary(visual.kind))point.secondary=Number.isFinite(b.secondary)?b.secondary:null;
+    if(error && Number.isFinite(point.value)){
+      let interval;
+      if(error.mode==='Percent'){
+        const offset=Math.abs(point.value)*error.percent/100;
+        interval=[point.value-offset,point.value+offset];
+      }else if(b.interval){
+        const {low,high,min,max,count}=b.interval;
+        interval=error.aggregate==='Range'?[min,max]:error.aggregate==='Sum'?[low,high]:[low/count,high/count];
+      }
+      if(interval?.every(Number.isFinite) && interval[0]<=point.value && interval[1]>=point.value)point.interval=interval;
+    }
+    return point;
+  });
+  if (!custom && !points.length && whole && ['Count','Distinct count'].includes(visual.aggregate)) points.push({x:'',series:'',value:0});
   if(visual.kind==='pareto')return points.sort((a,b)=>(b.value || 0)-(a.value || 0));
   if (visual.sort==='Category A–Z') points.sort((a,b)=>a.x.localeCompare(b.x,undefined,{numeric:true}));
   if (visual.sort==='Value descending' || visual.sort==='Value ascending') {
@@ -310,11 +518,12 @@ function reportBoxPlot(rows,category,measure) {
     return {x,series:'',value:box[2],box};
   });
 }
-function chartTitle(v) {
+function chartTitle(v,report) {
   if(v.title)return v.title;
   if(v.kind==='histogram')return 'Distribution of '+(v.y || 'values');
   if(v.kind==='boxplot')return (v.y || 'Values')+' distribution'+(v.x?' by '+v.x:'');
-  return (v.aggregate==='Count' && !v.y ? 'Row count' : v.aggregate+' of '+v.y)+(v.x && !reportWholeMeasure(v.kind)?' by '+v.x:'');
+  const name=report?.measures?.find(measure=>measure.id===v.measure)?.name;
+  return (name || (v.aggregate==='Count' && !v.y ? 'Row count' : v.aggregate+' of '+v.y))+(v.x && !reportWholeMeasure(v.kind)?' by '+v.x:'');
 }
 const reportFormats = {
   Number:new Intl.NumberFormat(undefined,{maximumFractionDigits:3}),Integer:new Intl.NumberFormat(undefined,{maximumFractionDigits:0}),
@@ -325,7 +534,7 @@ function chartFormat(n,format='Number') {return n==null?'—':(reportFormats[for
 function chartReportText(report) {
   return report.pages.map(page=>{
     const rows=chartFilteredRows(report,page);
-    return [page.name,...page.visuals.map(v=>chartTitle(v)+'\n'+chartGroups(report,v,rows).slice(0,100).map(p=>[p.x,p.series,chartFormat(p.value,v.format)].filter(Boolean).join(' · ')).join('\n'))].join('\n\n');
+    return [page.name,...page.visuals.map(v=>chartTitle(v,report)+'\n'+chartGroups(report,v,rows).slice(0,100).map(p=>[p.x,p.series,chartFormat(p.value,v.format)].filter(Boolean).join(' · ')).join('\n'))].join('\n\n');
   }).join('\n\n');
 }
 function chartExportCsv(name,rows) {
@@ -364,8 +573,12 @@ function addReportCalculation(data,calc) {
 }
 
 function reportPlotIssue(v,points) {
-  if(!points.length || points.every(p=>p.value===null))return 'No matching numeric data.';
-  if(v.kind==='scatter' && points.every(p=>chartNumber(p.x)===null || p.value===null))return 'Choose a numeric category for the scatter plot.';
+  if(!points.length || points.every(p=>p.value===null && (v.kind!=='combo' || p.secondary===null)))return 'No matching numeric data.';
+  if(v.appearance?.scale==='Logarithmic' && reportLogKinds.includes(v.kind) &&
+    points.some(point=>typeof point.value==='number' && point.value<=0))return 'A logarithmic axis requires positive values. Choose Linear or filter out zero and negative values.';
+  if(reportNumericCategory(v.kind) && points.every(p=>chartNumber(p.x)===null || p.value===null))return 'Choose a numeric category.';
+  if(reportSecondary(v.kind) && !v.secondary)return v.kind==='bubble'?'Choose a bubble size field.':'Choose a line field.';
+  if(v.kind==='bubble' && points.every(p=>!(p.secondary>0)))return 'Choose a bubble size field with positive values.';
   if(v.kind==='heatmap' && !v.series)return 'Choose a Series field to set the heatmap rows.';
   if(v.kind==='sankey' && !v.series)return 'Choose a Series field to set the flow destinations.';
   if(v.kind==='sankey' && new Set(points.map(p=>p.x)).size+new Set(points.map(p=>p.series)).size>80)return 'Filter to 80 combined source and destination categories or fewer.';
@@ -379,7 +592,63 @@ function reportPlotIssue(v,points) {
   if(groups>80 || groups*new Set(points.map(p=>p.x)).size>60000)return 'Filter the page or choose a series with fewer distinct values to draw this visual.';
   return '';
 }
-function reportPlotOption(v,points) {
+function reportPlotOption(v,points,messages=[]) {
+  const option=baseReportPlotOption(v,points);
+  applyChartAppearance(option,v);
+  if(v.panelColors){
+    const colors=v.appearance?.color?[v.appearance.color,...chartPalettes[v.palette].slice(1)]:chartPalettes[v.palette];
+    option.color=option.series.map(series=>colors[(v.panelColors.get(series.name) ?? v.panelColors.get('') ?? 0)%colors.length]);
+  }
+  applyChartAnalytics(option,v,points);
+  const before=option.series.length;
+  applyReportTimeAnalytics(option,v,points,messages);
+  if(option.series.length>before && v.appearance?.legend!=='Hidden')reportOverlayLegend(option);
+  applyReportErrorBars(option,v,points,messages);
+  return option;
+}
+function reportPanelVisual(visual,panels){
+  const names=[...new Set(panels.groups.flatMap(group=>group.points.map(point=>point.series)))].sort();
+  visual={...visual,panelColors:new Map(names.map((name,index)=>[name,index]))};
+  if(!panels.sharedScale)return visual;
+  const appearance={...visual.appearance};
+  let min=Infinity,max=-Infinity;
+  const include=value=>{
+    if(!Number.isFinite(value) || appearance.scale==='Logarithmic' && value<=0)return;
+    min=Math.min(min,value);max=Math.max(max,value);
+  };
+  for(const {points} of panels.groups){
+    const categories=[...new Set(points.map(point=>point.x))];
+    const forecasts=visual.analytics?.forecast,series=new Map();
+    const canForecast=forecasts && appearance.scale!=='Logarithmic' && reportTimeKinds.includes(visual.kind) &&
+      reportFutureCategories(categories,forecasts);
+    for(const point of points){
+      include(point.value);for(const bound of point.interval || [])include(bound);
+      if(canForecast){
+        if(!series.has(point.series))series.set(point.series,new Map());
+        series.get(point.series).set(point.x,point.value);
+      }
+    }
+    for(const values of series.values())for(const prediction of reportForecast(categories.map(x=>values.get(x)),forecasts,visual.analytics.seasonLength)){
+      include(prediction[2]);include(prediction[3]);
+    }
+  }
+  for(const reference of visual.analytics?.references || []){
+    if(reference.axis==='horizontal')continue;
+    include(reference.value);include(reference.end);
+  }
+  if(!Number.isFinite(min) || !Number.isFinite(max))return visual;
+  if(appearance.scale==='Logarithmic'){
+    min=10**Math.floor(Math.log10(min));max=10**Math.ceil(Math.log10(max));
+    if(min===max)max*=10;
+  }else{
+    min=Math.min(0,min);max=Math.max(0,max);
+    if(min===max)max=1;
+  }
+  min=appearance.minimum ?? min;max=appearance.maximum ?? max;
+  if(!Number.isFinite(min) || !Number.isFinite(max) || min>=max)return visual;
+  return {...visual,appearance:{...appearance,minimum:min,maximum:max}};
+}
+function baseReportPlotOption(v,points) {
   const grouped=new Map(),categories=[...new Set(points.map(p=>p.x))];
   for (const point of points) {
     if (!grouped.has(point.series)) grouped.set(point.series,new Map());
@@ -442,11 +711,29 @@ function reportPlotOption(v,points) {
   }
   const category={...axis,type:'category',data:categories,axisLabel:{...axis.axisLabel,width:85,overflow:'truncate',formatter:value=>value || '(blank)'}};
   const valueAxis={...axis,type:'value',axisLabel:{...axis.axisLabel,formatter:n=>chartFormat(n,v.format)}};
-  const horizontal=['bar','stackBar','dot'].includes(v.kind),scatter=v.kind==='scatter';
+  const horizontal=['bar','stackBar','dot'].includes(v.kind),scatter=reportNumericCategory(v.kind);
   option.grid={left:12,right:20,top:18,bottom:v.series?38:12,containLabel:true};
   option.xAxis=scatter?{...axis,type:'value'}:horizontal?valueAxis:category;
   option.yAxis=horizontal ? category : valueAxis;
   if (horizontal) option.yAxis.inverse=true;
+  if(v.kind==='bubble'){
+    let maximum=0;
+    const series=new Map();
+    for(const point of points){
+      const x=chartNumber(point.x);
+      if(x===null || point.value===null || !(point.secondary>0))continue;
+      maximum=Math.max(maximum,point.secondary);
+      if(!series.has(point.series))series.set(point.series,[]);
+      series.get(point.series).push({category:point.x,value:[x,point.value,point.secondary]});
+    }
+    option.tooltip={...option.tooltip,valueFormatter:undefined,formatter:info=>{
+      const [x,y,size]=info.value;
+      return 'Horizontal '+chartFormat(x)+'\nValue '+chartFormat(y,v.format)+'\nSize '+chartFormat(size);
+    }};
+    option.series=[...series].map(([name,data])=>({type:'scatter',name, data,
+      symbolSize:point=>Math.max(4,Math.sqrt(point[2]/maximum)*36),itemStyle:{opacity:.72}}));
+    return option;
+  }
   if(v.kind==='heatmap'){
     const heatSeries=[...grouped.keys()];
     const values=points.map(p=>p.value).filter(Number.isFinite);
@@ -468,6 +755,15 @@ function reportPlotOption(v,points) {
     option.dataZoom=[{type:'slider',[horizontal?'yAxisIndex':'xAxisIndex']:0,startValue:0,endValue:17,height:12,width:horizontal?12:undefined,
       ...(horizontal?{right:0,height:'80%'}:{bottom:v.series?26:2}),backgroundColor:'#141414',borderColor:'#333',showDetail:false}];
     if (!horizontal) option.grid.bottom+=18;
+  }
+  if(v.kind==='combo'){
+    option.grid.right=32;option.grid.bottom+=20;
+    option.legend.show=true;
+    option.yAxis=[valueAxis,{...axis,type:'value',splitLine:{show:false}}];
+    option.series=[{type:'bar',name:v.y || 'Row count',data:points.map(point=>({category:point.x,value:point.value}))},
+      {type:'line',name:'Sum of '+v.secondary,yAxisIndex:1,data:points.map(point=>({category:point.x,value:point.secondary})),
+        tooltip:{valueFormatter:value=>chartFormat(value)}}];
+    return option;
   }
   if(v.kind==='boxplot'){
     option.tooltip.valueFormatter=undefined;
@@ -497,7 +793,7 @@ function reportPlotOption(v,points) {
         const y=Math.max(bounds.y,Math.min(start[1],end[1])),bottom=Math.min(bounds.y+bounds.height,Math.max(start[1],end[1]));
         if(right<=x || bottom<=y)return;
         return {type:'rect',shape:{x,y,width:right-x,height:bottom-y},
-          style:{fill:chartPalettes[v.palette][api.value(3)>=0?0:1]}};
+          style:{fill:api.value(3)>=0?(v.appearance?.color || chartPalettes[v.palette][0]):chartPalettes[v.palette][1]}};
       },
       data:points.map((p,index)=>{
         const start=running;

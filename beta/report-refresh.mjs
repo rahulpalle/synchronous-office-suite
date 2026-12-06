@@ -11,7 +11,7 @@ export function createReportRefresh(db,sources) {
     configuration=excluded.configuration,refreshed=excluded.refreshed,attempted=excluded.attempted,error=excluded.error,data=excluded.data`);
   let running=false;
   function cached(source) {
-    const row=get.get(source.id,sources.key(source));
+    const row=get.get(sources.cacheId(source),sources.key(source));
     if(!row?.refreshed)return null;
     return {...JSON.parse(row.data),fetchedAt:row.refreshed,refreshError:row.error};
   }
@@ -29,8 +29,8 @@ export function createReportRefresh(db,sources) {
           if(report?.type!=='Chart' || report.trash || !scheduledIntervals.has(dataset?.refreshSeconds))continue;
           const source=sources.connection(dataset.source?.databaseId,account);
           if(!source)continue;
-          const duration=dataset.refreshSeconds*1000,current=wanted.get(source.id);
-          if(!current || duration<current.duration)wanted.set(source.id,{source,duration});
+          const id=sources.cacheId(source),duration=dataset.refreshSeconds*1000,current=wanted.get(id);
+          if(!current || duration<current.duration)wanted.set(id,{source,duration});
         }
       }
       for(const [id,{source,duration}] of wanted){

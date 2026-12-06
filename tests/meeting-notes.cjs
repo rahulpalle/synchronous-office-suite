@@ -20,23 +20,23 @@ const {join} = require('node:path');
     watch(page); await page.goto(url);
     const nav = name => page.locator('#nav').getByRole('button',{name,exact:true}).click();
     const btn = (parent,name) => parent.getByRole('button',{name,exact:true});
-    await nav('Meetings'); await btn(page,'Create invite link').click();
+    await nav('Meetings'); await page.locator('.meeting-launch-trigger').click(); await btn(page,'Create invite link').click();
     const invite = await page.getByLabel('Meeting link',{exact:true}).inputValue();
-    const organizer=await page.getByRole('link',{name:'Open room',exact:true}).getAttribute('href');
+    const organizer=await page.locator('.meeting-invite').getByRole('link',{name:'Start as host',exact:true}).getAttribute('href');
     assert.ok(organizer.startsWith(invite+'~'));
     const alice = await context.newPage();
     const bobContext = await browser.newContext({permissions:['microphone','camera']});
     const bob = await bobContext.newPage();
     for (const [person,name] of [[alice,'Alice'],[bob,'Bob']]) {
       watch(person); await person.goto(name==='Alice'?organizer:invite); await person.getByLabel('Your name').fill(name);
-      await btn(person,'Camera').click(); await btn(person,'Microphone').click(); await btn(person,'Join now').click();
+      if(name==='Alice')await person.getByLabel('Meeting access').selectOption('private');
+      await btn(person,'Camera').click(); await btn(person,'Microphone').click(); await btn(person,name==='Alice'?'Start meeting':'Join now').click();
       if (name==='Bob') {
         await person.getByText('Waiting for the host to admit you…').waitFor();
         assert.equal(await person.locator('#stage').isVisible(),false);
         await btn(alice,'Admit Bob').click();
       }
       await person.locator('#tiles #preview').waitFor();
-      if(name==='Alice') await btn(alice,'Waiting room').click();
     }
     await btn(alice,'Participants').click();
     for (const person of [alice,bob]) {

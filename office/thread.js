@@ -55,6 +55,109 @@ Module.zetajs.then(bridge => {
   function canChangeWorksheets(){
     return !preserveStructureLock && !model.isReadonly() && !model.isProtected();
   }
+  function visibleWorksheets(sheets){
+    return sheets.getElementNames().filter(name=>sheets.getByName(name).getPropertyValue('IsVisible'));
+  }
+  function changeWorksheet({kind,sheet,direction}){
+    const sheets=model.getSheets();
+    if(!canChangeWorksheets() || !sheets.hasByName(sheet))throw Error('This workbook does not allow changing this worksheet.');
+    const visible=visibleWorksheets(sheets),index=visible.indexOf(sheet);
+    if(index<0)throw Error('Choose a visible worksheet.');
+    const controller=model.getCurrentController();
+    const active=controller.getActiveSheet().getName();
+    if(kind==='delete-sheet' || kind==='hide-sheet'){
+      if(visible.length<2)throw Error('Keep at least one visible worksheet.');
+      const remaining=active===sheet?visible[index+1] || visible[index-1]:active;
+      if(kind==='delete-sheet')sheets.removeByName(sheet);
+      else{
+        if(active===sheet)controller.setActiveSheet(sheets.getByName(remaining));
+        sheets.getByName(sheet).setPropertyValue('IsVisible',false);
+      }
+      if(controller.getActiveSheet().getName()!==remaining)controller.setActiveSheet(sheets.getByName(remaining));
+      return;
+    }
+    const names=sheets.getElementNames();
+    if(kind==='move-sheet'){
+      if(direction!==-1 && direction!==1)throw Error('Choose a worksheet move direction.');
+      const neighbor=visible[index+direction];
+      if(neighbor){
+        sheets.moveByName(sheet,names.indexOf(neighbor)+(direction===1?1:0));
+        if(controller.getActiveSheet().getName()!==active)controller.setActiveSheet(sheets.getByName(active));
+      }
+      return;
+    }
+    const used=new Set(names.map(name=>name.toLowerCase()));
+    let copy,number=1;
+    do{
+      const suffix=number===1?' (copy)':' (copy '+number+')';
+      copy=sheet.slice(0,31-suffix.length).replace(/[\uD800-\uDBFF]$/,'')+suffix;
+      number++;
+    }while(used.has(copy.toLowerCase()));
+    sheets.copyByName(sheet,copy,names.indexOf(sheet)+1);
+    controller.setActiveSheet(sheets.getByName(copy));
+  }
+  function reorderWorksheet({sheet,target,after}){
+    const sheets=model.getSheets(),visible=visibleWorksheets(sheets);
+    if(!canChangeWorksheets() || !visible.includes(sheet) || !visible.includes(target) || typeof after!=='boolean')
+      throw Error('Choose two visible worksheets in an unlocked workbook.');
+    const names=sheets.getElementNames(),from=names.indexOf(sheet),to=names.indexOf(target)+Number(after);
+    if(sheet===target || to===from || to===from+1)return;
+    const controller=model.getCurrentController(),active=controller.getActiveSheet().getName();
+    sheets.moveByName(sheet,to);
+    if(controller.getActiveSheet().getName()!==active)controller.setActiveSheet(sheets.getByName(active));
+  }
+  function unhideWorksheets(names){
+    const sheets=model.getSheets();
+    if(!canChangeWorksheets() || !Array.isArray(names) || !names.length ||
+      !names.every(name=>sheets.hasByName(name) && !sheets.getByName(name).getPropertyValue('IsVisible')))
+      throw Error('Choose hidden worksheets in an unlocked workbook.');
+    for(const name of new Set(names))sheets.getByName(name).setPropertyValue('IsVisible',true);
+  }
+  function setWorksheetAppearance(data){
+    const sheets=model.getSheets();
+    if(model.isReadonly() || !visibleWorksheets(sheets).includes(data.sheet))throw Error('Choose an editable worksheet.');
+    const sheet=sheets.getByName(data.sheet);
+    if(data.kind==='sheet-color'){
+      if(!canChangeWorksheets() || data.color!==null && !/^#[a-f0-9]{6}$/i.test(data.color))throw Error('Choose a tab color in an unlocked workbook.');
+      const value=data.color===null?-1:parseInt(data.color.slice(1),16);
+      sheet.setPropertyValue('TabColor',new bridge.Any(bridge.type.long,value));
+    }else if(data.kind==='protect-sheet'){
+      if(!sheet.isProtected())sheet.protect(data.password);
+    }else if(sheet.isProtected()){
+      try {sheet.unprotect(data.password);}catch {throw Error('The worksheet password is incorrect.');}
+    }
+  }
+  function worksheetDetails(sheets,names){
+    return Object.fromEntries(names.map(name=>{
+      const sheet=sheets.getByName(name),color=sheet.getPropertyValue('TabColor');
+      return [name,{color:Number.isInteger(color) && color>=0 && color<=0xffffff?'#'+color.toString(16).padStart(6,'0'):null,
+        protected:sheet.isProtected()}];
+    }));
+  }
+  function transferWorksheet({id,sheet,existing}){
+    if(typeof id!=='string' || !/^[a-f0-9-]{36}$/.test(id) || !visibleWorksheets(model.getSheets()).includes(sheet))
+      throw Error('Choose a worksheet in the current workbook.');
+    const input=existing?'file:///tmp/sheet-'+id+'.xlsx':'private:factory/scalc';
+    const security=[prop('Hidden',true),prop('MacroExecutionMode',new bridge.Any(bridge.type.short,css.document.MacroExecMode.NEVER_EXECUTE)),
+      prop('UpdateDocMode',new bridge.Any(bridge.type.short,css.document.UpdateDocMode.NO_UPDATE))];
+    const target=desktop.loadComponentFromURL(input,'_blank',0,security);
+    if(!target)throw Error('The destination workbook could not be opened.');
+    try{
+      if(target.isReadonly() || target.isProtected())throw Error('Unlock the destination workbook before transferring a worksheet.');
+      const sheets=target.getSheets(),count=sheets.getCount();
+      const blank=existing?null:sheets.getElementNames()[0];
+      const source=model.getSheets().getByName(sheet);
+      const index=sheets.importSheet(model,sheet,count);
+      if(index<0 || sheets.getCount()!==count+1)throw Error('The worksheet could not be copied.');
+      const imported=sheets.getByName(sheets.getElementNames()[index]);
+      imported.setPropertyValue('TabColor',new bridge.Any(bridge.type.long,source.getPropertyValue('TabColor')));
+      if(source.isProtected() && !imported.isProtected())throw Error('Unprotect the worksheet before transferring it to this workbook.');
+      if(blank)sheets.removeByName(blank);
+      const output='transferred-'+id+'.xlsx';
+      target.storeToURL('file:///tmp/'+output,[prop('FilterName',formats.xlsx[1]),prop('Overwrite',true)]);
+      port.postMessage({kind:'worksheet-transfer-result',id,output,revision});
+    }finally{target.dispose();}
+  }
   let validationRange;
   const ruleTypes=['ANY','WHOLE','DECIMAL','LIST','DATE','TIME','TEXT_LEN','CUSTOM'];
   const ruleOperators=['BETWEEN','NOT_BETWEEN','EQUAL','NOT_EQUAL','LESS','GREATER','LESS_EQUAL','GREATER_EQUAL'];
@@ -111,6 +214,55 @@ Module.zetajs.then(bridge => {
   let printLayout;
   let extension;
   let revision = 0;
+  let scoutSelection;
+  function readScoutSelection(id) {
+    const controller=model.getCurrentController();
+    const module=formats[extension][0];
+    let target, value;
+    scoutSelection=undefined;
+    if(module==='scalc'){
+      target=controller.getSelection();
+      const area=target?.getRangeAddress?.();
+      if(!area || (area.EndRow-area.StartRow+1)*(area.EndColumn-area.StartColumn+1)>200)
+        throw Error('Select one range of up to 200 cells.');
+      value={kind:'cells',rows:target.getFormulaArray()};
+    }else if(module==='swriter' || module==='simpress'){
+      const selection=module==='swriter' ? controller.getViewCursor() : controller.getSelection();
+      if(selection?.getStart?.() && selection?.getText?.() && selection.getString?.()){
+        target=selection.getText().createTextCursorByRange(selection.getStart());
+        target.gotoRange(selection.getEnd(),true);
+      }else if(module==='simpress' && selection?.getCount?.()===1){
+        const shape=selection.getByIndex(0);
+        target=shape.createTextCursor?.();
+        if(target){target.gotoStart(false);target.gotoEnd(true);}
+      }
+      if(!target)throw Error(module==='swriter'?'Highlight the text you want Scout to edit.':'Select one text box or highlight its text.');
+      value={kind:'text',text:target.getString()};
+    }else throw Error('This editor does not support Scout selection edits.');
+    if(JSON.stringify(value).length>12000)throw Error('Select a smaller section to edit.');
+    scoutSelection={id,target,value,revision};
+    return value;
+  }
+  function applyScoutSelection(id,replacement) {
+    const selection=scoutSelection;
+    if(!selection || selection.id!==id || selection.revision!==revision || model.isReadonly())
+      throw Error('The file or selection changed. Select it again and retry.');
+    const {target,value}=selection;
+    if(value.kind==='cells'){
+      if(!Array.isArray(replacement) || replacement.length!==value.rows.length ||
+          replacement.some((row,i)=>!Array.isArray(row) || row.length!==value.rows[i].length ||
+            row.some(cell=>typeof cell!=='string' || cell.length>2000)))
+        throw Error('The replacement must match the selected rows and columns.');
+    }else if(typeof replacement!=='string' || !replacement.length || replacement.length>12000)
+      throw Error('Scout did not supply valid replacement text.');
+    scoutSelection=undefined;
+    const undo=model.getUndoManager();
+    undo.enterUndoContext('Scout selection edit');
+    try{
+      if(value.kind==='cells')target.setFormulaArray(replacement);
+      else target.setString(replacement);
+    }finally{undo.leaveUndoContext();}
+  }
   let changeListener;
   let saveListener;
   let writing = false;
@@ -391,8 +543,10 @@ Module.zetajs.then(bridge => {
       const sheet=controller.getActiveSheet(), selection=controller.getSelection();
       const range=selection?.getRangeAddress?.() || selection?.getRangeAddresses?.()[0];
       const sheets=model.getSheets();
+      const visible=visibleWorksheets(sheets);
       const view={kind:'navigation-state',pickId,addressRequest,editCell,sheet:sheet.getName(),canAddSheet:canChangeWorksheets(),
-        sheets:sheets.getElementNames().filter(name=>sheets.getByName(name).getPropertyValue('IsVisible'))};
+        sheets:visible,hiddenSheets:sheets.getElementNames().filter(name=>!visible.includes(name)),
+        sheetDetails:worksheetDetails(sheets,visible),canProtectSheet:!model.isReadonly()};
       if (!range){port.postMessage({...view,address:'',value:''});return;}
       const cell=sheet.getCellByPosition(range.StartColumn,range.StartRow);
       function cellAddress(column,row) {
@@ -821,6 +975,22 @@ Module.zetajs.then(bridge => {
         if(problem)port.postMessage({kind:'view-feedback',message:problem});
         else sheets.getByName(data.sheet).setName(name);
         selectionState();
+      } else if(['delete-sheet','duplicate-sheet','move-sheet','hide-sheet'].includes(data.kind) && formats[extension][0]==='scalc'){
+        changeWorksheet(data);selectionState();
+      } else if(data.kind==='reorder-sheet' && formats[extension][0]==='scalc'){
+        reorderWorksheet(data);selectionState();
+      } else if(data.kind==='unhide-sheets' && formats[extension][0]==='scalc'){
+        unhideWorksheets(data.sheets);selectionState();
+      } else if(['sheet-color','protect-sheet','unprotect-sheet'].includes(data.kind) && formats[extension][0]==='scalc'){
+        setWorksheetAppearance(data);selectionState();
+        if(data.kind!=='sheet-color')port.postMessage({kind:'view-feedback',
+          message:data.kind==='protect-sheet'?'Worksheet protected.':'Worksheet unprotected.'});
+      } else if(data.kind==='transfer-worksheet' && formats[extension][0]==='scalc'){
+        transferWorksheet(data);
+      } else if(data.kind==='finish-worksheet-move' && formats[extension][0]==='scalc'){
+        if(data.revision!==revision)throw Error('The source workbook changed after the destination copy was created.');
+        changeWorksheet({...data,kind:'delete-sheet'});selectionState();
+        port.postMessage({kind:'worksheet-transfer-result',id:data.id});
       } else if(data.kind==='add-sheet' && formats[extension][0]==='scalc') {
         if(!canChangeWorksheets()) {
           port.postMessage({kind:'view-feedback',message:'This workbook does not allow adding worksheets.'});
@@ -1263,6 +1433,13 @@ Module.zetajs.then(bridge => {
       } else if (data.kind === 'chart-source') {
         try { port.postMessage({kind:'chart-source',id:data.id,...chartSource(data.worksheet)}); }
         catch(error){port.postMessage({kind:'chart-source',id:data.id,error:error.message || 'Could not read the active worksheet.'});}
+      } else if (data.kind === 'scout-selection' || data.kind === 'scout-apply') {
+        try {
+          const selection=data.kind==='scout-selection' ? readScoutSelection(data.id) : applyScoutSelection(data.id,data.replacement);
+          port.postMessage({kind:'scout-result',id:data.id,selection});
+        }catch(error){
+          port.postMessage({kind:'scout-result',id:data.id,error:error?.Message || error?.message || 'The selection could not be edited.'});
+        }
       } else if (data.kind === 'context') {
         port.postMessage({ kind: 'context', text: contextText(), sheetPreview });
       }
@@ -1281,6 +1458,14 @@ Module.zetajs.then(bridge => {
         if(data.kind==='select-cell' && data.addressRequest)selectionState(undefined,data.addressRequest);
         console.warn('Editor view',data.kind,error?.Message || error?.message || String(error));
         if (data.kind==='select-cell' || data.kind==='cell-entry') port.postMessage({kind:'view-feedback',message:'Check the cell reference and whether the sheet allows editing.'});
+        return;
+      }
+      if(['delete-sheet','duplicate-sheet','move-sheet','hide-sheet','reorder-sheet','unhide-sheets','sheet-color','protect-sheet','unprotect-sheet'].includes(data.kind)){
+        port.postMessage({kind:'view-feedback',message:error instanceof Error?error.message:'The worksheet change could not be applied.'});
+        selectionState();return;
+      }
+      if(data.kind==='transfer-worksheet' || data.kind==='finish-worksheet-move'){
+        port.postMessage({kind:'worksheet-transfer-result',id:data.id,error:error instanceof Error?error.message:'Could not copy the worksheet to the destination workbook.'});
         return;
       }
       if(data.kind==='clipboard-graphics'){port.postMessage({kind:data.kind,token:data.token});return;}

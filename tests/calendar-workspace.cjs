@@ -2,6 +2,9 @@
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { chromium } = require('playwright');
+const {mkdtemp,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
 
 const calendarFile = [
   'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN',
@@ -11,13 +14,15 @@ const calendarFile = [
   'BEGIN:VEVENT', 'UID:weekly@example.test', 'DTSTAMP:20270101T000000Z', 'SUMMARY:Moved review',
   'RECURRENCE-ID;TZID=America/New_York:20270316T110000', 'DTSTART:20270317T200000Z', 'DTEND:20270317T210000Z', 'END:VEVENT',
   'BEGIN:VEVENT', 'UID:offsite@example.test', 'DTSTAMP:20270101T000000Z', 'SUMMARY:Offsite',
-  'DTSTART;VALUE=DATE:20270303', 'DTEND;VALUE=DATE:20270305', 'ATTENDEE:mailto:guest@example.test',
+  'DTSTART;VALUE=DATE:20270303', 'DTEND;VALUE=DATE:20270305', 'ATTENDEE:mailto:guest@example.test','CLASS:PRIVATE',
   'BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-PT15M','DESCRIPTION:Reminder','END:VALARM', 'END:VEVENT', 'END:VCALENDAR'
 ].join('\r\n');
 
 (async () => {
   const { createWorkspaceHandler } = await import('../server.mjs');
-  const server = createServer(createWorkspaceHandler({apiKey:'',models:[]}));
+  const {createShareService}=await import('../share-service.mjs');
+  const directory=await mkdtemp(join(tmpdir(),'synchronous-shared-calendar-'));
+  const server = createServer(createWorkspaceHandler({apiKey:'',models:[],shareService:createShareService({directory})}));
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   let browser;
   try {
@@ -32,6 +37,8 @@ const calendarFile = [
     await page.goto('http://127.0.0.1:' + server.address().port);
     await nav('Calendar');
     const monthHeading=page.locator('.calendar-toolbar h2');
+    const searchCalendar=page.getByLabel('Search calendar',{exact:true});
+    assert.equal(await page.locator('.calendar-view-letter').textContent(),'M');
     await page.getByRole('button',{name:'Next period',exact:true}).click();
     assert.equal(await monthHeading.textContent(),'April 2027');
     await page.getByRole('button',{name:'Today',exact:true}).click();
@@ -41,8 +48,10 @@ const calendarFile = [
       await view.selectOption(id);
       await page.locator('.fc-' + id + '-view').waitFor();
     }
+    await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     assert.ok((await page.locator('.fc-dayGridMonth-view').boundingBox()).height > 450);
     for (let i=0; i<2; i++) {
+      await searchCalendar.click();
       const choose = page.waitForEvent('filechooser');
       await page.getByRole('button',{name:'Import calendar file'}).click();
       await (await choose).setFiles({name:'March.ics',mimeType:'text/calendar',buffer:Buffer.from(calendarFile)});
@@ -113,7 +122,7 @@ const calendarFile = [
     await dialog.getByLabel('Calendar invite reminder').selectOption('10');
     await dialog.getByLabel('Show as').selectOption('free');
     await dialog.getByRole('button',{name:'Save',exact:true}).click();
-    await page.locator('.calendar-options summary').click();
+    await searchCalendar.click();
     await page.getByLabel('Search this calendar').fill('ops@example.test');
     await page.getByText('Availability check',{exact:true}).waitFor();
     await page.locator('.fc-event').filter({hasText:'Design check'}).first().waitFor({state:'detached'});
@@ -124,10 +133,55 @@ const calendarFile = [
     assert.match(calendar,/ATTENDEE;RSVP=TRUE:mailto:qa@example.test/i);
     assert.match(calendar,/TRIGGER:-PT10M/);assert.match(calendar,/TRANSP:TRANSPARENT/);
     assert.match(calendar,/Revised agenda/);
+    await page.route('**/api/calendars/status',route=>route.fulfill({json:{google:{connected:true}}}));
+    await page.route('**/api/calendars/google/events?*',route=>route.fulfill({json:{events:[
+      {title:'Connected demo',start:'2027-03-18T16:00:00.000Z',end:'2027-03-18T16:30:00.000Z',allDay:false,
+        guests:['hidden@example.test'],join:'https://meeting.example.test/private'},
+      {title:'Hidden provider title',private:true,start:'2027-03-19',end:'2027-03-20',allDay:true}
+    ]}}));
+    await page.getByRole('button',{name:'Share calendar link'}).click();
+    await dialog.getByLabel('From date').fill('2027-03-01');
+    await dialog.getByLabel('Through date').fill('2027-03-31');
+    await dialog.getByLabel('Include Google Calendar').check();
+    await dialog.getByRole('button',{name:'Create share link',exact:true}).click();
+    const linkField=dialog.getByLabel('Calendar link',{exact:true});
+    await linkField.waitFor();
+    const link=await linkField.inputValue();
+    await dialog.getByRole('button',{name:'Copy calendar link',exact:true}).click();
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),link);
+    const guest=await browser.newPage({timezoneId:'America/New_York'});
+    await guest.goto(link);
+    await guest.getByRole('heading',{name:'Shared calendar',exact:true}).waitFor();
+    const agenda=guest.locator('.shared-calendar-agenda');
+    for(const title of ['Revised agenda','Design check','Connected demo','Availability check'])await agenda.getByText(title,{exact:true}).first().waitFor();
+    assert.equal(await agenda.getByText('Busy',{exact:true}).count(),2);
+    const url=new URL(link),headers={Authorization:'Bearer '+url.hash.slice(1)};
+    const snapshot=await (await fetch(url.origin+'/shared/item',{headers})).json();
+    assert.equal(snapshot.readOnly,true);
+    assert.doesNotMatch(JSON.stringify(snapshot),/Offsite|Hidden provider title|@example.test|meeting.example.test/);
+    assert.equal((await fetch(url.origin+'/shared/messages',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({name:'Guest',text:'No changes'})})).status,403);
+    await dialog.getByLabel('Through date').fill('2027-03-17');
+    await dialog.getByRole('button',{name:'Publish calendar update'}).click();
+    await dialog.getByText('Calendar updated on the same link.').waitFor();
+    assert.equal(await linkField.inputValue(),link);
+    await guest.reload();
+    await agenda.getByText('Revised agenda',{exact:true}).waitFor();
+    assert.equal(await agenda.getByText('Connected demo',{exact:true}).count(),0);
+    await dialog.getByRole('button',{name:'Revoke calendar link'}).click();
+    await page.getByRole('dialog',{name:'Remove access to the shared calendar?'}).getByRole('button',{name:'Revoke link'}).click();
+    await dialog.getByText('Calendar link revoked.').waitFor();
+    await guest.reload();
+    await guest.getByText('This share is unavailable.',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'Create share link',exact:true}).click();
+    await linkField.waitFor();
+    assert.notEqual(await linkField.inputValue(),link);
+    await guest.close();
     assert.deepEqual(errors,[]);
-    console.log('Calendar passed view changes, recurrent and all-day imports, DST, exceptions, local editing, schedule, reload and ICS export.');
+    console.log('Calendar passed recurrence, editing, ICS export, and view-only sharing with update and revocation.');
   } finally {
     if (browser) await browser.close();
-    server.close();
+    await new Promise(resolve=>server.close(resolve));
+    await rm(directory,{recursive:true,force:true});
   }
 })().catch(error => {console.error(error);process.exitCode=1;});

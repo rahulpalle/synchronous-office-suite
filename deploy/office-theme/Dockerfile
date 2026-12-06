@@ -5,8 +5,8 @@ WORKDIR /theme
 COPY --from=office /usr/share/coolwsd/browser/dist/bundle.js original.js
 COPY --from=office /usr/share/coolwsd/browser/dist/bundle.css bundle.css
 COPY --from=office /usr/share/coolwsd/browser/dist/welcome/welcome.css original-welcome.css
-COPY deploy/office-theme/outline.mjs deploy/office-theme/pencil.js deploy/office-theme/workspace.css deploy/office-theme/welcome.css ./
-RUN node outline.mjs original.js bundle.js && cat pencil.js >> bundle.js && cat workspace.css >> bundle.css && cat welcome.css >> original-welcome.css
+COPY deploy/office-theme/outline.mjs deploy/office-theme/pencil.js deploy/office-theme/scout-selection.js deploy/office-theme/workspace.css deploy/office-theme/welcome.css ./
+RUN node outline.mjs original.js bundle.js && cat pencil.js scout-selection.js >> bundle.js && cat workspace.css >> bundle.css && cat welcome.css >> original-welcome.css
 
 FROM office
 COPY --from=theme /theme/bundle.js /usr/share/coolwsd/browser/dist/bundle.js

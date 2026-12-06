@@ -9,9 +9,22 @@ async function main(){
   let modelCalls=0;
   const server=createServer(createWorkspaceHandler({apiKey:'test',models:['test-author'],queryModel:async(_url,options)=>{
     const request=JSON.parse(options.body);
-    assert.equal(request.tool_choice.name,'compose_workspace_file');
+    assert.equal(request.tool_choice,'auto');
+    assert.ok(request.tools.some(tool=>tool.name==='compose_workspace_file'));
     assert.match(request.input.at(-1).content,/"page":null/);
     modelCalls++;
+    if(request.input.at(-1).content.includes('I need a project handoff')){
+      const actions=[
+        {action:'create_folder',name:'Handoff',destination:''},
+        {action:'write_file',fileType:'Doc',name:'Handoff brief',destination:'Handoff',text:JSON.stringify('Confirm the launch date.')},
+        {action:'write_file',fileType:'Slide',name:'Handoff deck',destination:'Handoff',text:JSON.stringify([['Next steps','Confirm launch']])},
+        {action:'write_file',fileType:'Sheet',name:'Handoff tracker',destination:'Handoff',text:JSON.stringify([['Milestone','Count'],['Launch',1]])},
+        {action:'write_file',fileType:'Chart',name:'Handoff dashboard',destination:'Handoff',text:JSON.stringify([['Milestone','Count'],['Launch',1]])},
+        {action:'write_file',fileType:'Form',name:'Handoff feedback',destination:'Handoff',text:JSON.stringify(['What still needs an owner?'])},
+        {action:'open_file',file:'Handoff'}
+      ];
+      return Response.json({output:[{type:'function_call',name:'run_workspace_actions',arguments:JSON.stringify({actions})}]});
+    }
     return Response.json({output:[{type:'function_call',name:'compose_workspace_file',arguments:JSON.stringify({title:'Independent draft',sections:[{heading:'Plan',body:'Review the candidate milestones.'}]})}]});
   }}));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -49,6 +62,7 @@ async function main(){
     const box=page.getByRole('dialog',{name:'Insert into Office'});
     await box.getByLabel('Destination').selectOption({label:'Market brief · Document'});await button('Insert',box).click();
     await button('Open Market brief',box).waitFor();await button('Close dialog',box).click();
+    await page.getByLabel('Visual type').selectOption('column');
     await button('Save',page.locator('#editor')).click();
     await page.locator('#assistant').click();
     const prompt=page.locator('#assistant-prompt');
@@ -66,14 +80,48 @@ async function main(){
       assert.equal(await prompt.inputValue(),'Unsent Scout draft');
     }
     await chooseModel('local');
+    assert.equal(await page.getByRole('button',{name:'Create slides with charts',includeHidden:true}).count(),0);
+    const restoreGrouping=await page.evaluateHandle(()=>{
+      const original=chartGroups;
+      chartGroups=()=>{throw new ReferenceError('reportErrorKinds is not defined');};
+      return ()=>{chartGroups=original;};
+    });
     await page.locator('#assistant-prompt').fill('Turn this report into a presentation with graphs');
     await page.locator('#assistant-prompt').press('Enter');
+    await page.getByText('Something went wrong. Try again.',{exact:true}).waitFor();
+    assert.equal(await prompt.inputValue(),'Turn this report into a presentation with graphs');
+    await restoreGrouping.evaluate(restore=>restore());
+    await restoreGrouping.dispose();
+    await prompt.press('Enter');
     const artifact=page.locator('#assistant-thread .assistant-file-link');await artifact.waitFor();
+    assert.equal(await page.evaluate(async()=>{
+      const link=assistantConversation().content.at(-1).links[0];
+      const slide=files.find(file=>file.id===link.id);
+      const archive=await readOfficeArchive(await savedOfficeBlob(slide));
+      return archive.names.some(name=>/^ppt\/charts\/chart[^/]+\.xml$/.test(name));
+    }),true);
     assert.equal(await page.locator('#nav [data-thread]').count(),0);
     assert.equal(await page.locator('#assistant-prompt').evaluate(el=>getComputedStyle(el).outlineStyle),'none');
+    await prompt.fill('build me a entire mock financial dashboard');
+    await prompt.press('Enter');
+    const dashboardLink=button('Open Mock Financial Dashboard',page.locator('#assistant-thread'));
+    await dashboardLink.waitFor();
+    assert.equal(await page.evaluate(()=>{
+      const report=files.find(file=>file.name==='Mock Financial Dashboard')?.content;
+      return validChartReport(report) && report.source.name==='Synthetic monthly financial data' &&
+        report.rows.length===12 && report.pages[0].visuals.filter(visual=>visual.kind==='kpi').length===3;
+    }),true);
+    await dashboardLink.click();
+    await page.getByText('Monthly revenue',{exact:true}).first().waitFor();
     await page.locator('#assistant-new').click();await page.locator('#assistant-document-context').click();await page.getByRole('radio',{name:'No workspace context'}).check();
     await chooseModel('test-author');await page.locator('#assistant-prompt').fill('Draft a memo about milestones');await page.locator('#assistant-send').click();
     await button('Open Independent draft').waitFor();assert.equal(modelCalls,1);
+    await prompt.fill('I need a project handoff. Put a brief, presentation, tracker, dashboard, and feedback form in a new Handoff folder and open it.');
+    await prompt.press('Enter');
+    await button('Open Handoff feedback',page.locator('#assistant-thread')).waitFor();
+    await page.waitForFunction(()=>files.some(file=>file.id===folder && file.name==='Handoff'));
+    assert.deepEqual(await page.evaluate(()=>files.filter(file=>file.parent===folder).map(file=>file.type).sort()),
+      ['Chart','Doc','Form','Sheet','Slide']);
     await page.locator('#assistant-new').click();await chooseModel('local');
     await page.locator('#assistant-file').setInputFiles([
       {name:'Revenue.csv',mimeType:'text/csv',buffer:Buffer.from('Region,Amount\nEast,0')},
@@ -130,7 +178,7 @@ async function main(){
       if(process.env.OFFICE_QA_ARTIFACTS)await writeFile(join(process.env.OFFICE_QA_ARTIFACTS,name+'.pdf'),pdf);
     }
     assert.deepEqual(errors,[]);
-    console.log('Passed worksheet join, refresh, filtered chart insertion, editable workbook values, append to existing document, assistant-created presentation, context exclusion, model tool call and persistence.');
+    console.log('Passed worksheet join, refresh, filtered chart insertion, editable workbook values, append to existing document, assistant-created presentation and mock financial dashboard, context exclusion, model tool call and persistence.');
   } catch(error) {
     console.error(errors,await page.locator('dialog[open], #assistant-status, .office-status, .office-notice:not([hidden])').allTextContents());
     throw error;

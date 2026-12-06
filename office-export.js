@@ -135,9 +135,13 @@ function excelPackage(file) {
       }
       return cell + ' t="inlineStr"><is><t xml:space="preserve">' + xml(value) + '</t></is></c>';
     }).join('') + '</row>').join('');
-    parts['xl/' + path] = ['<worksheet xmlns="' + ns + '"><sheetData>' + rows + '</sheetData></worksheet>', 'spreadsheetml.worksheet'];
+    const tabColor=/^#[a-f0-9]{6}$/i.test(sheet.tabColor || '')?'<sheetPr><tabColor rgb="FF'+sheet.tabColor.slice(1).toUpperCase()+'"/></sheetPr>':'';
+    const protection=sheet.protected?'<sheetProtection sheet="1" objects="1" scenarios="1"/>':'';
+    parts['xl/' + path] = ['<worksheet xmlns="' + ns + '">' + tabColor + '<sheetData>' + rows +
+      '</sheetData>' + protection + '</worksheet>', 'spreadsheetml.worksheet'];
     links.push(['rId' + id, 'worksheet', path]);
-    return '<sheet name="' + xml(sheet.name) + '" sheetId="' + id + '" r:id="rId' + id + '"/>';
+    return '<sheet name="' + xml(sheet.name) + '" sheetId="' + id + '"' +
+      (sheet.hidden ? ' state="hidden"' : '') + ' r:id="rId' + id + '"/>';
   });
   if (formats.length > 1) {
     const rgb = color => /^#[a-f0-9]{6}$/i.test(color) ? 'FF' + color.slice(1).toUpperCase() : null;
@@ -160,7 +164,10 @@ function excelPackage(file) {
       xfs.length + '">' + xfs.join('') + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>', 'spreadsheetml.styles'];
     links.push(['rIdStyles','styles','styles.xml']);
   }
-  parts['xl/workbook.xml'] = ['<workbook xmlns="' + ns + '" xmlns:r="' + officeRelationships + '"><sheets>' + entries.join('') + '</sheets></workbook>', 'spreadsheetml.sheet.main'];
+  const firstVisible=sheets.findIndex(sheet=>!sheet.hidden);
+  const views=firstVisible>0?'<bookViews><workbookView firstSheet="'+firstVisible+'" activeTab="'+firstVisible+'"/></bookViews>':'';
+  parts['xl/workbook.xml'] = ['<workbook xmlns="' + ns + '" xmlns:r="' + officeRelationships + '">' + views +
+    '<sheets>' + entries.join('') + '</sheets></workbook>', 'spreadsheetml.sheet.main'];
   parts['xl/_rels/workbook.xml.rels'] = [relationships(links)];
   return officePackage('xl/workbook.xml', parts);
 }
@@ -287,6 +294,9 @@ function reportOfficeVisual(visual, points) {
   if(visual.kind==='boxplot')return {title:chartTitle(visual),kind:'table',sourceKind:visual.kind,format:visual.format || 'Number',
     matrix:[[visual.x || 'Category','Minimum','Lower quartile','Median','Upper quartile','Maximum'],
       ...points.map(point=>[point.x,...point.box])]};
+  if(reportSecondary(visual.kind))return {title:chartTitle(visual),kind:'table',sourceKind:visual.kind,format:visual.format || 'Number',
+    matrix:[[visual.x || 'Category',...(visual.series?['Series']:[]),visual.y || 'Value',visual.secondary || 'Secondary value'],
+      ...points.map(point=>[point.x,...(visual.series?[point.series]:[]),point.value,point.secondary])]};
   if (names.length > 128 || categories.length * names.length > 100000) throw Error('Filter this visual before inserting it into Office.');
   const byCategory = new Map(categories.map(name => [name,new Map()]));
   for (const point of points) byCategory.get(point.x).set(point.series,point.value);

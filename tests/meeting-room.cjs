@@ -12,14 +12,15 @@ async function main() {
   const server = createServer(createWorkspaceHandler({apiKey:'',models:[],meetingArchiveDirectory:directory}));
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const url = origin + '/call.html#' + randomUUID();
+  const room=randomUUID();
+  const url = origin + '/call.html#' + room;
   let browser;
   try {
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH || undefined,args:[
       '--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'
     ]});
     async function join(name, width=1100, address=url) {
-      const page=await browser.newPage({viewport:{width,height:800},permissions:['microphone']});
+      const page=await browser.newPage({viewport:{width,height:800},permissions:['microphone','camera']});
       page.setDefaultTimeout(6000);
       await page.addInitScript(()=>{
         window.SpeechRecognition=class {
@@ -29,12 +30,28 @@ async function main() {
       });
       await page.goto(address);
       await page.getByLabel('Your name').fill(name);
-      await button(page,'Join now').click();
+      await button(page,address.includes('~')?'Start meeting':'Join now').click();
       await button(page,'Meeting chat').waitFor();
       return page;
     }
     const button=(page,name)=>page.getByRole('button',{name,exact:true});
-    const host=await join('Host');
+    const api=origin+'/api/meetings/'+room;
+    const post=(action,data)=>fetch(api+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    assert.equal((await post('join',{name:'Guest'})).status,404,'An unknown invite must not start a separate room.');
+    const workspace=await browser.newPage();
+    await workspace.goto(origin);
+    await button(workspace,'Meetings').click();
+    await button(workspace,'Schedule meeting').click();
+    const schedule=workspace.locator('#file-action-dialog');
+    await schedule.getByLabel('Title',{exact:true}).fill('Archive pilot');
+    await schedule.getByLabel('Start',{exact:true}).fill('2099-06-01T09:30');
+    await schedule.getByLabel('Video meeting URL',{exact:true}).fill(url);
+    await schedule.getByRole('button',{name:'Save',exact:true}).click();
+    await schedule.waitFor({state:'hidden'});
+    const organizer=await workspace.locator('.meeting-entry').filter({hasText:'Archive pilot'}).getByRole('link',{name:'Start as host',exact:true}).getAttribute('href');
+    assert.match(organizer,/~[a-f0-9-]{36}$/);
+    assert.equal((await post('join',{name:'Guest'})).status,403,'Only the organizer can start a reserved room.');
+    const host=await join('Host',1100,organizer);
     const hostTile=host.locator('#tiles #preview');
     await hostTile.getByRole('img',{name:'Microphone off'}).waitFor();
     await hostTile.getByRole('img',{name:'Camera off'}).waitFor();
@@ -54,6 +71,26 @@ async function main() {
     await host.getByText('Bring the figures.',{exact:true}).waitFor();
 
     const guest=await join('Guest',390);
+    for(const participant of [host,guest]){
+      await button(participant,'Microphone').click();
+      await button(participant,'Camera').click();
+    }
+    for(const participant of [host,guest]){
+      await participant.waitForFunction(async()=>{
+        const video=document.querySelector('#tiles .tile:not(#preview) video');
+        if(!video?.videoWidth || video.paused || !video.srcObject?.getAudioTracks().some(track=>track.readyState==='live' && !track.muted))return false;
+        for(const {pc} of peers.values()){
+          const stats=await pc.getStats();
+          if([...stats.values()].some(report=>report.type==='inbound-rtp' && report.kind==='audio' && report.packetsReceived>0))return true;
+        }
+        return false;
+      },null,{timeout:20000});
+      console.log('Remote audio and video arrived in '+(participant===host?'the host':'the guest')+' browser.');
+    }
+    for(const participant of [host,guest]){
+      await button(participant,'Microphone').click();
+      await button(participant,'Camera').click();
+    }
     await button(guest,'Assets').click();
     const pendingAsset=guest.waitForEvent('download');
     await button(guest,'Download Agenda.txt').click();
@@ -123,18 +160,13 @@ async function main() {
       await button(guest,'Download '+label).click();
       assert.ok((await readFile(await (await pending).path(),'utf8')).includes(content));
     }
-    const workspace=await browser.newPage();
-    await workspace.goto(origin);
-    await button(workspace,'Meetings').click();
-    await button(workspace,'Schedule meeting').click();
-    const schedule=workspace.locator('#file-action-dialog');
-    await schedule.getByLabel('Title',{exact:true}).fill('Archive pilot');
-    await schedule.getByLabel('Start',{exact:true}).fill('2099-06-01T09:30');
-    await schedule.getByLabel('Video meeting URL',{exact:true}).fill(url);
-    await schedule.getByRole('button',{name:'Save',exact:true}).click();
-    await schedule.waitFor({state:'hidden'});
-    const organizer=await workspace.locator('.meeting-entry').filter({hasText:'Archive pilot'}).getByRole('link',{name:'Join',exact:true}).getAttribute('href');
-    assert.match(organizer,/~[a-f0-9-]{36}$/);
+    await workspace.locator('.meeting-launch-trigger').click();
+    const instant=workspace.waitForEvent('popup');
+    await button(workspace,'Start meeting').click();
+    const call=await instant;
+    await call.waitForURL(url=>url.pathname==='/call.html');
+    await button(call,'Start meeting').waitFor();
+    await call.close();
     await workspace.locator('.meeting-entry-title').filter({hasText:'Archive pilot'}).click();
     const picker=workspace.waitForEvent('filechooser');
     await button(workspace,'Import meeting archive').click();

@@ -19,18 +19,21 @@ export function createReportSources(setting=''){
       !Array.isArray(source.columns) || !source.columns.length || source.columns.length>columnLimit ||
       !source.columns.every(column=>typeof column==='string' && identifier.test(column)) ||
       new Set(source.columns.map(column=>column.toLowerCase())).size!==source.columns.length ||
+      (source.accountColumn!==undefined && (typeof source.accountColumn!=='string' || !identifier.test(source.accountColumn) ||
+        source.columns.some(column=>column.toLowerCase()===source.accountColumn.toLowerCase()) || !source.accounts?.length)) ||
       (source.accounts!==undefined && (!Array.isArray(source.accounts) ||
         !source.accounts.every(account=>typeof account==='string' && account.length>0 && account.length<100)))){
       throw Error('Invalid read-only report database source configuration.');
     }
     sources.set(source.id,source);
   }
-  const allowed=(source,account)=>account?source.accounts?.includes(account):!source.accounts?.length;
+  const allowed=(source,account)=>account?source.accounts?.includes(account):!source.accountColumn && !source.accounts?.length;
   const connection=(id,account)=>{
     const source=sources.get(id);
-    return source && allowed(source,account)?source:null;
+    return source && allowed(source,account)?{...source,accountScope:source.accountColumn?account:null}:null;
   };
   const key=source=>createHash('sha256').update(JSON.stringify(source)).digest('hex');
+  const cacheId=source=>source.accountScope?source.id+':'+source.accountScope:source.id;
   async function read(source){
     let database;
     try{
@@ -42,10 +45,12 @@ export function createReportSources(setting=''){
       }
       const columns=source.columns;
       const list=columns.map(column=>'substr(CAST("'+column+'" AS TEXT),1,8192) AS "'+column+'"').join(',');
-      const statement=database.prepare('SELECT '+list+' FROM "'+source.view+'" LIMIT '+(rowLimit+1));
+      const condition=source.accountColumn?' WHERE "'+source.accountColumn+'" COLLATE BINARY = ?':'';
+      const statement=database.prepare('SELECT '+list+' FROM "'+source.view+'"'+condition+' LIMIT '+(rowLimit+1));
       const rows=[];
       let bytes=Buffer.byteLength(JSON.stringify([columns,[]]));
-      for(const record of statement.iterate()){
+      const rowsFromView=source.accountColumn?statement.iterate(source.accountScope):statement.iterate();
+      for(const record of rowsFromView){
         const row=columns.map(column=>record[column] ?? '');
         bytes+=Buffer.byteLength(JSON.stringify(row))+1;
         if(rows.length===rowLimit || bytes>byteLimit){
@@ -72,5 +77,5 @@ export function createReportSources(setting=''){
     const current=await read(source);
     return reply(current.status,current.status===200?{...current.data,fetchedAt:Date.now()}:current.data);
   }
-  return {connection,read,handle,key,hasSources:sources.size>0};
+  return {connection,read,handle,key,cacheId,hasSources:sources.size>0};
 }

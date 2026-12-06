@@ -25,6 +25,7 @@ function localEvent(provider,event) {
   const allDay = google ? Boolean(event.start?.date) : event.isAllDay;
   const stamp = side => allDay ? (event[side].date || event[side].dateTime.slice(0,10)) : utc(event[side].dateTime);
   return {id:event.id,etag:google ? event.etag : event['@odata.etag'],title:(google ? event.summary : event.subject) || 'Untitled event',
+    private:['private','confidential','personal'].includes(google ? event.visibility : event.sensitivity),
     start:stamp('start'),end:stamp('end'),allDay,location:google ? event.location || '' : event.location?.displayName || '',
     availability:(google ? event.transparency === 'transparent' : event.showAs === 'free') ? 'free' : 'busy',
     guests:(event.attendees || []).map(a => google ? a.email : a.emailAddress?.address).filter(Boolean),
@@ -165,7 +166,7 @@ export function createCalendarProviders({env = process.env, upstream = fetch, wo
         if (!(end > start) || (end-start) > 370*86400000) return json(400,{error:'Choose a valid calendar range.'});
         let url = new URL(google ? service.events : 'https://graph.microsoft.com/v1.0/me/calendarView');
         url.search = new URLSearchParams(google ? {timeMin:start.toISOString(),timeMax:end.toISOString(),singleEvents:'true',maxResults:'2500'} :
-          {startDateTime:start.toISOString(),endDateTime:end.toISOString(),$top:'500',$select:'id,subject,start,end,isAllDay,location,attendees,showAs,webLink,onlineMeeting,isCancelled,isOrganizer,changeKey'});
+          {startDateTime:start.toISOString(),endDateTime:end.toISOString(),$top:'500',$select:'id,subject,start,end,isAllDay,location,attendees,showAs,webLink,onlineMeeting,isCancelled,isOrganizer,changeKey,sensitivity'});
         const events = [];
         for (let page=0; page<50; page++) {
           const response = await read(url); if (!response.ok) return failed(response.status);

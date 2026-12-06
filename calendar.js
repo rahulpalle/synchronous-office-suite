@@ -2,6 +2,18 @@ const localDayKey = date => [date.getFullYear(), String(date.getMonth() + 1).pad
 const calendarTime = (date, allDay) => allDay ? localDayKey(date) : localDayKey(date) + 'T' + [date.getHours(),date.getMinutes()].map(n => String(n).padStart(2,'0')).join(':');
 const calendarDate = value => new Date(value?.length === 10 ? value + 'T00:00' : value);
 const calendarState = { view: 'dayGridMonth', date: null, instance: null };
+const calendarViews = { dayGridMonth: 'Month', timeGridWeek: 'Week', timeGridDay: 'Day', listWeek: 'Agenda' };
+
+function restoreCalendarLink() {
+  const params = new URLSearchParams(location.search), view = params.get('calendar'), day = params.get('date');
+  if (!Object.hasOwn(calendarViews, view)) return false;
+  calendarState.view = view;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day || '')) {
+    const date = calendarDate(day);
+    if (localDayKey(date) === day) calendarState.date = date;
+  }
+  return true;
+}
 
 function icalDate(time, component, property) {
   const id = component.getFirstProperty(property)?.getParameter('tzid');
@@ -128,8 +140,129 @@ function disposeCalendar() {
   calendarState.instance = null;
 }
 
+async function calendarShareSnapshot(start,end,providers) {
+  const first=calendarDate(start),last=calendarDate(end);
+  if(!start || !end || localDayKey(first)!==start || localDayKey(last)!==end || end<start ||
+    Date.parse(end)-Date.parse(start)>=366*86400000) throw Error('Choose a calendar range of up to 366 days.');
+  const until=new Date(last);until.setDate(until.getDate()+1);
+  const events=[];
+  function add({title,start,end,allDay,private:privateEvent}){
+    const from=calendarDate(start),to=calendarDate(end);
+    if(!Number.isFinite(+from) || from>=until || (to>from?to<=first:from<first))return;
+    const begin=from<first?first:from,finish=to>until?until:to;
+    const stamp=value=>allDay?localDayKey(value):value.toISOString();
+    events.push({title:privateEvent?'Busy':String(title || '').trim().slice(0,512) || 'Untitled event',
+      start:stamp(begin),end:finish>begin?stamp(finish):null,allDay:Boolean(allDay)});
+  }
+  for(const record of workspaceRecords){
+    if(!['meeting','event'].includes(record.type))continue;
+    const source=record.series || record.icalSource;
+    const privateEvent=record.private || source && new ICAL.Component(ICAL.parse(source)).getAllSubcomponents('vevent')
+      .some(event=>['PRIVATE','CONFIDENTIAL'].includes(String(event.getFirstPropertyValue('class')).toUpperCase()));
+    for(const {item} of calendarOccurrences(record,first,until)){
+      add({title:item.title,start:item.when,end:item.end,allDay:item.allDay,private:privateEvent});
+    }
+  }
+  const params=new URLSearchParams({start:first.toISOString(),end:until.toISOString()});
+  const connected=await Promise.all(providers.map(async provider=>{
+    try {return (await cloudCalendarRequest(provider+'/events?'+params)).events;}
+    catch(e) {throw Error(calendarNames[provider]+' · '+e.message);}
+  }));
+  for(const group of connected)for(const event of group)add(event);
+  if(events.length>5000)throw Error('Choose a shorter date range to share up to 5,000 events.');
+  return {start,end,events};
+}
+
+function manageCalendarShare(first,last) {
+  const dialog=$('file-action-dialog'),body=$('file-action-body'),area=element('div','','share-manager');
+  $('file-action-title').textContent='Share calendar';
+  const status=element('p');status.setAttribute('role','status');
+  const key='synchronous.share.calendar';
+  const readKeys=()=>JSON.parse(workspaceStorage.getItem(key) || 'null');
+  function withLock(fn){return navigator.locks?navigator.locks.request(key,fn):fn();}
+  body.replaceChildren(area,status);dialog.showModal();
+  if(location.protocol==='file:'){
+    const link=element('a','Open full workspace');
+    link.href='http://127.0.0.1:8080/?calendar='+calendarState.view+'&date='+localDayKey(calendarState.date);
+    area.append(element('p','Open the workspace server to publish a shared calendar link.'),link);
+    return;
+  }
+  const defaults={start:localDayKey(first),end:localDayKey(new Date(last-1))};
+  let remote,keys=readKeys(),accounts={};
+  const active=()=>dialog.open && area.isConnected;
+  function run(label,fn) {
+    const control=button(label,async()=>{
+      for(const action of area.querySelectorAll('button'))action.disabled=true;
+      status.textContent='';
+      try{await fn();}catch(e){status.textContent=e.message;}
+      finally{for(const action of area.querySelectorAll('button'))action.disabled=false;}
+    });
+    area.append(control);
+  }
+  async function load() {
+    keys=readKeys();remote=null;
+    if(keys)try{remote=await shareRequest(keys);}catch(e){if(e.status!==404)throw e;}
+  }
+  function draw() {
+    if(!active())return;
+    area.replaceChildren(element('p','Anyone with the link can view the published event titles and times. Private events appear as Busy. Publish an update to share later changes.'));
+    const range=remote?.item.calendar || defaults;
+    const start=field('From date','input',range.start,area),end=field('Through date','input',range.end,area);
+    start.type=end.type='date';
+    const sources=Object.entries(accounts).filter(([,account])=>account.connected).map(([provider])=>{
+      const label=element('label','Include '+calendarNames[provider],'calendar-share-source'),input=element('input');
+      input.type='checkbox';input.checked=keys?.providers?.includes(provider) || false;
+      label.prepend(input);area.append(label);return {input,provider};
+    });
+    if(remote){
+      const url=remote.viewUrl || remote.url;
+      const link=field('Calendar link','input',url,area);link.readOnly=true;link.onclick=()=>link.select();
+      const open=element('a','Open shared calendar');open.href=url;open.target='_blank';open.rel='noopener noreferrer';
+      if(['localhost','127.0.0.1'].includes(new URL(url).hostname))
+        area.append(element('p','Share from a hosted workspace to give viewers access on other devices.'));
+      run('Copy calendar link',async()=>{
+        link.select();
+        await navigator.clipboard.writeText(url);status.textContent='Calendar link copied.';
+      });
+      area.append(open);
+    }
+    run(remote?'Publish calendar update':'Create share link',async()=>{
+      const providers=sources.filter(item=>item.input.checked).map(item=>item.provider);
+      const calendar=await calendarShareSnapshot(start.value,end.value,providers);
+      if(!active())return;
+      const updating=Boolean(remote),expected=keys?.id;
+      await withLock(async()=>{
+        await load();
+        if(updating && (remote?.item.type!=='Calendar' || keys?.id!==expected))
+          throw Error('The calendar link changed. Reopen sharing to try again.');
+        if(!updating && remote){draw();throw Error('A calendar link already exists. Publish an update to change it.');}
+        if(updating){
+          await shareRequest(keys,'POST',{calendar});
+          keys={...keys,providers};
+          workspaceStorage.setItem(key,JSON.stringify(keys));
+        }else{
+          keys={id:crypto.randomUUID(),owner:crypto.randomUUID(),providers};
+          workspaceStorage.setItem(key,JSON.stringify(keys));
+          await shareRequest(keys,'PUT',{type:'Calendar',name:'Shared calendar',calendar});
+        }
+        await load();
+      });
+      draw();status.textContent=updating?'Calendar updated on the same link.':'Calendar link ready.';
+    });
+    if(remote)run('Revoke calendar link',async()=>{
+      if(!await workspaceConfirm('Remove access to the shared calendar?', 'Revoke link'))return;
+      await withLock(async()=>{
+        await shareRequest(keys,'DELETE');workspaceStorage.removeItem(key);await load();
+      });
+      draw();status.textContent='Calendar link revoked.';
+    });
+  }
+  status.textContent='Loading calendar sharing…';
+  Promise.all([load(),cloudCalendarRequest('status').then(value=>{accounts=value;}).catch(()=>{})])
+    .then(()=>{draw();status.textContent='';}).catch(e=>{status.textContent=e.message;});
+}
+
 function renderMonthCalendar(host) {
-  const viewNames = { dayGridMonth: 'Month', timeGridWeek: 'Week', timeGridDay: 'Day', listWeek: 'Agenda' };
   const toolbar = element('div', '', 'calendar-toolbar');
   const controls = element('div', '', 'calendar-controls');
   const heading = element('h2');
@@ -138,10 +271,13 @@ function renderMonthCalendar(host) {
   const warning = element('div', '', 'calendar-warning');
   warning.setAttribute('role','status');
   const select = element('select');
+  const viewPicker = element('div', '', 'calendar-view-picker');
+  const viewLetter = element('span', '', 'calendar-view-letter');viewLetter.setAttribute('aria-hidden','true');
   select.setAttribute('aria-label','Calendar view');
-  for (const [id,label] of Object.entries(viewNames)) select.add(new Option(label,id));
+  for (const [id,label] of Object.entries(calendarViews)) select.add(new Option(label,id));
   select.value = calendarState.view;
   select.onchange = () => calendar.changeView(select.value);
+  viewPicker.append(viewLetter,select);
   const destination = element('select'); destination.hidden = true; destination.setAttribute('aria-label','Create events in');
   destination.add(new Option('This workspace','local')); destination.onchange = () => {cloudCalendars.destination = destination.value;};
   const encounter = (start, end, allDay) => destination.value !== 'local' ? editCloudEvent(destination.value,null,start,end,allDay) : editRecord({ type:'event', allDay,
@@ -157,17 +293,23 @@ function renderMonthCalendar(host) {
   date.type = 'date'; date.title = 'Go to date'; date.setAttribute('aria-label','Go to date');
   date.onchange = () => { if (date.value) calendar.gotoDate(date.value); };
   const cabinet = element('details', '', 'calendar-options');
-  const summary = element('summary');summary.title = 'Calendar tools';summary.setAttribute('aria-label','Calendar tools');
-  summary.append(outlineIcon('filter'));
+  const summary = element('summary');summary.title = 'Search calendar';summary.setAttribute('aria-label','Search calendar');
+  summary.append(outlineIcon('find'));
   const menu = element('div','','calendar-tool-menu');
   const dateLabel = element('label','Go to date');dateLabel.append(date);
   menu.append(search,dateLabel,destination);
   if (location.protocol !== 'file:') menu.append(ribbonTool('Calendar accounts','plug',calendarAccounts,true),
     ribbonTool('Refresh calendars','redo',() => calendar.refetchEvents(),true));
-  menu.append(ribbonTool('Export calendar','export',exportWorkspaceCalendar,true));
+  menu.append(ribbonTool('Import calendar file','import',importCalendar,true),
+    ribbonTool('Export calendar','export',exportWorkspaceCalendar,true));
   cabinet.append(summary,menu);
+  cabinet.ontoggle = () => {if(cabinet.open)search.focus();};
   cabinet.onkeydown = e => {if(e.key === 'Escape') {cabinet.open = false;summary.focus();}};
-  toolbar.append(controls, heading, select, cabinet, ribbonTool('Import calendar file','import',importCalendar), button('New event',() => encounter(calendar.getDate(),null,false),'calendar-new'));
+  const share = ribbonTool('Share calendar link','link',()=>{
+    manageCalendarShare(calendar.view.currentStart,calendar.view.currentEnd);
+  });
+  toolbar.append(controls,heading,viewPicker,cabinet,
+    ribbonTool('New event','plus',()=>encounter(calendar.getDate(),null,false)),share);
   const providerWarnings = element('div','','calendar-warning');
   providerWarnings.setAttribute('role','status');
   host.replaceChildren(toolbar,warning,providerWarnings,calendarHost);
@@ -187,7 +329,11 @@ function renderMonthCalendar(host) {
     initialView:calendarState.view, initialDate:calendarState.date || new Date(), headerToolbar:false,
     height:'100%', editable:true, selectable:true, nowIndicator:true, dayMaxEvents:3,
     navLinks:true, eventResizableFromStart:true, defaultTimedEventDuration:'00:30:00', forceEventDuration:true,
-    datesSet(info) { date.value = localDayKey(calendar.getDate()); heading.textContent = info.view.title; calendarState.date = calendar.getDate(); calendarState.view = select.value = info.view.type; },
+    datesSet(info) {
+      calendarState.date = calendar.getDate();date.value = localDayKey(calendarState.date);
+      heading.textContent = info.view.title;calendarState.view = select.value = info.view.type;
+      select.title = calendarViews[info.view.type];viewLetter.textContent = select.title[0];
+    },
     select(info) { calendar.unselect(); encounter(info.start,info.end,info.allDay); },
     eventClick(info) {
       const {provider,remote} = info.event.extendedProps;

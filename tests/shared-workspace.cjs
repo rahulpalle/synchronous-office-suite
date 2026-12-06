@@ -197,13 +197,23 @@ const {chromium}=require('playwright');
     assert.deepEqual(responseRows[0].slice(1),['Score','Possible points','Continue to quiz?','Two plus two']);
     assert.deepEqual(responseRows[2].slice(1),[5,5,'Yes','Four']);
     await author.evaluate(()=>{
-      const report=Object.assign(newChartReport(),chartDataset([['Region','Sales','Private memo'],['East','15','private-abc'],['West','25','private-def']]));
-      const visual=newReportVisual(report);
+      const report=Object.assign(newChartReport(),chartDataset([['Region','Sales','Private memo','Units'],['East','15','private-abc','3'],['West','25','private-def','5']]));
+      const visual={...newReportVisual(report),appearance:{labels:'Values',verticalTitle:'Revenue'},
+        analytics:{references:[{type:'Constant',value:20,label:'Goal',color:'#90b9ff',style:'dashed'}],trend:'None',window:3}};
       report.pages[0].visuals.push(visual,newReportVisual(report,'table'),newReportVisual(report,'kpi'));
       const summary=newChartPage('Second page');summary.visuals.push(newReportVisual(report,'kpi'));report.pages.push(summary);
       const distribution=newChartPage('Distribution');
       distribution.visuals.push(newReportVisual(report,'histogram'),newReportVisual(report,'boxplot'));
       report.pages.push(distribution);
+      const mixed=newChartPage('Mixed visuals');
+      mixed.visuals.push({...newReportVisual(report,'combo'),secondary:'Units',
+          appearance:{secondaryTitle:'Order units',secondaryMinimum:0,secondaryMaximum:15}},
+        {...newReportVisual(report,'bubble'),x:'Sales',y:'Units',secondary:'Sales',
+          appearance:{horizontalMinimum:10,horizontalMaximum:30},
+          filters:[{field:'Private memo',op:'Does not contain',value:'private-def'}],
+          analytics:{references:[{type:'Median',label:'Typical sale',color:'#90b9ff',style:'dashed',axis:'horizontal'}],
+            trend:'None',window:3}});
+      report.pages.push(mixed);
       save([...files,create('Chart','Guest dashboard',report)]);
     });
     await nav('Charts');await share('Guest dashboard');
@@ -212,6 +222,10 @@ const {chromium}=require('playwright');
     assert.doesNotMatch(JSON.stringify(sharedDashboard),/private-abc|private-def|Private memo/);
     await guest.goto(receiver+'/shared/#'+dashboardKey);
     await guest.locator('.shared-plot svg').waitFor();
+    assert.deepEqual(await guest.locator('.shared-plot').first().evaluate(plot=>{
+      const options=echarts.getInstanceByDom(plot).getOption();
+      return [options.yAxis[0].name,options.series[0].label.show,options.series[0].markLine.data[0].yAxis];
+    }),['Revenue',true,20]);
     const values=guest.locator('.shared-report-cards details[open]');
     await btn(values,'East').click();assert.equal(await btn(values,'West').count(),0);
     assert.equal(await guest.locator('.shared-report-cards strong').innerText(),'15');
@@ -221,6 +235,47 @@ const {chromium}=require('playwright');
     await guest.locator('.shared-plot svg').nth(1).waitFor();
     const distributionKinds=await guest.locator('.shared-plot').evaluateAll(plots=>plots.map(plot=>echarts.getInstanceByDom(plot).getOption().series[0].type));
     assert.deepEqual(distributionKinds,['bar','boxplot']);
+    await btn(guest,'Mixed visuals').click();
+    await guest.locator('.shared-plot svg').nth(1).waitFor();
+    const mixedKinds=await guest.locator('.shared-plot').evaluateAll(plots=>plots.map(plot=>
+      echarts.getInstanceByDom(plot).getOption().series.map(series=>series.type)));
+    assert.deepEqual(mixedKinds,[['bar','line'],['scatter']]);
+    assert.deepEqual(await guest.locator('.shared-plot').first().evaluate(plot=>{
+      const axis=echarts.getInstanceByDom(plot).getOption().yAxis[1];
+      return [axis.name,axis.min,axis.max];
+    }),['Order units',0,15]);
+    assert.deepEqual(await guest.locator('.shared-plot').nth(1).evaluate(plot=>{
+      const opts=echarts.getInstanceByDom(plot).getOption(),[series]=opts.series;
+      return [series.data.map(point=>point.value[0]),series.markLine.data[0].xAxis,opts.xAxis[0].min,opts.xAxis[0].max];
+    }),[[15],15,10,30]);
+    await author.keyboard.press('Escape');
+    await author.evaluate(()=>{
+      const rows=[['Month','Region','Sales']];
+      for(let i=1;i<=6;i++)rows.push(['2026-0'+i,'East',i===6?30:10],['2026-0'+i,'West',20+i]);
+      const report=Object.assign(newChartReport(),chartDataset(rows));
+      report.pages[0].visuals.push({...newReportVisual(report,'line'),x:'Month',y:'Sales',series:'',
+        analytics:{references:[],trend:'None',window:3,forecast:2,anomaly:{window:5,threshold:3.5}},
+        errorBars:{mode:'Percent',percent:10},facets:{field:'Region',columns:2,sharedScale:true}});
+      save([...files,create('Chart','Guest analytics',report)]);
+    });
+    await nav('Charts');await share('Guest analytics');
+    const analyticsKey=new URL(await dialog.getByLabel('View-only link').inputValue()).hash.slice(1);
+    await guest.goto(receiver+'/shared/#'+analyticsKey);
+    const panels=guest.locator('.shared-report-facet');
+    await panels.nth(1).locator('svg').waitFor();
+    assert.deepEqual(await panels.locator('h3').allTextContents(),['East','West']);
+    const guestPlots=await panels.locator('.shared-plot').evaluateAll(plots=>plots.map(plot=>{
+      const opts=echarts.getInstanceByDom(plot).getOption();
+      return {forecast:opts.series.find(item=>item.type==='line' && item.name==='Forecast').data.at(-1).value[1],
+        intervals:opts.series.find(item=>item.name==='Error bars').data[0].value.slice(1,3),
+        anomaly:opts.series.find(item=>item.name==='Anomalies')?.data[0]?.category || null};
+    }));
+    assert.equal(guestPlots[0].anomaly,'2026-06');
+    assert.equal(guestPlots[1].forecast,28);
+    assert.deepEqual(guestPlots[0].intervals,[9,11]);
+    await author.keyboard.press('Escape');
+    await btn(author,'Actions for Guest dashboard').click();await btn(author,'Share…').click();
+    await guest.goto(receiver+'/shared/#'+dashboardKey);
     await author.evaluate(()=>{
       const file=files.find(item=>item.name==='Guest dashboard');
       const content=structuredClone(file.content);

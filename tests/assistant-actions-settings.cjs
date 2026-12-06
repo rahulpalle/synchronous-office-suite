@@ -47,9 +47,18 @@ async function run(){
       catch(error){throw Error(text+' — '+await page.locator('#assistant-status').innerText()+' — '+await page.locator('#assistant-thread article').last().innerText(),{cause:error});}
     };
     await b('Scout').click();
+    await send('hi');
+    await answer('Hi! What can I help you with?');
+    await send("hi'");
+    await answer('Hey again! What would you like to work on?');
+    await send('Thanks!');
+    await answer('You’re welcome!');
+    await send('What should I prioritize this week?');
+    await answer('For open-ended questions and follow-ups, choose a connected model');
     await send('Create project "Launch", then add task "Review budget" to "Launch" assigned to "Mina" due 2026-12-15, then mark "Review budget" done in "Launch"');
     await answer('Marked “Review budget” Done in Launch.');
-    await b('Open Launch',page.locator('#assistant-thread')).click();await page.locator('.project-lane').filter({hasText:'Done'}).getByRole('button',{name:'Review budget'}).click();
+    await send('Open project Launch');
+    await page.locator('.project-lane').filter({hasText:'Done'}).getByRole('button',{name:'Review budget'}).click();
     assert.equal(await page.getByLabel('Assignee',{exact:true}).inputValue(),'Mina');
     assert.equal(await page.getByLabel('Due date',{exact:true}).inputValue(),'2026-12-15');
     await b('Close',page.locator('#file-action-dialog')).click();

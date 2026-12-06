@@ -55,9 +55,15 @@ async function publishedFile(file) {
     item.dashboard=report.pages.map(page=>{
       const rows=chartFilteredRows(report,page);
       return {name:page.name,visuals:page.visuals.map(v=>{
-        const visual={title:chartTitle(v),kind:v.kind,x:v.x,y:v.y,series:reportUsesSeries(v.kind)?v.series:'',
+        const measure=report.measures?.find(measure=>measure.id===v.measure);
+        const panels=chartFacets(report,v,rows);
+        const visual={title:chartTitle(v,report),kind:v.kind,x:v.x,y:measure?.name || v.y,series:reportUsesSeries(v.kind)?v.series:'',
           ...(v.kind==='gauge' && v.target?{target:v.target}:{}),
-          format:v.format || 'Number',palette:v.palette,points:chartGroups(report,v,rows)};
+          format:v.format || 'Number',palette:v.palette,points:panels?[]:chartGroups(report,v,rows)};
+        if(reportSecondary(v.kind))visual.secondary=v.secondary || '';
+        if(v.appearance)visual.appearance=v.appearance;
+        if(v.analytics)visual.analytics=v.analytics;
+        if(panels)visual.panels=panels;
         if(v.kind==='kpi' && v.x && page.visuals.some(other=>other.kind!=='kpi' && other.x===v.x))
           visual.breakdown=chartGroups(report,{...v,kind:'table',series:''},rows);
         return visual;

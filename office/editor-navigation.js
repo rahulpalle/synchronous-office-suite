@@ -118,6 +118,94 @@ function mountEditorNavigation(moduleName,port) {
     if(value!==null && value!==name)port.postMessage({kind:'rename-sheet',sheet:name,name:value});
     canvas.focus();
   }
+  async function changeWorksheet(kind,name,direction){
+    if(!state?.canAddSheet || !state.sheets.includes(name))return;
+    commitFormula();await finishCellEdit();
+    if(kind==='delete-sheet' && !await workspaceConfirm('Delete worksheet “'+name+'”?','Delete worksheet'))return;
+    port.postMessage({kind,sheet:name,direction});
+    canvas.focus();
+  }
+  async function unhideWorksheets(){
+    if(!state?.canAddSheet || !state.hiddenSheets?.length)return;
+    commitFormula();await finishCellEdit();
+    const names=await chooseHiddenWorksheets(state.hiddenSheets);
+    if(names.length)port.postMessage({kind:'unhide-sheets',sheets:names});
+    canvas.focus();
+  }
+  async function worksheetColor(name,clear=false){
+    const color=clear?null:await chooseWorksheetColor(state.sheetDetails?.[name]?.color);
+    if(clear || color!==null)port.postMessage({kind:'sheet-color',sheet:name,color});
+    canvas.focus();
+  }
+  async function worksheetProtection(name){
+    const locked=state.sheetDetails?.[name]?.protected;
+    commitFormula();await finishCellEdit();
+    const label=locked?'Unprotect worksheet':'Protect worksheet';
+    const password=await workspaceDialog(label+' · Password (optional)',{action:locked?'Unprotect':'Protect',cancel:true,value:'',inputType:'password'});
+    if(password!==null)port.postMessage({kind:locked?'unprotect-sheet':'protect-sheet',sheet:name,password});
+    canvas.focus();
+  }
+  let transferringWorksheet=false;
+  function requestWorksheetTransfer(message){
+    return new Promise((resolve,reject)=>{
+      function finish(error,data){clearTimeout(timer);port.removeEventListener('message',receive);error?reject(error):resolve(data);}
+      function receive({data}){
+        if(data.kind==='worksheet-transfer-result' && data.id===message.id)finish(data.error && Error(data.error),data);
+      }
+      const timer=setTimeout(()=>finish(Error('The worksheet transfer took too long.')),60000);
+      port.addEventListener('message',receive);
+      port.postMessage(message);
+    });
+  }
+  async function transferWorksheet(name){
+    if(transferringWorksheet)return;
+    transferringWorksheet=true;
+    let input,output;
+    try{
+      commitFormula();await finishCellEdit();
+      const transfer=await parent.prepareNativeWorksheetTransfer(name,state.canAddSheet && state.sheets.length>1);
+      if(!transfer)return;
+      const id=crypto.randomUUID();
+      if(transfer.bytes){
+        input='/tmp/sheet-'+id+'.xlsx';FS.writeFile(input,new Uint8Array(transfer.bytes));
+      }
+      output='/tmp/transferred-'+id+'.xlsx';
+      handle({kind:'view-feedback',message:'Copying worksheet…'});
+      const {revision}=await requestWorksheetTransfer({kind:'transfer-worksheet',id,sheet:name,existing:Boolean(input)});
+      const destination=await parent.saveNativeWorksheetTransfer(transfer.plan,FS.readFile(output));
+      if(transfer.plan.move){
+        try {
+          await requestWorksheetTransfer({kind:'finish-worksheet-move',id,sheet:name,revision});
+          await transfer.plan.editor.saveForInsertion();
+        }catch{
+          throw Error('The destination has a copy. Check the source workbook and save it to finish the move.');
+        }
+      }
+      handle({kind:'view-feedback',message:'Worksheet '+(transfer.plan.move?'transferred to ':'copied to ')+destination+'.'});
+    }catch(error){handle({kind:'view-feedback',message:error.message});}
+    finally{
+      if(input && FS.analyzePath(input).exists)FS.unlink(input);
+      if(output && FS.analyzePath(output).exists)FS.unlink(output);
+      transferringWorksheet=false;canvas.focus();
+    }
+  }
+  function worksheetActions(name){
+    const index=state?.sheets.indexOf(name) ?? -1,disabled=!state?.canAddSheet || index<0;
+    return [
+      {label:'Rename worksheet',disabled,action:()=>renameWorksheet(name)},
+      {label:'Duplicate worksheet',disabled,action:()=>changeWorksheet('duplicate-sheet',name)},
+      {label:'Move or copy to workbook…',disabled:index<0 || transferringWorksheet,action:()=>transferWorksheet(name)},
+      {label:'Tab color…',disabled,action:()=>worksheetColor(name)},
+      {label:'Clear tab color',disabled:disabled || !state?.sheetDetails?.[name]?.color,action:()=>worksheetColor(name,true)},
+      {label:state?.sheetDetails?.[name]?.protected?'Unprotect worksheet…':'Protect worksheet…',
+        disabled:index<0 || !state?.canProtectSheet,action:()=>worksheetProtection(name)},
+      {label:'Move left',disabled:disabled || index===0,action:()=>changeWorksheet('move-sheet',name,-1)},
+      {label:'Move right',disabled:disabled || index===state?.sheets.length-1,action:()=>changeWorksheet('move-sheet',name,1)},
+      {label:'Hide worksheet',disabled:disabled || state?.sheets.length<=1,action:()=>changeWorksheet('hide-sheet',name)},
+      {label:'Unhide worksheets',disabled:!state?.canAddSheet || !state.hiddenSheets?.length,action:unhideWorksheets},
+      {label:'Delete worksheet',disabled:disabled || state?.sheets.length<=1,action:()=>changeWorksheet('delete-sheet',name)}
+    ];
+  }
   function readFunctions(name){
     return new Promise((resolve,reject)=>{
       const receive=({data})=>{
@@ -164,6 +252,12 @@ function mountEditorNavigation(moduleName,port) {
   sheetTabs.className='sheet-names';
   const addSheet=document.createElement('button');
   if(sheet){
+    bindWorksheetDrag(sheetTabs,async(source,target,after)=>{
+      if(!state?.canAddSheet)return;
+      commitFormula();await finishCellEdit();
+      port.postMessage({kind:'reorder-sheet',sheet:source,target,after});
+      canvas.focus();
+    });
     doc('browse-functions').onclick=openFunctions;
     addSheet.type='button';
     addSheet.className='add-worksheet';
@@ -177,7 +271,11 @@ function mountEditorNavigation(moduleName,port) {
       port.postMessage({kind:'add-sheet'});
       canvas.focus();
     };
-    strip.append(sheetTabs,addSheet);
+    const options=document.createElement('button');
+    options.type='button';options.className='add-worksheet';options.title='Worksheet options';
+    options.setAttribute('aria-label','Worksheet options');options.textContent='⋯';
+    bindWorksheetMenu(options,()=>worksheetActions(state?.sheet),true);
+    strip.append(sheetTabs,addSheet,options);
   }
   function renderSheets(next) {
     if(next.addressRequest===pendingAddress)pendingAddress=undefined;
@@ -197,18 +295,23 @@ function mountEditorNavigation(moduleName,port) {
       sheetTabs.replaceChildren();
       for (const name of next.sheets) {
         const tab=document.createElement('button');tab.type='button';tab.textContent=name;
+        tab.dataset.worksheet=name;
         tab.onclick=()=>{
           port.postMessage({kind:'select-sheet',sheet:name});
           if(document.activeElement===formula && canPickReference())returnToCell=true;
           else canvas.focus();
         };
         tab.ondblclick=()=>renameWorksheet(name);
+        bindWorksheetMenu(tab,()=>worksheetActions(name));
         sheetTabs.append(tab);
       }
     }
     addSheet.disabled=!next.canAddSheet;
     for(const tab of sheetTabs.children){
       const active=tab.textContent===next.sheet;
+      tab.toggleAttribute('data-worksheet-movable',next.canAddSheet && next.sheets.length>1);
+      tab.toggleAttribute('data-worksheet-protected',Boolean(next.sheetDetails?.[tab.dataset.worksheet]?.protected));
+      paintWorksheetTab(tab,next.sheetDetails?.[tab.dataset.worksheet]?.color);
       tab.setAttribute('aria-pressed',String(active));
       if(active && state?.sheet!==next.sheet)tab.scrollIntoView({block:'nearest',inline:'nearest'});
     }

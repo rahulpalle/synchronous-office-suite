@@ -33,6 +33,7 @@
 <script src="office-package.js" defer></script>
 <script src="sharing.js" defer></script>
 <link rel="stylesheet" href="charts.css">
+<script src="chart-visual-options.js" defer></script>
 <script src="chart-data.js" defer></script>
 <script src="charts.js" defer></script>
 <script src="share-activity.js" defer></script>
@@ -204,10 +205,7 @@
     <div id="assistant-files" class="dialog-content"></div>
   </dialog>
   <form id="assistant-form" class="assistant-composer">
-    <div id="assistant-tools" class="assistant-tools" hidden>
-      <button type="button" id="assistant-create-slides" hidden>Create slides with charts</button>
-    </div>
-    <div id="assistant-attachments" class="assistant-attachments"></div>
+    <div id="assistant-attachments" class="assistant-attachments" role="group" aria-label="Project and attachments" hidden></div>
     <textarea id="assistant-prompt" aria-label="Message" placeholder="Ask Scout about this workspace…" rows="3" required></textarea>
     <p id="assistant-status" role="status"></p>
     <div class="assistant-composer-actions">
@@ -229,6 +227,7 @@
       <details id="assistant-context-menu" class="catalog-options" name="scout-menu">
         <summary class="icon-button" id="assistant-document-context" aria-label="Scout reading scope" aria-describedby="assistant-context"></summary>
         <div class="assistant-add-menu assistant-context-options scout-popup" role="group" aria-label="Scout reading scope options">
+          <label><input type="radio" name="assistant-reading-scope" value="selection">Use current Office selection</label>
           <label><input type="radio" name="assistant-reading-scope" value="page" checked>Read this page only</label>
           <label><input type="radio" name="assistant-reading-scope" value="folder">Read the entire folder</label>
           <label><input type="radio" name="assistant-reading-scope" value="workspace">Read the entire workspace</label>

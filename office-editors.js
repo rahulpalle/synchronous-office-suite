@@ -250,7 +250,9 @@ function sheetEditor(file, host, fileActions) {
     const rows = sheet.rows.length ? sheet.rows : [[]];
     return { ...sheet, styles: structuredClone(sheet.styles ?? {}), rows: rows.map(row => Array.from({ length: width }, (_, index) => row[index] ?? '')) };
   });
-  let selected = 0;
+  const visibleSheets=()=>sheets.filter(sheet=>!sheet.hidden);
+  if(!visibleSheets().length)sheets[0].hidden=false;
+  let selected=sheets.indexOf(visibleSheets()[0]);
   let readRows;
   const area = element('div', '', 'worksheet-area');
   const tabs = element('div', '', 'worksheet-tabs');
@@ -258,22 +260,31 @@ function sheetEditor(file, host, fileActions) {
   tabs.setAttribute('role', 'group');
   tabs.setAttribute('aria-label', 'Worksheets');
   function refresh() {
-    const tabButtons = sheets.map((sheet, index) => {
+    const visible=visibleSheets();
+    const tabButtons = visible.map((sheet, position) => {
+      const index=sheets.indexOf(sheet);
       const tab = button(sheet.name, () => {
         if (index === selected) return;
         sheets[selected].rows = readRows();
         selected = index;
         refresh();
-        names.children[index].focus();
+        names.children[position].focus();
       });
       tab.setAttribute('aria-pressed', String(index === selected));
+      paintWorksheetTab(tab,sheet.tabColor);
+      tab.dataset.worksheet=sheet.name;
+      tab.toggleAttribute('data-worksheet-movable',visible.length>1);
+      tab.ondblclick=()=>renameWorksheet(sheet);
+      bindWorksheetMenu(tab,()=>worksheetActions(sheet));
       return tab;
     });
     names.replaceChildren(...tabButtons);
-    tabButtons[selected].scrollIntoView({block:'nearest',inline:'nearest'});
-    remove.disabled = sheets.length === 1;
+    tabButtons[visible.indexOf(sheets[selected])].scrollIntoView({block:'nearest',inline:'nearest'});
+    remove.disabled = visible.length === 1;
     area.replaceChildren();
     readRows = worksheetGrid(sheets[selected].rows, area, sheets[selected].styles ??= {}, fileActions, sheets, sheets[selected].name);
+    for(const part of area.children)if(!fileActions || !part.contains(fileActions))part.inert=Boolean(sheets[selected].protected);
+    protection.hidden=!sheets[selected].protected;
   }
   const add = ribbonTool('Add worksheet','plus',() => {
     sheets[selected].rows = readRows();
@@ -285,33 +296,155 @@ function sheetEditor(file, host, fileActions) {
     host.dispatchEvent(new Event('input',{bubbles:true}));
     area.querySelector('.sheet-grid input').focus({preventScroll:true});
   });
-  const rename = button('Rename sheet', async () => {
-    const name = (await workspacePrompt('Worksheet name', sheets[selected].name))?.trim();
-    if (!name || name === sheets[selected].name) return;
+  function structureChanged(active) {
+    selected=sheets.indexOf(active);
+    refresh();
+    host.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  function worksheetActions(sheet){
+    const visible=visibleSheets(),index=visible.indexOf(sheet);
+    return [
+      {label:'Rename worksheet',action:()=>renameWorksheet(sheet)},
+      {label:'Duplicate worksheet',action:()=>duplicateWorksheet(sheet)},
+      {label:'Move or copy to workbook…',action:()=>transferWorksheet(sheet)},
+      {label:'Tab color…',action:()=>colorWorksheet(sheet,false)},
+      {label:'Clear tab color',disabled:!sheet.tabColor,action:()=>colorWorksheet(sheet,true)},
+      {label:sheet.protected?'Unprotect worksheet':'Protect worksheet',action:()=>toggleProtection(sheet)},
+      {label:'Move left',disabled:index===0,action:()=>reorderWorksheet(sheet,visible[index-1],false)},
+      {label:'Move right',disabled:index===visible.length-1,action:()=>reorderWorksheet(sheet,visible[index+1],true)},
+      {label:'Hide worksheet',disabled:visible.length===1,action:()=>hideWorksheet(sheet)},
+      {label:'Unhide worksheets',disabled:visible.length===sheets.length,action:unhideWorksheets},
+      {label:'Delete worksheet',disabled:visible.length===1,action:()=>removeWorksheet(sheet)}
+    ];
+  }
+  async function colorWorksheet(sheet,clear){
+    const color=clear?null:await chooseWorksheetColor(sheet.tabColor);
+    if(!clear && color===null)return;
+    sheets[selected].rows=readRows();
+    if(clear)delete sheet.tabColor;else sheet.tabColor=color;
+    structureChanged(sheets[selected]);
+  }
+  function toggleProtection(sheet){
+    sheets[selected].rows=readRows();
+    if(sheet.protected)delete sheet.protected;else sheet.protected=true;
+    structureChanged(sheets[selected]);
+  }
+  async function transferWorksheet(sheet){
+    try{
+      const plan=await chooseWorksheetTransfer(sheet.name,visibleSheets().length>1,true);
+      if(!plan)return;
+      sheets[selected].rows=readRows();
+      let dependent=false;
+      for(const row of sheet.rows)for(const value of row){
+        if(!value.startsWith('='))continue;
+        transformReferences(value,match=>{
+          const reference=referenceSheet(match);
+          dependent ||= Boolean(reference && reference!==sheet.name.toUpperCase());
+          return match[0];
+        });
+      }
+      if(dependent)throw Error('Choose a worksheet with self-contained formulas before moving it to another workbook.');
+      const worksheets=plan.previous?structuredClone(workbookSheets(plan.previous.content)):[];
+      const copy=structuredClone(sheet);
+      if(worksheets.some(item=>item.name.toUpperCase()===copy.name.toUpperCase())){
+        copy.name=worksheetCopyName(sheet.name,worksheets);
+        rewriteSheetReferences([copy],sheet.name,copy.name);
+      }
+      worksheets.push(copy);
+      const target={...plan.record,content:{worksheets},updated:Date.now()};
+      if(!save(plan.previous?files.map(file=>file.id===target.id?target:file):[...files,target]))
+        throw Error('The destination workbook could not be saved.');
+      if(plan.move){
+        const active=remainingWorksheet(sheet);rewriteSheetReferences(sheets,sheet.name,null);
+        sheets.splice(sheets.indexOf(sheet),1);structureChanged(active);activeEditor.form.requestSubmit();
+      }else workspaceAlert('Worksheet copied to '+target.name+'.');
+    }catch(error){workspaceAlert(error.message);}
+  }
+  function remainingWorksheet(sheet){
+    const active=sheets[selected],visible=visibleSheets(),index=visible.indexOf(sheet);
+    return active===sheet?visible[index+1] || visible[index-1]:active;
+  }
+  function hideWorksheet(sheet){
+    if(visibleSheets().length<2 || sheet.hidden)return;
+    const remaining=remainingWorksheet(sheet);
+    sheets[selected].rows=readRows();
+    sheet.hidden=true;
+    structureChanged(remaining);
+  }
+  async function unhideWorksheets(){
+    const names=await chooseHiddenWorksheets(sheets.filter(sheet=>sheet.hidden).map(sheet=>sheet.name));
+    if(!names.length)return;
+    const active=sheets[selected];active.rows=readRows();
+    for(const sheet of sheets)if(names.includes(sheet.name))delete sheet.hidden;
+    structureChanged(active);
+  }
+  async function renameWorksheet(sheet) {
+    const name = (await workspacePrompt('Worksheet name', sheet.name))?.trim();
+    if (!name || name === sheet.name || !sheets.includes(sheet)) return;
     if (name.length > 31 || /[\[\]:*?/\\]/.test(name) || /^'|'$/.test(name) ||
-        sheets.some((sheet, index) => index !== selected && sheet.name.toLowerCase() === name.toLowerCase())) {
+        sheets.some(other => other !== sheet && other.name.toLowerCase() === name.toLowerCase())) {
       workspaceAlert('Choose a unique Excel-compatible name with up to 31 characters.');
       return;
     }
     sheets[selected].rows = readRows();
-    rewriteSheetReferences(sheets,sheets[selected].name,name);
-    sheets[selected].name = name;
-    refresh();
-    host.dispatchEvent(new Event('input',{bubbles:true}));
-  });
-  const remove = button('Remove sheet', async () => {
-    if (sheets.length < 2 || !await workspaceConfirm('Remove this worksheet from the workbook?', 'Remove sheet')) return;
-    rewriteSheetReferences(sheets,sheets[selected].name,null);
-    sheets.splice(selected, 1);
-    selected = Math.min(selected, sheets.length - 1);
-    refresh();
-    host.dispatchEvent(new Event('input',{bubbles:true}));
-  });
+    rewriteSheetReferences(sheets,sheet.name,name);
+    sheet.name = name;
+    structureChanged(sheets[selected]);
+  }
+  async function removeWorksheet(sheet) {
+    if (visibleSheets().length<2 || !await workspaceConfirm('Delete worksheet “'+sheet.name+'”?', 'Delete worksheet')) return;
+    const index=sheets.indexOf(sheet);
+    if(index<0 || sheet.hidden || visibleSheets().length<2)return;
+    sheets[selected].rows=readRows();
+    const active=remainingWorksheet(sheet);
+    rewriteSheetReferences(sheets,sheet.name,null);
+    sheets.splice(index,1);
+    structureChanged(active);
+  }
+  function worksheetCopyName(source,collection){
+    const used=new Set(collection.map(item=>item.name.toLowerCase()));
+    let name,number=1;
+    do{
+      const suffix=number===1?' (copy)':' (copy '+number+')';
+      name=source.slice(0,31-suffix.length).replace(/[\uD800-\uDBFF]$/,'')+suffix;
+      number++;
+    }while(used.has(name.toLowerCase()));
+    return name;
+  }
+  function duplicateWorksheet(sheet){
+    sheets[selected].rows=readRows();
+    const copy={...structuredClone(sheet),name:worksheetCopyName(sheet.name,sheets)};
+    sheets.splice(sheets.indexOf(sheet)+1,0,copy);
+    structureChanged(copy);
+  }
+  function reorderWorksheet(sheet,target,after){
+    const from=sheets.indexOf(sheet),targetIndex=sheets.indexOf(target);
+    if(from<0 || targetIndex<0 || sheet===target || sheet.hidden || target.hidden)return;
+    const to=targetIndex+Number(after);
+    if(to===from || to===from+1)return;
+    const active=sheets[selected];active.rows=readRows();
+    sheets.splice(from,1);sheets.splice(to-Number(to>from),0,sheet);
+    structureChanged(active);
+  }
+  bindWorksheetDrag(names,(source,target,after)=>
+    reorderWorksheet(sheets.find(sheet=>sheet.name===source),sheets.find(sheet=>sheet.name===target),after));
+  const rename=button('Rename sheet',()=>renameWorksheet(sheets[selected]));
+  const remove=button('Remove sheet',()=>removeWorksheet(sheets[selected]));
+  const options=button('⋯',null);options.title='Worksheet options';options.setAttribute('aria-label','Worksheet options');
+  const protection=element('p','Worksheet protected','sheet-status');
+  bindWorksheetMenu(options,()=>worksheetActions(sheets[selected]),true);
   host.classList.add('sheet-surface');
-  tabs.append(names, add, rename, remove);
-  host.append(area, tabs);
+  tabs.append(names, add, options, rename, remove);
+  host.append(area,protection,tabs);
   refresh();
-  return () => ({ worksheets: sheets.map((sheet, index) => ({ ...sheet, rows: index === selected ? readRows() : sheet.rows })) });
+  const read=()=>({worksheets:sheets.map((sheet,index)=>({...sheet,rows:index===selected?readRows():sheet.rows}))});
+  read.scoutSelection=()=>({...readRows.scoutSelection(),worksheet:sheets[selected].name});
+  read.applyScout=(target,replacement)=>{
+    if(target.worksheet!==sheets[selected].name)throw Error('Return to the worksheet you selected and retry.');
+    if(sheets[selected].protected)throw Error('Unprotect the worksheet before editing.');
+    readRows.applyScout(target,replacement);
+  };
+  return read;
 }
 
 function rangeAddress(first, last) {
@@ -953,7 +1086,7 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   }
   host.append(tabs, toolbar, formulaRow, grid, status);
   build();
-  return () => {
+  const read=() => {
     let height = storedRows;
     let columns = storedColumns;
     rows.forEach((row, r) => row.forEach((value, c) => {
@@ -963,6 +1096,16 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
     }));
     return rows.slice(0, height).map(row => row.slice(0, columns));
   };
+  read.scoutSelection=()=>{
+    const [top,left,bottom,right]=bounds();
+    if((bottom-top+1)*(right-left+1)>200)throw Error('Select one range of up to 200 cells.');
+    return {kind:'cells',top,left,rows:rows.slice(top,bottom+1).map(row=>row.slice(left,right+1))};
+  };
+  read.applyScout=({top,left},replacement)=>{
+    replacement.forEach((row,i)=>row.forEach((value,j)=>{rows[top+i][left+j]=value;}));
+    refresh();notifyChange();
+  };
+  return read;
 }
 
 const slideLayouts = {
@@ -1000,6 +1143,8 @@ function slideEditor(file, host) {
   const bodyFields = element('div', '', 'slide-body-fields');
   const body = field('Slide body', 'textarea', '', bodyFields);
   const right = field('Right column', 'textarea', '', bodyFields);
+  let selectedField;
+  for(const control of [title,body,right])control.addEventListener('focus',()=>{selectedField={control,index:selected};});
   stage.append(bodyFields);
   const logo=slideBrandLogo(file.slideBrand?.logo);
   if(logo)stage.append(makeSlideLogo(logo));
@@ -1104,7 +1249,21 @@ function slideEditor(file, host) {
   host.classList.add('slides-surface');
   host.append(toolbar, workspace);
   select(0);
-  return () => slides.map(slide => [...slide]);
+  const read=()=>slides.map(slide=>[...slide]);
+  read.scoutSelection=()=>{
+    if(!selectedField || selectedField.index!==selected || selectedField.control.parentElement.hidden)
+      throw Error('Select a text box on the current slide.');
+    const {control}=selectedField;
+    const highlighted=control.selectionStart!==control.selectionEnd;
+    const start=highlighted?control.selectionStart:0,end=highlighted?control.selectionEnd:control.value.length;
+    return {kind:'text',text:control.value.slice(start,end),control,start,end,index:selected};
+  };
+  read.applyScout=(target,replacement)=>{
+    if(target.index!==selected)throw Error('Return to the slide you selected and retry.');
+    target.control.setRangeText(replacement,target.start,target.end,'select');
+    target.control.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  return read;
 }
 
 function applySlideStyle(node,style = {}) {

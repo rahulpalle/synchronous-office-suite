@@ -12,6 +12,7 @@ services:
       SYNCHRONOUS_TRUST_PROXY: "1"
       SYNCHRONOUS_WRITER_PAGE_THEME: "1"
       SYNCHRONOUS_ORIGIN: https://${BETA_HOST:?Set BETA_HOST}
+      SYNCHRONOUS_WOPI_ORIGIN: https://${BETA_UPSTREAM_HOST:-${BETA_HOST}}
       SYNCHRONOUS_EDITOR_ORIGIN: https://${EDITOR_HOST:?Set EDITOR_HOST}
       SYNCHRONOUS_DISCOVERY_ORIGIN: http://office:9980
       SYNCHRONOUS_TURN_URLS: turn:${TURN_HOST:?Set TURN_HOST}:3478?transport=udp,turn:${TURN_HOST}:3478?transport=tcp
@@ -45,7 +46,7 @@ services:
     restart: unless-stopped
     cap_add: [MKNOD]
     environment:
-      aliasgroup1: https://${BETA_HOST}:443
+      aliasgroup1: https://${BETA_UPSTREAM_HOST:-${BETA_HOST}}:443
       server_name: ${EDITOR_HOST}
       extra_params: --o:ssl.enable=false --o:ssl.termination=true --o:net.frame_ancestors=https://${BETA_HOST} --o:user_interface.smart_zoom=false --o:logging.level=warning
   proxy:
@@ -54,6 +55,7 @@ services:
     ports: ["80:80","443:443","443:443/udp"]
     environment:
       BETA_HOST: ${BETA_HOST}
+      BETA_UPSTREAM_HOST: ${BETA_UPSTREAM_HOST:-${BETA_HOST}}
       EDITOR_HOST: ${EDITOR_HOST}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -61,7 +63,7 @@ services:
       - proxy-config:/config
     networks:
       default:
-        aliases: ["${BETA_HOST}","${EDITOR_HOST}"]
+        aliases: ["${BETA_UPSTREAM_HOST:-${BETA_HOST}}","${EDITOR_HOST}"]
   turn:
     image: coturn/coturn@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
     restart: unless-stopped

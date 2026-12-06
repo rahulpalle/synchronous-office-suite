@@ -419,7 +419,7 @@ async function boot() {
           pendingClipboardWrite.then(()=>notify(data));return;
         }
         if(data.kind==='clipboard-imported'){drawingImports.delete(data.id);return;}
-        if(data.kind==='sheet-functions')return; // Delivered to the requesting function picker.
+        if(['sheet-functions','worksheet-transfer-result'].includes(data.kind))return;
         if(data.kind==='started'){
           if(!started){started=true;notify(data);}
           return;
@@ -484,7 +484,7 @@ window.addEventListener('message', function connect(event) {
   host = event.ports[0];
   host.onmessage = async ({ data }) => {
     try {
-      if (data.commit && (data.kind === 'save' || data.kind === 'convert' || data.kind === 'chart-source')) {
+      if (data.commit && ['save','convert','chart-source','scout-selection'].includes(data.kind)) {
         updateNavigation?.commitFormula();
         if(cellEditing) await finishCellEdit();
       }
@@ -497,9 +497,11 @@ window.addEventListener('message', function connect(event) {
       }
       if (data.kind === 'save') officeThread.postMessage(data);
       if (data.kind === 'check-edits') officeThread.postMessage(data);
-      if (data.kind === 'context' || data.kind === 'convert' || data.kind === 'chart-source') officeThread.postMessage(data);
+      if (['context','convert','chart-source','scout-selection','scout-apply'].includes(data.kind)) officeThread.postMessage(data);
     } catch {
       if(data.kind==='chart-source')return notify({kind:'chart-source',id:data.id,error:'Could not read the active worksheet.'});
+      if(data.kind==='scout-selection' || data.kind==='scout-apply')
+        return notify({kind:'scout-result',id:data.id,error:'Could not access the Office selection.'});
       notify({ kind: 'error', message: 'The browser could not read the Office file.' });
     }
   };

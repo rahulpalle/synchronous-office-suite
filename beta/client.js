@@ -136,6 +136,39 @@ function mountHostedOffice(file,isNew,options) {
   actions.querySelector('[aria-label="Share saved version"]')?.remove();
   const invite=ribbonTool('Manage document editors','link',()=>betaInviteEditors(docId,saveEditor));invite.hidden=true;actions.prepend(invite);document.querySelector('.top-actions').before(actions);
   const signal=(MessageId,Values={})=>frame.contentWindow?.postMessage(JSON.stringify({MessageId,SendTime:Date.now(),Values}),betaAccount.editorOrigin);
+  let scoutWaiter;
+  function scoutRequest(command,id,replacement,abortSignal){
+    if(!loaded || closed)throw Error('Wait for the collaborative editor to finish opening.');
+    if(scoutWaiter)throw Error('Wait for the current selection operation to finish.');
+    abortSignal?.throwIfAborted();
+    const request=crypto.randomUUID();
+    return new Promise((resolve,reject)=>{
+      const finish=(error,values)=>{
+        clearTimeout(timer);
+        abortSignal?.removeEventListener('abort',abort);
+        scoutWaiter=undefined;
+        if(error)reject(error);else resolve(values);
+      };
+      const abort=()=>finish(abortSignal.reason);
+      const timer=setTimeout(()=>finish(Error('The collaborative editor did not confirm the selection operation.')),command==='Workspace_ScoutRead'?8000:45000);
+      scoutWaiter={request,finish};
+      abortSignal?.addEventListener('abort',abort,{once:true});
+      signal(command,{id,request,replacement});
+    });
+  }
+  async function readScoutSelection(abortSignal){
+    const id=crypto.randomUUID();
+    const {selection}=await scoutRequest('Workspace_ScoutRead',id,undefined,abortSignal);
+    if(!selection)throw Error('The collaborative editor did not return a selection.');
+    return {...selection,id,room};
+  }
+  async function applyScoutSelection(selection,replacement){
+    if(selection.room!==room)throw Error('The collaborative session changed. Select the content again and retry.');
+    const {applied}=await scoutRequest('Workspace_ScoutApply',selection.id,replacement);
+    if(!applied)throw Error('The collaborative editor did not confirm the edit.');
+    try{await saveEditor();}
+    catch(error){throw Error('The edit is in the open file, but storage did not confirm it. Save it from the editor. '+error.message);}
+  }
   let compact = false;
   function updateEditorWidth() {
     const next = frame.clientWidth > 0 && frame.clientWidth <= 700;
@@ -198,6 +231,10 @@ function mountHostedOffice(file,isNew,options) {
   function message(e) {
     if(e.source!==frame.contentWindow || e.origin!==betaAccount.editorOrigin)return;
     let m;try{m=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch{return;}
+    if(m?.MessageId==='UI_WorkspaceScoutResult' && scoutWaiter && m.Values?.request===scoutWaiter.request){
+      scoutWaiter.finish(m.Values.error && Error(m.Values.error),m.Values);
+      return;
+    }
     if(m?.MessageId==='UI_WorkspacePencil' && pencil && loaded){
       pencil.hidden=false;pencil.setAttribute('aria-pressed',String(m.Values?.active===true));
       if(m.Values?.error)status.textContent=m.Values.error;
@@ -282,6 +319,7 @@ function mountHostedOffice(file,isNew,options) {
     notice.replaceChildren(element('span',message),button('Retry connection',connect));
   }
   function connect(){
+    scoutWaiter?.finish(Error('The collaborative editor reconnected. Select the content again.'));
     compact=false;
     frame.dataset.opening = '';
     frame.inert=true;
@@ -304,6 +342,7 @@ function mountHostedOffice(file,isNew,options) {
     }catch(error){
       if(!closed && error.status===404){
         loaded=false;changed=false;saveWaiter?.finish(false);contextData={};
+        scoutWaiter?.finish(Error('Your access to this document has ended.'));
         frame.remove();invite.hidden=true;setFileActionsDisabled(true);
         notice.hidden=false;notice.textContent='Your access to this document has ended.';status.textContent='Access removed';
       }
@@ -315,6 +354,7 @@ function mountHostedOffice(file,isNew,options) {
     return saveEditor().catch(error=>{frame.inert=false;status.textContent=error.message;throw error;});
   }
   return {type:file.type,trigger,form,readFile:()=>({...current(),...contextData}),requestContext,saveBeforeLeave,
+    readScoutSelection,applyScoutSelection,
     assistantBase(latest) {
       if(!loaded || closed || file.sharedDocument || name.value.trim()!==latest.name)throw Error('Wait for the owned file to finish opening and saving its title.');
       return latest;
@@ -323,6 +363,7 @@ function mountHostedOffice(file,isNew,options) {
     async saveForInsertion(){await saveEditor();const bytes=await (await betaRequest('/beta/office/'+docId+'/file')).blob();return {file:{...current(),name:name.value},bytes};},isNew:()=>false,dirty:()=>changed || Boolean(saveWaiter),dispose(){
     closed=true;widthObserver.disconnect();clearTimeout(connectTimer);clearInterval(accessCheck);window.removeEventListener('message',message);
     saveWaiter?.finish(false);
+    scoutWaiter?.finish(Error('The collaborative editor closed.'));
     const address=new URL(location.href);if(address.searchParams.get('edit')===docId){address.searchParams.delete('edit');history.replaceState(null,'',address);}
     actions.remove();frame.remove();betaRefresh().catch(e=>betaStatus(e.message));
   }};

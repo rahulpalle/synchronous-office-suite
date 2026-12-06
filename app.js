@@ -1043,6 +1043,17 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
     }
   }
   activeEditor = {type:file.type, trigger, form, readFile,
+    ...(content.scoutSelection ? {
+      readScoutSelection:()=>({...content.scoutSelection(),version:snapshot()}),
+      async applyScoutSelection(target,replacement){
+        if(target.version!==snapshot() || !isNew && JSON.stringify(file)!==JSON.stringify(files.find(item=>item.id===file.id)))
+          throw Error('The file changed. Select the content again and retry.');
+        if(!name.reportValidity())throw Error('Give the open file a name before applying this edit.');
+        content.applyScout(target,replacement);
+        if(!persist())throw Error('The edit is in your open file. Save it from the editor.');
+        if(accountSave)await accountSave;
+      }
+    } : {}),
     assistantBase(current) {
       if(isNew || JSON.stringify(file)!==JSON.stringify(current))throw Error('Reopen the latest version of this file before changing it.');
       if(dirty() && !autosaveEnabled())throw Error('Save your current edits before applying this action.');
@@ -1270,6 +1281,8 @@ if (['#calendar-connected','#calendar-auth-cancelled','#notes-account'].includes
   view = location.hash === '#notes-account' ? 'Notes' : 'Calendar';
   history.replaceState(null,'',location.pathname + location.search);
 }
+if (restoreCalendarLink()) view = 'Calendar';
+if (location.hash === '#meetings') view = 'Meetings';
 render();
 if(['#settings-connections','#settings-billing'].includes(location.hash)){
   const section=location.hash.slice('#settings-'.length);

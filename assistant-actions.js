@@ -2,6 +2,7 @@
 const assistantActionFields = {
   create_project:['name','destination'], create_folder:['name','destination'],
   create_note:['name','text','destination'], create_file:['fileType','name','destination'], append_note:['file','text'],
+  write_file:['fileType','name','destination','text'], open_file:['file'],
   rename:['file','name'], move:['file','destination'], star:['file'], unstar:['file'],
   add_task:['project','title','assignee','due'], update_task:['project','title','assignee','due'], set_task_status:['project','title','status'],
   schedule_event:['title','start','end'], schedule_meeting:['title','start','end'], draft_email:['to','subject','body']
@@ -29,7 +30,7 @@ function assistantActionTool() {
     properties:{action:{type:'string',enum:[action]},...Object.fromEntries(fields.map(field=>[field,field==='fileType'?{type:'string',enum:['Doc','Slide','Sheet','Chart','Form','Drawing']}:{type:'string'}]))}
   }));
   return {type:'function',name:'run_workspace_actions',strict:true,
-    description:'Run requested workspace actions in order. Use create_file only for an explicitly blank or named file. Use compose_workspace_file to write or transform content. Refer to exact visible file names or IDs, or the names created by earlier actions. Empty destination uses the selected workspace location. Use local ISO dates or datetimes for events, ISO dates for task deadlines, and To do, In progress or Done for task status. Email is saved as a draft. Use an empty string for unspecified optional fields.',
+    description:'Execute requested workspace work in order, including mixed deliverables. Use write_file to create populated files. Its text field is JSON: a string for Doc, an array of [title, body] pairs for Slide, an array of rows of strings or numbers for Sheet and Chart (include headers for Chart), or an array of question strings for Form. Use create_file for blank files. Use open_file to open a file or folder, including one created earlier in the plan, or use workspace root to open Workspace Home. Refer to exact visible file names or IDs, or names created by earlier actions. Empty destination uses the selected workspace location. Use local ISO dates, To do, In progress or Done for task status, and empty strings for optional fields. Email is saved as a draft.',
     parameters:{type:'object',additionalProperties:false,required:['actions'],properties:{actions:{type:'array',items:{anyOf:choices}}}}};
 }
 
@@ -38,7 +39,7 @@ function assistantLocalActions(prompt) {
   const strings=[];
   const encoded=prompt.trim().replace(/"([^"\n]*)"|“([^”\n]*)”/g,(_,a,b)=>'\uE000'+(strings.push(a??b)-1)+'\uE001');
   const read=value=>(value || '').trim().replace(/\uE000(\d+)\uE001/g,(token,n)=>strings[n]??token);
-  const verb='(?:create|make|add|append|rename|move|star|unstar|mark|assign|set|complete|schedule|draft)';
+  const verb='(?:create|make|add|append|rename|move|open|enter|star|unstar|mark|assign|set|complete|schedule|draft)';
   const parts=encoded.split(new RegExp('(?:[;\\n]+\\s*(?:then\\s+)?|,?\\s+(?:and\\s+then|then|and)\\s+)(?='+verb+'\\b)','i'));
   const actions=[];
   for (const raw of parts) {
@@ -77,6 +78,8 @@ function assistantLocalActions(prompt) {
       action={action:'update_task',title:read(m[1]),due:read(m[2]),project:read(m[3]) || 'this project'};
     else if ((m=/^(rename|move) (?:the file )?(.+?) (?:to|into) (?:the folder |the project )?(.+)$/i.exec(line)))
       action={action:m[1].toLowerCase(),file:read(m[2]),[m[1].toLowerCase()==='rename'?'name':'destination']:read(m[3])};
+    else if ((m=/^(?:open|enter) (?:the )?(?:(?:file|folder|project|document) )?(.+)$/i.exec(line)))
+      action={action:'open_file',file:read(m[1])};
     else if ((m=/^(star|unstar) (.+)$/i.exec(line))) action={action:m[1].toLowerCase(),file:read(m[2])};
     else if ((m=/^(?:schedule|create)\s+(?:(?:an? )?(event|meeting)\s+)?(.+?) (?:on |for |at )?(today|tomorrow|\d{4}-\d\d-\d\d)(?:[T ](?:at )?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?(?:\s*(?:to|until)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?$/i.exec(line))) {
       const day=read(m[3]);
@@ -111,15 +114,39 @@ function assistantCalendarValue(input) {
   return value;
 }
 
+function assistantWrittenContent(type,text) {
+  let content;
+  try { content=JSON.parse(text); } catch { throw Error('Scout returned invalid file content.'); }
+  if(type==='Doc' && typeof content==='string' && content.trim())return content;
+  if(type==='Form' && Array.isArray(content) && content.length && content.length<=80 &&
+      content.every(question=>typeof question==='string' && question.trim())){
+    return {description:'',questions:content,fields:content.map(label=>({id:crypto.randomUUID(),label,type:'text',required:false,options:[]})),responses:[]};
+  }
+  if(Array.isArray(content) && content.length && content.length<=500 && content.every(row=>Array.isArray(row) && row.length &&
+      row.length<=64 && row.every(cell=>typeof cell==='string' || (type!=='Slide' && Number.isFinite(cell))))){
+    if(type==='Slide' && content.every(row=>row.length===2))return content;
+    if(type==='Sheet')return content.map(row=>row.map(String));
+    if(type==='Chart'){
+      const report=Object.assign(newChartReport(),chartDataset(content));
+      report.source.name='Data supplied or generated for this request';
+      const metrics=chartMeasures(report).slice(0,6);
+      report.pages[0].visuals.push(...(metrics.length ? metrics.map(y=>({...newReportVisual(report),y})) : [newReportVisual(report)]));
+      return report;
+    }
+  }
+  throw Error('Scout returned content that does not fit the requested file type.');
+}
+
 function prepareAssistantActions(actions,scope,attached,priorId) {
   validateAssistantActions(actions);
-  let next=[...files],openEdit;
+  let next=[...files],openEdit,openFile;
   const records=[],links=new Map(),lines=[];
   const permitted=new Set([scope?.item?.id,scope?.parent,...(scope?.items || []).map(f=>f.id),...attached.map(s=>s.file?.id)].filter(Boolean));
   const parent=scope?.parent ?? scope?.item?.parent;
   if(parent && !files.some(f=>f.id===parent && isContainer(f) && !f.trash))throw Error('The selected folder is no longer available.');
-  if(scope?.parent){
-    const selected=files.find(f=>f.id===scope.parent);
+  if(scope?.readRoot){
+    const selected=files.find(f=>f.id===scope.readRoot && !f.trash);
+    if(!selected)throw Error('The selected reading folder is no longer available.');
     const allowed=new Set([...fileTree(selected).filter(f=>!f.trash).map(f=>f.id),...attached.map(s=>s.file?.id)]);
     for(const id of permitted)if(!allowed.has(id))permitted.delete(id);
   }
@@ -151,12 +178,22 @@ function prepareAssistantActions(actions,scope,attached,priorId) {
     permitted.add(file.id);last=lastStep=file.id;links.set(file.id,{id:file.id,name:file.name});lines.push(label);
   }
   for(const a of actions){
-    if(['create_project','create_folder','create_note','create_file'].includes(a.action)){
-      if(a.action==='create_file' && !['Doc','Slide','Sheet','Chart','Form','Drawing'].includes(a.fileType))throw Error('Choose a supported workspace file type.');
+    if(['create_project','create_folder','create_note','create_file','write_file'].includes(a.action)){
+      if(['create_file','write_file'].includes(a.action) && !['Doc','Slide','Sheet','Chart','Form','Drawing'].includes(a.fileType))throw Error('Choose a supported workspace file type.');
       const type=a.fileType || {create_project:'Project',create_folder:'Folder',create_note:'Note'}[a.action];
       const parent=destination(a.destination),name=a.name.trim();
       checkName(name,parent,type);
-      keep({...create(type,name,a.text),parent},'Created '+type.toLowerCase()+' “'+name+'”.');
+      const content=a.action==='write_file' ? assistantWrittenContent(type,a.text) : a.text;
+      keep({...create(type,name,content),parent},'Created '+type.toLowerCase()+' “'+name+'”.');
+    } else if(a.action==='open_file'){
+      if(/^(?:workspace|workspace root|workspace home)$/i.test(a.file.trim())){
+        openFile=null;
+        lines.push('Opening Workspace Home.');
+        continue;
+      }
+      const file=resolve(a.file);
+      openFile=last=lastStep=file.id;
+      links.set(file.id,{id:file.id,name:file.name});
     } else if(['schedule_event','schedule_meeting','draft_email'].includes(a.action)){
       let record;
       if(a.action!=='draft_email'){
@@ -227,7 +264,7 @@ function prepareAssistantActions(actions,scope,attached,priorId) {
       keep(updated,label);
     }
   }
-  return {files:next,records,openEdit,links:[...links.values()],text:lines.join('\n')};
+  return {files:next,records,openEdit,openFile,links:[...links.values()],text:lines.join('\n') || 'Here’s the workspace item you asked for.'};
 }
 
 if(typeof module!=='undefined' && module.exports) module.exports={assistantActionTool,validateAssistantActions};

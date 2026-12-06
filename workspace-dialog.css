@@ -37,3 +37,16 @@ dialog.workspace-dialog::backdrop{background:#0009}
 #sheet-equation output{display:grid;place-items:center;min-height:64px;max-height:145px;overflow:auto;background:#292929;border-radius:5px;margin:12px 0;padding:8px}
 #sheet-equation output svg{max-width:100%;max-height:125px}
 #sheet-equation [role=status]{color:#bbb;font-size:13px}
+.worksheet-menu{position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:calc(100vw - 8px);background:#191919;color:#eee;border:1px solid #3b3b3b;border-radius:8px;box-shadow:0 8px 24px #0008;font:inherit}
+.worksheet-menu button{display:block;width:100%;border:0;border-radius:5px;padding:7px 10px;background:transparent;color:inherit;text-align:start;font:inherit;font-size:13px;cursor:pointer}
+.worksheet-menu button:enabled:is(:focus-visible,:hover){background:#303030;outline:0}
+.worksheet-menu button:disabled{opacity:.45;cursor:default}
+[data-worksheet][data-worksheet-drop]{position:relative}
+[data-worksheet-movable]{touch-action:pan-y;user-select:none}
+[data-worksheet]{background-image:linear-gradient(var(--worksheet-tab-ink,transparent),var(--worksheet-tab-ink,transparent))!important;background-repeat:no-repeat!important;background-size:calc(100% - 10px) 2px!important;background-position:center bottom 1px!important}
+.workspace-dialog input[type=color]{height:42px;padding:3px}
+[data-worksheet][data-worksheet-drop]::after{content:'';position:absolute;inset-block:3px;inset-inline-start:0;width:2px;background:#b7b7b7;border-radius:1px;pointer-events:none}
+[data-worksheet][data-worksheet-drop="after"]::after{inset-inline-start:auto;inset-inline-end:0}
+.worksheet-unhide fieldset{min-width:0;max-height:40vh;overflow:auto;margin:0 0 14px;padding:6px 9px;border:1px solid #3b3b3b;border-radius:6px}
+.worksheet-unhide fieldset label{display:flex;align-items:center;gap:8px;padding:5px;overflow-wrap:anywhere}
+.worksheet-unhide fieldset input[type=checkbox]{width:auto;margin:0}

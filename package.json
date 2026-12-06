@@ -6,7 +6,7 @@
     "prestart": "npm run office:install",
     "start": "node server.mjs",
     "pretest": "npm run office:install",
-    "test:assistant": "node tests/assistant-actions-settings.cjs && node tests/assistant-artifacts.cjs",
+    "test:assistant": "node tests/assistant-actions-settings.cjs && node tests/assistant-artifacts.cjs && node tests/assistant-selection.cjs",
     "test:autosave": "node tests/autosave.cjs",
     "test:office-bars": "node tests/docs-sheets-toolbar.cjs",
     "test:sheet-functions": "node tests/sheet-function-library.cjs",
@@ -17,6 +17,8 @@
     "beta:invite": "node beta/server.mjs invite",
     "test:hosted": "node --test tests/hosted-beta.mjs",
     "test:hosted-office": "node tests/hosted-office.cjs",
+    "test:hosted-scout": "node tests/hosted-scout-bridge.cjs",
+    "test:hosted-meeting": "node tests/hosted-meeting.cjs",
     "test:turn": "node tests/turn-relay.cjs",
     "beta:recover": "node beta/server.mjs recover",
     "test:deployed": "node tests/deployed-beta.cjs"

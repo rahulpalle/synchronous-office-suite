@@ -482,7 +482,25 @@ function documentEditor(file, form) {
   }, 'panel');
   toggleOutline.setAttribute('aria-pressed', 'false');
   refreshOutline();
-  return () => ({ html: documentContent({ content: { html: page.innerHTML } }).innerHTML });
+  const read=()=>({html:documentContent({content:{html:page.innerHTML}}).innerHTML});
+  read.scoutSelection=()=>{
+    captureSelection();
+    const range=bookmark?.cloneRange();
+    if(!range || range.collapsed || !page.contains(range.commonAncestorContainer))
+      throw Error('Highlight the text you want Scout to edit.');
+    return {kind:'text',text:range.toString(),range};
+  };
+  read.applyScout=(target,replacement)=>{
+    if(!page.contains(target.range.commonAncestorContainer) || target.range.toString()!==target.text)
+      throw Error('The selected text changed. Select it again and retry.');
+    bookmark=target.range;
+    page.focus();
+    const selection=window.getSelection();
+    selection.removeAllRanges();selection.addRange(bookmark);
+    if(!document.execCommand('insertText',false,replacement))throw Error('The editor could not replace the selected text.');
+    captureSelection();refreshOutline();
+  };
+  return read;
 }
 
 function drawingSvg(strokes) {
@@ -818,7 +836,7 @@ function editRecord(record, occurrence = null) {
   if(linkedNote) actions.append(button('Open linked note',()=>{dialog.close();openWorkspaceFile(linkedNote);}));
   if (record.id && !email) actions.append(button('Download calendar invite', () => exportCalendarEvent(occurrence?.record || record)));
   if (record.url && safeMeetingUrl(record.url)) {
-    const join = element('a', 'Join meeting', 'join-meeting');
+    const join = element('a', record.meetingArchiveAccess?'Start as host':'Join meeting', 'join-meeting');
     join.href = organizerMeetingLink(record);
     join.target = '_blank';
     join.rel = 'noopener noreferrer';

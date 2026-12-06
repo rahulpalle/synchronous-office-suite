@@ -124,6 +124,9 @@ async function verify(page,url,width) {
   await historyToggle.click();
   const recent=library.getByRole('region',{name:'Recents',exact:true});
   const starred=library.getByRole('region',{name:'Starred',exact:true});
+  const allChats=library.getByRole('region',{name:'Chats',exact:true});
+  assert.equal(await allChats.evaluate(section=>section.previousElementSibling.getAttribute('aria-label')),'Folders');
+  assert.equal(await allChats.locator('[data-thread]').count(),2);
   await btn('Actions for List my second thread',recent).click();
   await btn('Add to Starred',page.locator('#file-menu')).click();
   await btn('Resume List my second thread',starred).waitFor();
@@ -165,7 +168,7 @@ async function verifyPendingReply(browser,url) {
     await page.waitForFunction(()=>files.find(f=>f.name==='Delayed first reply').content.length===2);
     assert.doesNotMatch(await page.locator('#assistant-thread').innerText(),/Reply for the first/);
     await page.locator('#assistant-history-toggle').click();
-    await page.locator('#assistant-library').getByRole('button',{name:'Resume Delayed first reply'}).click();
+    await page.locator('#assistant-library').getByRole('region',{name:'Chats',exact:true}).getByRole('button',{name:'Resume Delayed first reply'}).click();
     assert.match(await page.locator('#assistant-thread').innerText(),/Reply for the first conversation/);
   }finally{await page.close();}
 }
@@ -175,7 +178,7 @@ async function verifyLiveFeed(browser,origin) {
   let amount=12,unavailable=false;
   try{
     await page.route(origin+'/report-fixture',route=>route.fulfill({
-      status:unavailable?503:200,json:amount===null?[]:[{Category:'Sales',Amount:amount}]
+      status:unavailable?503:200,json:amount===null?[]:[{Category:' Sales ',Amount:amount,Units:2}]
     }));
     await page.goto(origin);
     const press=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
@@ -187,6 +190,24 @@ async function verifyLiveFeed(browser,origin) {
     await source.getByLabel('Live feed URL').fill(origin+'/report-fixture');
     await source.getByLabel('Feed format').selectOption('json');
     await press('Connect live feed',source);
+    await press('Prepare data');
+    const prep=page.getByRole('dialog',{name:'Prepare data'});
+    await prep.getByLabel('Operation',{exact:true}).selectOption('Uppercase');
+    await prep.getByLabel('Field',{exact:true}).selectOption('Category');
+    await press('Add step',prep);
+    await prep.getByLabel('Operation',{exact:true}).selectOption('Trim whitespace');
+    await press('Add step',prep);
+    await press('Apply preparation',prep);
+    await press('Measures');
+    const measures=page.getByRole('dialog',{name:'Measures'});
+    await measures.getByLabel('Measure name').fill('Amount per unit');
+    await measures.getByLabel('First field').selectOption('Amount');
+    await measures.getByLabel('Second field').selectOption('Units');
+    await press('Add measure',measures);
+    await press('Apply measures',measures);
+    await page.getByLabel('Visual type').selectOption('kpi');
+    await page.getByLabel('Calculated measure').selectOption({label:'Amount per unit'});
+    await page.locator('.report-kpi strong').getByText('6',{exact:true}).waitFor();
     await press('Data');
     await cell(12).waitFor();
     await page.clock.install();
@@ -199,6 +220,10 @@ async function verifyLiveFeed(browser,origin) {
     amount=33;
     await page.clock.fastForward(31000);
     await cell(33).waitFor();
+    await cell('SALES').waitFor();
+    await press('Report');
+    await page.locator('.report-kpi strong').getByText('16.5',{exact:true}).waitFor();
+    await press('Data');
     unavailable=true;
     await page.clock.fastForward(31000);
     await status.getByText(/Refresh failed.*503/).waitFor();
@@ -209,10 +234,74 @@ async function verifyLiveFeed(browser,origin) {
     amount=44;
     await page.clock.fastForward(31000);
     await cell(44).waitFor();
+    assert.ok(await page.evaluate(()=>validChartReport(activeEditor.readFile().content)));
     await press('Automatic refresh');
     await press('Disconnect and keep snapshot',settings);
     await cell(44).waitFor();
     assert.equal(await page.getByRole('button',{name:'Refresh live feed',exact:true}).count(),0);
+  }finally{await page.close();}
+}
+
+async function verifyReshape(browser,origin) {
+  const page=await browser.newPage();
+  try {
+    await page.goto(origin);
+    const press=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
+    await press('Charts',page.locator('#nav'));
+    await press('New chart');
+    await press('Choose data');
+    await page.getByLabel('CSV file').setInputFiles({name:'quarters.csv',mimeType:'text/csv',
+      buffer:Buffer.from('Region,Q1,Q2\nEast,12,20\nWest,30,50')});
+    await page.getByRole('dialog',{name:'Data source'}).waitFor({state:'hidden'});
+    await page.getByLabel('File name').fill('Reshaped quarters');
+    await press('Prepare data');
+    const prep=page.getByRole('dialog',{name:'Prepare data'});
+    await prep.getByLabel('Operation',{exact:true}).selectOption('Unpivot columns');
+    await prep.getByLabel('Columns to unpivot').selectOption(['Q1','Q2']);
+    await prep.getByLabel('Output label field').fill('Quarter');
+    await prep.getByLabel('Output value field').fill('Revenue');
+    await press('Add step',prep);
+    await prep.getByText('4 rows after preparation').waitFor();
+    await press('Apply preparation',prep);
+    await page.getByLabel('Page filter',{exact:true}).selectOption('Region');
+    await page.getByLabel('Filter value',{exact:true}).selectOption({label:'East'});
+    await press('Bookmarks');
+    const bookmarks=page.getByRole('dialog',{name:'Report bookmarks'});
+    await bookmarks.getByLabel('Bookmark name').fill('East only');
+    await press('Save current view',bookmarks);
+    await bookmarks.getByText('Bookmark saved.').waitFor();
+    await press('Close dialog',bookmarks);
+    await page.getByLabel('Filter value',{exact:true}).selectOption({label:'West'});
+    await press('Save');
+    await page.waitForFunction(()=>files.some(file=>file.name==='Reshaped quarters' && file.content.preparation?.length===1));
+    await press('Back to files');
+    await press('Reshaped quarters');
+    assert.deepEqual(await page.evaluate(()=>{
+      const {prepBase,columns,rows}=activeEditor.readFile().content;
+      return [prepBase.columns,columns,rows];
+    }),[['Region','Q1','Q2'],['Region','Quarter','Revenue'],[
+      ['East','Q1','12'],['East','Q2','20'],['West','Q1','30'],['West','Q2','50']
+    ]]);
+    await press('Bookmarks');
+    await press('East only',bookmarks);
+    assert.equal(await page.getByLabel('Filter value',{exact:true}).locator('option:checked').textContent(),'East');
+    await press('Prepare data');
+    await press('Remove step 1',prep);
+    await prep.getByText('2 rows after preparation').waitFor();
+    await press('Apply preparation',prep);
+    assert.deepEqual(await page.evaluate(()=>activeEditor.readFile().content.columns),['Region','Q1','Q2']);
+    const calculations=await page.evaluate(()=>{
+      const columns=['Group','Value','Weight'];
+      const rows=[['A','10','1'],['A','30','3'],['B','100','0']];
+      const report={columns,measures:[{id:'weighted',name:'Weighted',operation:'Weighted average',left:'Value',right:'Weight'},
+        {id:'p75',name:'P75',operation:'Percentile',left:'Value',right:'',percentile:75}]};
+      return ['weighted','p75'].map(measure=>chartGroups(report,{kind:'column',x:'Group',measure},rows).map(point=>point.value));
+    });
+    assert.deepEqual(calculations,[[25,null],[25,100]]);
+    const joined=await page.evaluate(()=>joinedReportData({columns:['ID','Value'],rows:[['A','1'],['B','2']]},
+      {columns:['ID','Owner'],rows:[['A','Ann'],['C','Cody']]},
+      {left:'ID',right:'ID',mode:'full',uniqueRight:true,fields:[{from:'Owner',to:'Owner'}]}));
+    assert.deepEqual(joined.rows,[['A','1','Ann'],['B','2',''],['C','','Cody']]);
   }finally{await page.close();}
 }
 
@@ -230,9 +319,9 @@ async function verifyChartGallery(page,url,width) {
   });
   await page.getByRole('button',{name:'Visualization gallery',exact:true}).click();
   const type=page.getByLabel('Visual type',{exact:true}), plot=page.locator('.report-card.is-selected .report-plot');
-  const cases={stackBar:'bar',percentStack:'bar',step:'line',stackArea:'line',waterfall:'custom',pareto:'bar',solidPie:'pie',rose:'pie',
+  const cases={stackBar:'bar',percentStack:'bar',step:'line',stackArea:'line',combo:'bar',waterfall:'custom',pareto:'bar',solidPie:'pie',rose:'pie',
     funnel:'funnel',treemap:'treemap',sunburst:'sunburst',sankey:'sankey',dot:'scatter',heatmap:'heatmap',histogram:'bar',boxplot:'boxplot',
-    radar:'radar',gauge:'gauge'};
+    radar:'radar',gauge:'gauge',bubble:'scatter'};
   assert.equal(await type.locator('optgroup').count(),4);
   for(const [kind,renderedType] of Object.entries(cases)){
     await type.selectOption(kind);
@@ -240,10 +329,13 @@ async function verifyChartGallery(page,url,width) {
     const series=await plot.evaluate(el=>window.echarts.getInstanceByDom(el).getOption().series[0]);
     assert.equal(series.type,renderedType,kind);
     assert.ok(series.data.length,kind+' has data');
+    if(kind==='combo')assert.equal(await plot.evaluate(el=>window.echarts.getInstanceByDom(el).getOption().series[1].type),'line');
+    if(kind==='bubble')assert.ok(series.data.every(point=>point.value.length===3 && point.value[2]>0));
     if(kind==='histogram')assert.equal(series.data.reduce((sum,point)=>sum+point.value,0),6);
     if(kind==='boxplot')assert.deepEqual(series.data[0].value,[10,12.5,15,17.5,20]);
   }
   await type.selectOption('column');
+  await page.getByLabel('Category',{exact:true}).selectOption('Region');
   if(width>720){
     const cost=page.locator('.report-field-tag').filter({hasText:'Cost'});
     await cost.dragTo(page.locator('[data-binding=y]'));
@@ -281,6 +373,167 @@ async function verifyChartGallery(page,url,width) {
   await page.getByRole('button',{name:'Visualization gallery',exact:true}).click();
   assert.ok(await page.evaluate(()=>validChartReport(activeEditor.readFile().content)));
   assert.ok(await page.locator('.report-card small').getByText('Box plot',{exact:true}).count());
+  if(width>720){
+    const click=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
+    await type.selectOption('line');
+    await page.getByLabel('Category',{exact:true}).selectOption('Region');
+    await page.getByLabel('Value',{exact:true}).selectOption('Sales');
+    await click('Format visual');
+    const format=page.getByRole('dialog',{name:'Format visual'});
+    await format.getByLabel('Legend position').selectOption('Top');
+    await format.getByLabel('Data labels').selectOption('Values');
+    await format.getByLabel('Horizontal axis title').fill('Sales region');
+    await format.getByLabel('Vertical axis title').fill('Total sales');
+    await format.getByLabel('Value axis minimum').fill('0');
+    await format.getByLabel('Value axis maximum').fill('100');
+    await format.getByLabel('Grid lines').selectOption('false');
+    await format.getByLabel('Zoom slider').selectOption('true');
+    await click('Apply formatting',format);
+    await click('Analytics');
+    const analytics=page.getByRole('dialog',{name:'Chart analytics'});
+    await analytics.getByLabel('Reference type').selectOption('Median');
+    await click('Add reference',analytics);
+    await analytics.getByLabel('Reference type').selectOption('Band');
+    await analytics.getByLabel('Reference label').fill('Target range');
+    await analytics.getByLabel('Reference value').fill('20');
+    await analytics.getByLabel('Band upper value').fill('60');
+    await click('Add reference',analytics);
+    await analytics.getByLabel('Trend overlay').selectOption('Moving average');
+    await analytics.getByLabel('Moving average period').fill('2');
+    await click('Apply analytics',analytics);
+    await plot.locator('svg').waitFor();
+    const rendered=await plot.evaluate(el=>{
+      const opts=echarts.getInstanceByDom(el).getOption(),series=opts.series[0];
+      return {titles:[opts.xAxis[0].name,opts.yAxis[0].name],bounds:[opts.yAxis[0].min,opts.yAxis[0].max],
+        grid:opts.yAxis[0].splitLine.show,labels:series.label.show,zoom:opts.dataZoom.some(item=>item.type==='slider'),
+        median:series.markLine.data[0].yAxis,band:series.markArea.data[0].map(item=>item.yAxis),
+        overlay:opts.series.find(item=>item.name==='Moving average').data};
+    });
+    assert.deepEqual(rendered,{titles:['Sales region','Total sales'],bounds:[0,100],grid:false,labels:true,zoom:true,
+      median:37.5,band:[20,60],overlay:[null,22.5,47.5,62.5]});
+    async function addRule(op,value){
+      await click('Add visual filter');
+      const filter=page.getByRole('dialog',{name:'Add visual filter'});
+      await filter.getByLabel('Filter field').selectOption('Region');
+      await filter.getByLabel('Condition').selectOption(op);
+      await filter.getByLabel('Comparison value').fill(value);
+      await click('Apply filter',filter);
+    }
+    await addRule('Equals','West');
+    await addRule('Contains','sou');
+    await page.getByLabel('Match visual filters').selectOption('any');
+    await plot.locator('svg').waitFor();
+    assert.deepEqual(await plot.evaluate(el=>{
+      const opts=echarts.getInstanceByDom(el).getOption();
+      return [opts.xAxis[0].data,opts.series[0].markLine.data[0].yAxis];
+    }),[['South','West'],62.5]);
+    assert.ok(await page.evaluate(()=>{
+      const report=activeEditor.readFile().content,page=report.pages[0],rows=chartFilteredRows(report,page);
+      return rows.length===6 && page.visuals.slice(1).every(visual=>!visual.filters);
+    }));
+    await click('Save');
+    await click('Back to files');
+    await click('Visualization gallery');
+    assert.ok(await page.evaluate(()=>{
+      const report=activeEditor.readFile().content;
+      return validChartReport(report) && report.pages[0].visuals.some(visual=>visual.appearance?.maximum===100 &&
+        visual.filterMode==='any' && visual.filters?.length===2 &&
+        visual.analytics?.references.some(reference=>reference.type==='Band'));
+    }));
+  }
+}
+
+async function verifyAdvancedAnalytics(page,url) {
+  await page.goto(url);
+  await page.evaluate(()=>{
+    const rows=[['Month','Region','Sales','Lower','Upper']];
+    for(let i=0;i<8;i++)for(const region of ['East','West']){
+      const value=region==='West'?20+i*2:i===5?80:10;
+      rows.push(['2026-0'+(i+1),region,value,value-2,value+3]);
+    }
+    const report=Object.assign(newChartReport(),chartDataset(rows));
+    report.pages[0].visuals.push({...newReportVisual(report,'line'),x:'Month',y:'Sales',series:''});
+    save([...files,create('Chart','Advanced analytics',report)]);navigate('Charts');
+  });
+  const click=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
+  await click('Advanced analytics');
+  await click('Analytics');
+  const analytics=page.getByRole('dialog',{name:'Chart analytics'});
+  await analytics.getByLabel('Show forecast').check();
+  await analytics.getByLabel('Forecast periods').fill('2');
+  await analytics.getByLabel('Detect anomalies').check();
+  await analytics.getByLabel('Anomaly lookback').fill('5');
+  await click('Apply analytics',analytics);
+  await click('Error bars');
+  const error=page.getByRole('dialog',{name:'Error bars'});
+  await error.getByLabel('Interval source').selectOption('Fields');
+  await error.getByLabel('Lower bound field').selectOption('Lower');
+  await error.getByLabel('Upper bound field').selectOption('Upper');
+  await error.getByLabel('Combine bounds').selectOption('Sum');
+  await click('Apply error bars',error);
+  await click('Small multiples');
+  const facets=page.getByRole('dialog',{name:'Small multiples'});
+  await facets.getByLabel('Split by').selectOption('Region');
+  await click('Apply small multiples',facets);
+  const panels=page.locator('.report-facet');
+  await panels.nth(1).locator('svg').waitFor();
+  assert.deepEqual(await panels.locator('h3').allTextContents(),['East','West']);
+  const results=await panels.locator('.report-plot').evaluateAll(plots=>plots.map(el=>{
+    const chart=echarts.getInstanceByDom(el),opts=chart.getOption();
+    const visible=name=>chart.getModel().getSeries().some(series=>series.type==='series.custom' && series.name===name &&
+      Boolean(series.getData().getItemGraphicEl(0)));
+    return {bounds:[opts.yAxis[0].min,opts.yAxis[0].max],categories:opts.xAxis[0].data.slice(-2),
+      forecast:opts.series.find(item=>item.name==='Forecast' && item.type==='line').data.slice(-2).map(item=>item.value[1]),
+      interval:opts.series.find(item=>item.name==='Error bars').data[0].value.slice(1,3),
+      anomaly:opts.series.find(item=>item.name==='Anomalies')?.data[0]?.category || null,
+      rendered:[visible('Forecast'),visible('Error bars')]};
+  }));
+  assert.equal(results[0].anomaly,'2026-06');
+  assert.equal(results[1].anomaly,null);
+  assert.deepEqual(results[1].categories,['2026-09','2026-10']);
+  assert.deepEqual(results[1].forecast,[36,38]);
+  assert.deepEqual(results[1].interval,[18,23]);
+  assert.deepEqual(results[0].bounds,results[1].bounds);
+  assert.ok(results[0].bounds[1]>=83);
+  assert.deepEqual(results.map(item=>item.rendered),[[true,true],[true,true]]);
+  const exported=page.waitForEvent('download');await click('Export visual');
+  const svg=await readFile(await (await exported).path(),'utf8');
+  assert.deepEqual(await page.evaluate(svg=>{
+    const xml=new DOMParser().parseFromString(svg,'image/svg+xml');
+    return [xml.querySelectorAll('parsererror').length,xml.querySelectorAll('svg').length,
+      ...[...xml.documentElement.children].filter(el=>el.localName==='text').map(el=>el.textContent)];
+  },svg),[0,3,'East','West']);
+  const values=page.waitForEvent('download');await click('Export visual values');
+  assert.match(await readFile(await (await values).path(),'utf8'),/"West","2026-01","","20","18","23"/);
+  await click('Save');await click('Back to files');await click('Advanced analytics');
+  assert.deepEqual(await panels.locator('h3').allTextContents(),['East','West']);
+  assert.ok(await page.evaluate(()=>{
+    const report=activeEditor.readFile().content,[visual]=report.pages[0].visuals;
+    return validChartReport(report) && visual.analytics.forecast===2 && visual.analytics.anomaly.window===5 &&
+      visual.errorBars.lower==='Lower' && visual.facets.field==='Region' &&
+      reportFutureCategories(['2026-01-01','2026-01-08','2026-01-15','2026-01-22'],1)[0]==='2026-01-29' &&
+      reportFutureCategories(['2026-01-31','2026-02-28','2026-03-31','2026-04-30'],1)[0]==='2026-05-31' &&
+      Math.abs(reportForecast([10,21,12,23,14,25],2,2)[1][1]-27)<1e-9 &&
+      reportFutureCategories(['2026-01','2026-02','2026-04','2026-05'],1)===null;
+  }));
+  if(page.viewportSize().width>720){
+    await click('Insert into Office');
+    const office=page.getByRole('dialog',{name:'Insert into Office'});
+    await office.getByLabel('Destination').selectOption('Slide');
+    await office.getByLabel('File name').fill('Analytics comparison');
+    await click('Insert',office);
+    await office.getByRole('button',{name:'Open Analytics comparison',exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(async()=>{
+      const presentation=files.find(file=>file.name==='Analytics comparison');
+      const workbook=await chartLibrary('workbook');
+      const archive=workbook.CFB.read(new Uint8Array(await (await savedOfficeBlob(presentation)).arrayBuffer()),{type:'array'});
+      const decoder=new TextDecoder();
+      return archive.FullPaths.filter(path=>/\/ppt\/charts\/chart[a-f0-9]{32}\.xml$/.test(path)).map(path=>{
+        const xml=new DOMParser().parseFromString(decoder.decode(workbook.CFB.find(archive,path).content),'text/xml');
+        return xml.getElementsByTagNameNS('*','title')[0]?.textContent?.trim().split(' · ').at(-1);
+      }).sort();
+    }),['East','West']);
+  }
 }
 
 async function verifyAccount(browser) {
@@ -347,10 +600,12 @@ async function main(){
       const page=await browser.newPage({viewport:{width,height:900}});
       await verify(page,'http://127.0.0.1:'+server.address().port,width);
       await verifyChartGallery(page,'http://127.0.0.1:'+server.address().port,width);
+      await verifyAdvancedAnalytics(page,'http://127.0.0.1:'+server.address().port);
       await page.close();console.log('Charts and assistant conversations passed at '+width+'px.');
     }
     await verifyPendingReply(browser,'http://127.0.0.1:'+server.address().port);
     await verifyLiveFeed(browser,'http://127.0.0.1:'+server.address().port);
+    await verifyReshape(browser,'http://127.0.0.1:'+server.address().port);
     await verifyAccount(browser);
     console.log('Delayed assistant replies, fresh signed-in sessions and account isolation passed.');
   }finally{await browser?.close();server.closeAllConnections();server.close();}

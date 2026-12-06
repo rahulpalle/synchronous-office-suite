@@ -6,12 +6,11 @@ const assistantRequests = new Map();
 const assistantDrafts = new Map();
 const assistantProjects = new Map();
 const assistantDraftParents = new Map();
-let showAllScoutRecents = false;
 const assistantContextLimit = 36000;
 let assistantRecognition;
 
 function assistantFileText(file) {
-  if (file.officeExtension) return file.officeExcerpt || '';
+  if (file.officeExcerpt || file.officeBlob) return file.officeExcerpt || '';
   if (file.type === 'Doc') {
     const documentBody = documentContent(file);
     return Array.from(documentBody.childNodes, node => node.textContent).join('\n');
@@ -31,7 +30,7 @@ function assistantFileText(file) {
 
 function assistantReadingMode() {
   const value = workspacePreference('assistantContext');
-  return value==='false' || value==='off' ? 'off' : ['folder','workspace'].includes(value) ? value : 'page';
+  return value==='false' || value==='off' ? 'off' : ['selection','folder','workspace'].includes(value) ? value : 'page';
 }
 
 function assistantProject(selection) {
@@ -40,24 +39,25 @@ function assistantProject(selection) {
 
 function assistantReadingFolder(project, item) {
   const id = item ? item.parent : folder;
-  return files.find(file=>file.id===id && isContainer(file) && !file.trash) || project;
+  return project || files.find(file=>file.id===id && isContainer(file) && !file.trash);
 }
 
-function assistantScope(selection = assistantProjects.get(assistantThreadId), mode = assistantReadingMode()) {
+function assistantScope(selection = assistantProjects.get(assistantThreadId), mode = assistantReadingMode(), includeText=true) {
   if (mode==='off') return null;
   const project = assistantProject(selection);
   const item = activeEditor?.readFile();
+  if(mode==='selection')return {mode,item,label:item?.name || 'Office selection',text:''};
   const container = mode==='folder' ? assistantReadingFolder(project,item) : null;
   if (mode==='page' || (mode==='folder' && !container)) {
-    const page = currentAssistantPage(item);
+    const page = item && !includeText ? {label:item.name || 'Untitled file',item} : currentAssistantPage(item);
     return {...page,mode:'page',parent:project?.id || page.parent};
   }
   const items = (container ? fileTree(container) : files).filter(file=>file.id!==container?.id && !file.trash && !file.assistantChat);
   const active = items.some(file=>file.id===item?.id) ? item : undefined;
   const label = container?.name || 'Entire workspace';
   return {label,mode,readRoot:container?.id,parent:project?.id || container?.id,item:active,items,
-    text:[container?.type==='Project' ? assistantFileText(container) : '',
-      ...items.map(file=>file.name+' · '+file.type),active ? assistantFileText(active) : ''].filter(Boolean).join('\n')};
+    text:includeText?[container?.type==='Project' ? assistantFileText(container) : '',
+      ...items.map(file=>file.name+' · '+file.type),active ? assistantFileText(active) : ''].filter(Boolean).join('\n'):''};
 }
 
 function currentAssistantPage(item) {
@@ -93,20 +93,21 @@ function refreshAssistantContext() {
   const choices = [...projects.map(file=>[file.id,file.name]),[':new','New project…'],['current','Don’t work in a project']];
   const optionsKey = JSON.stringify(choices);
   if (list.dataset.choices !== optionsKey) {
-    list.replaceChildren(...choices.map(([id,name]) => {
+    list.replaceChildren(...choices.flatMap(([id,name]) => {
       const option = button(name, () => chooseScoutProject(id));
       option.value = id;
-      return option;
+      return id===':new' ? [element('hr','','scout-project-divider'),option] : [option];
     }));
     list.dataset.choices = optionsKey;
   }
   const project = projects.find(file=>file.id===assistantProjects.get(assistantThreadId));
   const selected = project?.id || 'current';
   assistantProjects.set(assistantThreadId,selected);
-  for (const option of list.children) {
+  renderAssistantContextTabs(project);
+  for (const option of list.querySelectorAll('button')) {
     if (option.value !== ':new') option.setAttribute('aria-pressed',String(option.value===selected));
   }
-  const scope = assistantScope();
+  const scope = assistantScope(undefined,undefined,false);
   const item = scope?.item;
   $('assistant-projects').dataset.scoped = String(Boolean(project));
   $('assistant-projects').title = project?.name || 'Don’t work in a project';
@@ -117,17 +118,11 @@ function refreshAssistantContext() {
   folderOption.disabled = !container;
   folderOption.parentElement.title = container?.name || 'Open a folder or select a project to use this scope';
   contextMenu.querySelector('[value='+mode+']').checked = true;
-  const detail = mode==='off' ? 'Workspace context is off' : (mode==='folder'?'Folder: ':mode==='page'?'Page: ':'')+scope.label;
+  const detail = mode==='selection' ? 'Selection only · Highlight text, select cells, or select a slide text box' :
+    mode==='off' ? 'Workspace context is off' : (mode==='folder'?'Folder: ':mode==='page'?'Page: ':'')+scope.label;
   $('assistant-context').textContent = detail;
   $('assistant-context-detail').textContent = detail;
   $('assistant-document-context').title = 'Reading scope · '+detail;
-  const attachments = [...assistantAttachments.values()];
-  const hasChartSource = attachments.length
-    ? attachments.some(source => source.matrix || ['Sheet','Chart'].includes(source.file?.type))
-    : ['Sheet','Chart'].includes(item?.type);
-  const slides = $('assistant-create-slides');
-  slides.hidden = !hasChartSource || !assistantActionsEnabled();
-  $('assistant-tools').hidden = slides.hidden;
 }
 
 function assistantConversation(id = assistantThreadId) {
@@ -188,11 +183,9 @@ function renderAssistantLinks() {
   } else {
     addChats(section('Starred'),threads.filter(chat=>chat.starred),'No starred chats');
     const recent = section('Recents');
-    addChats(recent,showAllScoutRecents ? threads : threads.slice(0,5),'No recent chats');
-    if (threads.length>5) recent.append(button(showAllScoutRecents?'Show less':'Show all chats',()=>{
-      showAllScoutRecents=!showAllScoutRecents;
-      renderAssistantLinks();
-      list.querySelector('.scout-show-all').focus({preventScroll:true});
+    addChats(recent,threads.slice(0,5),'No recent chats');
+    if (threads.length>5) recent.append(button('Show all chats',()=>{
+      list.querySelector('section[aria-label="Chats"] h3').focus();
     },'scout-show-all'));
   }
   for (const type of ['Project','Folder']) {
@@ -217,6 +210,11 @@ function renderAssistantLinks() {
       details.append(summary,children);
       group.append(details);
     }
+  }
+  if (!query) {
+    const chats = section('Chats');
+    chats.querySelector('h3').tabIndex=-1;
+    addChats(chats,threads,'No chats yet');
   }
   if (!sections.length) sections.push(element('p','No matches'));
   list.replaceChildren(...sections);
@@ -332,7 +330,6 @@ function syncAssistantConversation() {
     history.scrollTop = history.scrollHeight;
   }
   const busy=assistantRequests.has(assistantThreadId);
-  $('assistant-create-slides').disabled=busy;
   $('assistant-send').disabled=busy;
   $('assistant-send').hidden=busy;
   $('assistant-stop').hidden=!busy;
@@ -358,7 +355,7 @@ function openAssistantThread(id, focusTab = false, container = null) {
     assistantRecognition?.abort();
     assistantAttachments.clear();
     for (const [key,value] of draft?.attachments || []) assistantAttachments.set(key,value);
-    renderAssistantAttachments();
+    refreshAssistantContext();
     $('assistant-prompt').value = draft?.prompt || '';
     $('assistant-status').textContent = assistantRequests.has(id) ? 'Waiting for the model…' : '';
   }
@@ -373,9 +370,27 @@ function writeAssistantMessage(thread, role, text, details = {}) {
   return save(files.some(f=>f.id===thread.id) ? files.map(f=>f.id===thread.id ? updated : f) : [...files,updated]);
 }
 
-function localAssistantReply(prompt, scope, attachments) {
-  if (!/\b(summari[sz]e|summary|overview|list|count)\b/i.test(prompt)) {
-    return 'I’m Scout. I can summarize a file, build a presentation from a worksheet, organize files, update project tasks, schedule events, and draft emails.';
+function localAssistantReply(prompt, scope, attachments, conversation) {
+  const message = prompt.toLowerCase().replace(/[.!?,'’…\s]+$/u,'');
+  const previous = conversation?.content.findLast(entry=>entry.role==='assistant');
+  if (/^(?:hi|hey|hello)(?:[ ,]+scout)?$/.test(message)) {
+    return previous ? 'Hey again! What would you like to work on?' : 'Hi! What can I help you with?';
+  }
+  if (/^(?:thanks|thank you)(?: so much| scout)?$/.test(message)) return 'You’re welcome!';
+  if (/^(?:help|what can you (?:do|help (?:me )?with))$/.test(message)) {
+    return 'I can summarize a file you open or attach, create projects and tasks, and draft emails. For example, try “Create a project called Launch with tasks Review budget and Schedule kickoff.”';
+  }
+  const fileQuery = /^(?:please )?(?:(list|show)(?: me)? (?:the |my |all )?files|(count) (?:the |my |all )?files|(how many) files(?: are there| do i have)?)(?: (?:here|in this folder|in this workspace))?$/.exec(message);
+  if (fileQuery) {
+    if (!scope?.items) return 'Select a folder or workspace under Context so I can see its files.';
+    const available = scope.items.filter(file=>!file.trash && !file.assistantChat && !isContainer(file));
+    if (!available.length) return 'I don’t see any files in '+scope.label+'.';
+    const count = available.length+' '+(available.length===1 ? 'file' : 'files');
+    return fileQuery[1] ? count+' in '+scope.label+'\n'+available.map(file=>'• '+file.name).join('\n') :
+      'I found '+count+' in '+scope.label+'.';
+  }
+  if (!/^(?:(?:please|can you|could you|would you)\s+)*(?:summari[sz]e\b|(?:give me )?(?:an? )?(?:summary|overview)\b)/i.test(prompt)) {
+    return 'I’m using built-in commands in this chat. For open-ended questions and follow-ups, choose a connected model or set one up in Settings → Assistant.';
   }
   const sections = [];
   if (scope?.item?.type === 'Sheet' && (!scope.item.officeExtension || scope.item.officeSheetPreview)) {
@@ -392,7 +407,7 @@ function localAssistantReply(prompt, scope, attachments) {
 }
 
 function assistantArtifactType(prompt) {
-  const command=prompt.match(/^(?:(?:please|can you|could you|help me)\s+)*(?:create|make|build|generate|draft|turn|convert|combine|merge|transform|prepare|write|put together)\b(.+)/i);
+  const command=prompt.match(/^(?:(?:please|can you|could you|would you|help me)\s+)*(?:create|make|build|generate|draft|turn|convert|combine|merge|transform|prepare|write|put together)\b(?:\s+me\b)?(.+)/i);
   if (!command) return null;
   const request=command[1].split(/\b(?:into|as)\s+(?:an?\s+)?/i).at(-1).split(/\b(?:from|based on|using)\b/i)[0];
   if(/^\s*(?:an? |some |new )*(?:tasks?|projects?|folders?|events?|meetings?|emails?)\b/i.test(request))return null;
@@ -423,7 +438,32 @@ async function assistantSources(prompt,scope,attached) {
   }
   return sources;
 }
-async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, requireChart) {
+function assistantSampleFinancialReport() {
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const revenue=[84000,91000,95000,98000,104000,108000,106000,114000,121000,126000,132000,143000];
+  const expenses=[69000,72000,75000,78000,80000,83000,85000,87000,91000,94000,97000,101000];
+  const matrix=[['Month','Revenue','Expenses','Operating profit','Revenue budget'],
+    ...months.map((month,i)=>[month,revenue[i],expenses[i],revenue[i]-expenses[i],85000+i*5000])];
+  const report=Object.assign(newChartReport(),chartDataset(matrix));
+  report.source.name='Synthetic monthly financial data';
+  const page=report.pages[0];
+  page.name='Financial overview';
+  for(const [kind,title,y] of [
+    ['kpi','Total revenue','Revenue'],
+    ['kpi','Total expenses','Expenses'],
+    ['kpi','Operating profit','Operating profit'],
+    ['line','Monthly revenue','Revenue'],
+    ['column','Monthly expenses','Expenses'],
+    ['line','Monthly operating profit','Operating profit'],
+    ['column','Monthly revenue budget','Revenue budget']
+  ]){
+    page.visuals.push({...newReportVisual(report,kind),title,x:'Month',y,format:'USD'});
+  }
+  page.visuals.push({...newReportVisual(report,'table'),title:'Monthly revenue detail',format:'USD',wide:true});
+  return report;
+}
+
+async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, sampleFinancialDashboard) {
   const charts=[],reports=[],tables=new Map();
   for (const source of sources) {
     const file=source.file;
@@ -455,11 +495,9 @@ async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, 
       }
     }
   }
-  if(requireChart && !charts.some(chart=>!['table','kpi'].includes(chart.kind))){
-    throw Error('Attach a worksheet with data or a report with an Office-compatible chart, such as a column, line, or pie chart.');
-  }
   const base=sources[0]?.name || prompt.replace(/^(?:please )?(?:create|make|build|draft|write|generate) (?:an? )?/i,'').slice(0,90);
-  const name=draft?.title || base+({Slide:' presentation',Chart:' report',Doc:' brief',Note:' notes',Form:' survey',Sheet:' workbook'})[type];
+  const name=sampleFinancialDashboard ? 'Mock Financial Dashboard' :
+    draft?.title || base+({Slide:' presentation',Chart:' report',Doc:' brief',Note:' notes',Form:' survey',Sheet:' workbook'})[type];
   const sections=draft?.sections?.length ? draft.sections : sources.filter(s=>s.text?.trim() || tables.has(s)).flatMap(source=>{
     if(source.file?.type==='Chart')return source.file.content.pages.map(page=>({heading:page.name,body:page.visuals.map(chartTitle).join('\n')}));
     if(tables.has(source)) {
@@ -475,7 +513,8 @@ async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, 
     },[]);
   });
   let content;
-  if(type==='Chart') {
+  if(sampleFinancialDashboard) content=assistantSampleFinancialReport();
+  else if(type==='Chart') {
     if(!reports.length) throw Error('Attach a worksheet, CSV, or chart report to build a dashboard.');
     content=structuredClone(reports[0]);
     if(reports.length>1) throw Error('Choose one dataset for a dashboard. A presentation can combine multiple reports.');
@@ -505,7 +544,7 @@ async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, 
     if(window.betaAccount)await betaFlush();
     return result;
   } else content=sections.map(s=>[s.heading,s.body].join('\n')).join('\n\n');
-  if(!sources.length && !draft) throw Error('Attach a source file or open it with Context selected. A configured model can also draft from your instructions.');
+  if(!sources.length && !draft && !sampleFinancialDashboard) throw Error('Attach a source file or open it with Context selected. A configured model can also draft from your instructions.');
   const record={...create(type,name,content),id,parent};
   if(charts.length && ['Slide','Doc'].includes(type))return saveReportArtifact(record,undefined,charts);
   if(!save([...files,record])) throw Error('Could not save the new file.');
@@ -513,8 +552,8 @@ async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, 
   return record;
 }
 
-async function assistantModelReply({model,artifactType,prompt,history,scope,sources,request}) {
-  const visible=(scope?.mode==='page' ? (scope.item ? [scope.item] : []) : scope?.items || [])
+async function assistantModelReply({model,artifactType,history,scope,sources,request,selection}) {
+  const visible=(scope?.item && scope.mode==='page' ? [scope.item] : scope?.items || [])
     .filter(f=>!f.trash && !f.assistantChat);
   const included=new Map();
   let manifestLength=0;
@@ -524,13 +563,13 @@ async function assistantModelReply({model,artifactType,prompt,history,scope,sour
     if(manifestLength>12000)break;
     included.set(f.id,row);
   }
-  const writeIntent=/^(?:(?:please|can you|could you|would you|i need you to|i want you to)\s+)*(?:create|make|build|generate|draft|turn|convert|combine|transform|write|prepare|put|organize|organise|sort|set|add|append|star|unstar|rename|move|mark|complete|schedule|plan|assign|extract|update|file|split|group|collect)\b/i.test(prompt);
-  const allowActions=writeIntent && assistantActionsEnabled();
+  const allowActions=assistantActionsEnabled();
   const savedInstructions = savedAssistantInstructions();
   const manualEffort = currentAssistantEffort();
   const reasoningEffort = workspacePreference('assistantEffortAuto')==='true' ? undefined : manualEffort;
   async function query(allowRead){
     const context={page:scope && {name:scope.label.slice(0,300),text:scope.text.slice(0,14000)},files:[...included.values()],
+      ...(selection ? {selection:selection.kind==='text'?{text:selection.text}:{rows:selection.rows}} : {}),
       localDate:calendarTime(new Date(),true),attachments:[],
       ...(savedInstructions ? {savedInstructions} : {})};
     while(context.page?.text && JSON.stringify(context).length>60000)context.page.text=context.page.text.slice(0,Math.floor(context.page.text.length*.8));
@@ -545,7 +584,7 @@ async function assistantModelReply({model,artifactType,prompt,history,scope,sour
     const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),manualEffort ? 95000 : 45000);
     try {
       const response=await fetch('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({model,reasoningEffort,artifactType,allowActions,allowRead,messages:history,context:JSON.stringify(context),
+        body:JSON.stringify({model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
           images:sources.filter(source=>source.image).map(source=>source.image)}),
         signal:request.signal});
       const result=await response.json();
@@ -554,10 +593,13 @@ async function assistantModelReply({model,artifactType,prompt,history,scope,sour
       return result;
     }finally{clearTimeout(timeout);}
   }
-  const canRead=scope?.mode!=='page' && included.size>0 && (!artifactType || !sources.length);
-  let result=await query(canRead);
-  if(result.readFiles){
-    if(!canRead)throw Error('The model requested files outside the selected reading scope.');
+  const readIds=new Set(sources.filter(source=>source.file).map(source=>source.file.id));
+  let result;
+  for(let remaining=3;;remaining--){
+    const canRead=remaining>0 && [...included.keys()].some(id=>!readIds.has(id));
+    result=await query(canRead);
+    if(!result.readFiles)break;
+    if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
     for(const id of new Set(result.readFiles)){
       if(!included.has(id))throw Error('That file is outside the selected context.');
       const file=files.find(f=>f.id===id && !f.trash);
@@ -566,18 +608,30 @@ async function assistantModelReply({model,artifactType,prompt,history,scope,sour
         const parent=files.find(f=>f.id===scope.readRoot && !f.trash);
         if(!parent || !fileTree(parent).some(f=>f.id===id))throw Error('A requested file moved outside the selected folder.');
       }
-      if(!sources.some(s=>s.file?.id===id)){
+      if(!readIds.has(id)){
         const source=(await assistantSources('',null,[{name:file.name,file,text:assistantFileText(file)}]))[0];
         sources.push(source);
+        readIds.add(id);
       }
     }
-    request.signal.throwIfAborted();result=await query(false);
+    request.signal.throwIfAborted();
   }
-  if(!result.text && !result.draft && !result.actions)throw Error('The model returned no answer or workspace action.');
+  if(!result.text && !result.draft && !result.actions && !result.selectionEdit)throw Error('The model returned no answer or workspace action.');
   return result;
 }
 
-async function sendAssistantMessage(value, {requireChart=false} = {}) {
+const internalScoutError=error=>error instanceof ReferenceError || error instanceof TypeError || error instanceof SyntaxError;
+const scoutErrorMessage=error=>internalScoutError(error)?'Something went wrong. Try again.':error.message;
+
+async function sendAssistantMessage(value) {
+  const thread=assistantThreadId;
+  try {await runAssistantMessage(value);}
+  catch(error){
+    if(assistantThreadId===thread)$('assistant-status').textContent=scoutErrorMessage(error);
+  }
+}
+
+async function runAssistantMessage(value) {
   const prompt = value.trim();
   if (!prompt) return;
   const pending=assistantRequests.get(assistantThreadId);
@@ -591,11 +645,16 @@ async function sendAssistantMessage(value, {requireChart=false} = {}) {
   }
   const contextEditor = activeEditor;
   const readingMode = assistantReadingMode();
+  const useSelection=readingMode==='selection';
   let scope = assistantScope();
   const attached = [...assistantAttachments.values()].map(source=>({...source}));
+  if(useSelection && attached.length){
+    $('assistant-status').textContent='Remove the attachments to work on the Office selection.';
+    return;
+  }
   const selectedScope=assistantProjects.get(assistantThreadId) || 'current';
   const conversation=assistantConversation();
-  if(!attached.length && scope && scope.mode!=='page' && /\b(it|them|that|those|attached|previous|same)\b/i.test(prompt)){
+  if(!useSelection && !attached.length && scope && scope.mode!=='page' && /\b(it|them|that|those|attached|previous|same)\b/i.test(prompt)){
     const receipt=conversation?.content.at(-1);
     if(!scope?.item && receipt?.role==='assistant' && !/\b(attached|previous|same)\b/i.test(prompt)){
       for(const link of (receipt.links || []).filter(l=>!l.record).slice(-4)){
@@ -614,6 +673,8 @@ async function sendAssistantMessage(value, {requireChart=false} = {}) {
   }
   const attachments = attached.map(source=>[source.name,source.text]);
   let artifactType = assistantArtifactType(prompt);
+  const sampleFinancialDashboard = artifactType==='Chart' && !attached.length &&
+    /^(?:(?:please|can you|could you|would you|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dashboard[.!?]?$/i.test(prompt.replace(/\s+/g,' '));
   const model = resolvedAssistantModel();
   if (model==='local' && attached.some(source=>source.image)) {
     $('assistant-status').textContent = 'Choose a connected model to read image or video attachments.';
@@ -639,35 +700,76 @@ async function sendAssistantMessage(value, {requireChart=false} = {}) {
   const history = assistantConversation(id).content.slice(-12).map(m=>({role:m.role === 'assistant'?'assistant':'user',content:messageText(m).slice(0,12000)}));
   $('assistant-prompt').value = '';
   assistantAttachments.clear();
-  renderAssistantAttachments();
-  $('assistant-status').textContent = model==='local' ? '' : 'Waiting for the model…';
+  refreshAssistantContext();
+  $('assistant-status').textContent = model==='local' || sampleFinancialDashboard ? '' : 'Waiting for the model…';
   let committed=false;
   try {
     const actionsEnabled=assistantActionsEnabled();
+    if(useSelection){
+      if(!contextEditor?.readScoutSelection)throw Error('Open a supported Office editor and select the content you want Scout to work on.');
+      const target=await contextEditor.readScoutSelection(request.signal);
+      const selectedData=target.kind==='text'?target.text:target.rows;
+      if(JSON.stringify(selectedData).length>12000)throw Error('Select a smaller section to work on.');
+      const literal=/^(?:please )?(replace (?:the )?selection with|set (?:the )?selected cells to)\s+([\s\S]+)$/i.exec(prompt);
+      if(literal && /^set\b/i.test(literal[1]) && target.kind!=='cells')
+        throw Error('Select cells in a spreadsheet to use that command.');
+      let result;
+      if(literal && (model==='local' || /^["“][\s\S]*["”]$/.test(literal[2]))){
+        const value=literal[2].replace(/^["“]([\s\S]*)["”]$/,'$1');
+        result={selectionEdit:{replacement:target.kind==='cells'?target.rows.map(row=>row.map(()=>value)):value}};
+      }else if(model==='local'){
+        result={text:'To make a direct edit, say “Replace selection with” followed by the text or cell value. Connect a model to ask Scout to rewrite or analyze what you selected.'};
+      }else {
+        result=await assistantModelReply({model,history,scope,sources:[],request,selection:target});
+      }
+      request.signal.throwIfAborted();
+      const latest=assistantConversation(id);
+      if(!latest)return;
+      let reply=result.text;
+      if(result.selectionEdit){
+        if(!assistantActionsEnabled())throw Error('Enable workspace actions in Settings to edit the selection.');
+        if(activeEditor!==contextEditor || assistantReadingMode()!=='selection')
+          throw Error('The editor or context changed. Select the content again and retry.');
+        const {replacement}=result.selectionEdit;
+        if(target.kind==='cells' ? !Array.isArray(replacement) || replacement.length!==target.rows.length ||
+          replacement.some((row,i)=>!Array.isArray(row) || row.length!==target.rows[i].length ||
+            row.some(cell=>typeof cell!=='string' || cell.length>2000)) :
+          typeof replacement!=='string' || !replacement.length || replacement.length>12000)
+          throw Error('The replacement did not match the selected content.');
+        request.committing=true;
+        syncAssistantConversation();
+        await contextEditor.applyScoutSelection(target,replacement);
+        committed=true;
+        reply='Updated and saved the selection in “'+scope.label+'”.';
+      }
+      if(!writeAssistantMessage(assistantConversation(id) || latest,'assistant',reply))throw Error('Could not save the reply.');
+      if(assistantThreadId===id)$('assistant-status').textContent='';
+      return;
+    }
     let localActions;
     try{localActions=assistantLocalActions(prompt);}catch(error){if(model==='local')throw error;}
     if(localActions)artifactType=null;
     if(!actionsEnabled && (localActions || artifactType))throw Error('Enable workspace actions in Settings to make this change.');
     let chartSource;
-    if (artifactType==='Slide' && !attached.length && scope?.item?.type==='Sheet' && contextEditor?.readChartWorksheet) {
+    if (!sampleFinancialDashboard && ['Slide','Chart'].includes(artifactType) && !attached.length &&
+        scope?.item?.type==='Sheet' && contextEditor?.readChartWorksheet) {
       if(assistantThreadId===id)$('assistant-status').textContent='Reading worksheet…';
       const worksheet=prompt.match(/(?:tab|worksheet)\s+["“]([^"”]+)["”]/i)?.[1];
       const {matrix,tab}=await contextEditor.readChartWorksheet(request.signal,worksheet);
-      if(requireChart)chartDataset(matrix);
       const text=tab+'\n'+matrix.map(row=>row.join('\t')).join('\n').slice(0,12000);
       chartSource={file:scope.item,name:scope.item.name,text,matrix,tab};
       scope={...scope,text:[scope.parent ? scope.text : '',text].filter(Boolean).join('\n')};
-    } else if (scope?.item && contextEditor?.requestContext) {
+    } else if (!sampleFinancialDashboard && scope?.item && contextEditor?.requestContext) {
       await contextEditor.requestContext();
       if (contextEditor === activeEditor) scope = assistantScope(selectedScope,readingMode);
     }
     let sources=attached;
     if(chartSource)sources=[chartSource];
-    else if(artifactType || model!=='local')sources=await assistantSources(prompt,scope,attached);
+    else if(!sampleFinancialDashboard && (artifactType || model!=='local'))sources=await assistantSources(prompt,scope,attached);
     request.signal.throwIfAborted();
     let reply, draft, artifact, actions=localActions;
-    if (model !== 'local' && !localActions) {
-      const result=await assistantModelReply({model,artifactType,prompt,history,scope,sources,request});
+    if (model !== 'local' && !localActions && !sampleFinancialDashboard) {
+      const result=await assistantModelReply({model,artifactType,history,scope,sources,request});
       reply=result.text;draft=result.draft;actions=result.actions;artifactType=draft?(result.artifactType || artifactType):null;
     }
     request.signal.throwIfAborted();
@@ -696,32 +798,39 @@ async function sendAssistantMessage(value, {requireChart=false} = {}) {
       commitAssistantActions(plan,assistantConversation(id));
       committed=true;
       if(window.betaAccount)await betaFlush();
-      if(assistantThreadId===id)$('assistant-status').textContent='';
+      if(assistantThreadId===id){
+        $('assistant-status').textContent='';
+        const target=files.find(file=>file.id===plan.openFile && !file.trash);
+        if(target)openWorkspaceFile(target);
+        else if(plan.openFile===null)navigate('Home');
+      }
       return;
     }
     if(artifactType) {
       request.committing=true;syncAssistantConversation();
       request.artifactId=crypto.randomUUID();
       if(assistantThreadId===id)$('assistant-status').textContent=artifactType==='Slide'?'Building presentation…':'Creating file…';
-      artifact=await assistantBuildArtifact(artifactType,prompt,sources,parent,draft,request.artifactId,requireChart);
-      reply='Created '+artifact.name+'.';
-    } else if(model==='local') reply=localAssistantReply(prompt,scope,attachments);
+      artifact=await assistantBuildArtifact(artifactType,prompt,sources,parent,draft,request.artifactId,sampleFinancialDashboard);
+      reply='Created '+artifact.name+(sampleFinancialDashboard ? ' with 12 months of sample financial data and editable charts.' : '.');
+    } else if(model==='local') reply=localAssistantReply(prompt,scope,attachments,conversation);
     const latest = assistantConversation(id);
     if (latest && !writeAssistantMessage(latest,'assistant',reply,{links:artifact?[{id:artifact.id,name:artifact.name}]:[]})) throw Error('Could not save the reply.');
     if (assistantThreadId === id) $('assistant-status').textContent = '';
   } catch (error) {
     delete request.nextPrompt;
+    const internal=internalScoutError(error);
+    const message=scoutErrorMessage(error);
     const savedArtifact=request.artifactId && files.find(f=>f.id===request.artifactId);
     if(savedArtifact){
       const latest=assistantConversation(id);
       if(latest && !latest.content.some(m=>m.links?.some(l=>l.id===savedArtifact.id))){
         writeAssistantMessage(latest,'assistant','Created '+savedArtifact.name+'.',{links:[{id:savedArtifact.id,name:savedArtifact.name}]});
       }
-      if(assistantThreadId===id)$('assistant-status').textContent='The file was created. '+error.message;
+      if(assistantThreadId===id)$('assistant-status').textContent=internal?'The file was created.':'The file was created. '+message;
       return;
     }
     if(committed){
-      if(assistantThreadId===id)$('assistant-status').textContent='Changes are pending account sync. '+error.message;
+      if(assistantThreadId===id)$('assistant-status').textContent=internal?'Changes are pending account sync.':'Changes are pending account sync. '+message;
       return;
     }
     if(request.signal.aborted){
@@ -729,10 +838,10 @@ async function sendAssistantMessage(value, {requireChart=false} = {}) {
       return;
     }
     if (assistantThreadId === id) {
-      $('assistant-status').textContent = error.name === 'TimeoutError' ? 'The model request timed out.' : error.message;
+      $('assistant-status').textContent = error.name === 'TimeoutError' ? 'The model request timed out.' : message;
       $('assistant-prompt').value ||= prompt;
       for (const source of attached) assistantAttachments.set(source.key,source);
-      renderAssistantAttachments();
+      refreshAssistantContext();
     } else assistantDrafts.set(id,{prompt,attachments:attached.map(s=>[s.key,s])});
   } finally {
     assistantRequests.delete(id);
@@ -742,16 +851,31 @@ async function sendAssistantMessage(value, {requireChart=false} = {}) {
   }
 }
 
-function renderAssistantAttachments() {
-  $('assistant-attachments').replaceChildren(...[...assistantAttachments.values()].map(({key,name}) => {
-    const remove = button(name + ' ×', () => {
-      assistantAttachments.delete(key);
-      renderAssistantAttachments();
-    });
-    remove.setAttribute('aria-label', 'Remove attachment ' + name);
-    return remove;
+function renderAssistantContextTabs(project) {
+  const strip=$('assistant-attachments');
+  const tabs=[...assistantAttachments.values()].map(({key,name})=>({key,name,icon:'doc'}));
+  if(project)tabs.unshift({key:project.id,name:project.name,icon:'project'});
+  const signature=JSON.stringify(tabs);
+  if(strip.dataset.signature===signature)return;
+  strip.dataset.signature=signature;
+  strip.hidden=!tabs.length;
+  strip.replaceChildren(...tabs.map(({key,name,icon})=>{
+    const tab=element('div','','assistant-context-tab');
+    const label=element('span',name);
+    label.title=name;
+    const remove=button('',()=>{
+      if(icon==='project')assistantProjects.set(assistantThreadId,'current');
+      else assistantAttachments.delete(key);
+      refreshAssistantContext();
+      $('assistant-prompt').focus({preventScroll:true});
+    },'assistant-context-remove');
+    const description=(icon==='project'?'Clear project ':'Remove attachment ')+name;
+    remove.setAttribute('aria-label',description);
+    remove.title=description;
+    remove.append(outlineIcon('close'));
+    tab.append(outlineIcon(icon),label,remove);
+    return tab;
   }));
-  refreshAssistantContext();
 }
 function addAssistantAttachment(name, text, file, matrix, image) {
   const key=file?.id || 'upload:'+name;
@@ -761,7 +885,7 @@ function addAssistantAttachment(name, text, file, matrix, image) {
   }
   assistantAttachments.set(key,{key,name,text:text.slice(0,12000),file,matrix,image});
   if (text.length > 12000) $('assistant-status').textContent = 'Attached the first 12,000 characters of ' + name + '.';
-  renderAssistantAttachments();
+  refreshAssistantContext();
 }
 
 function toggleAssistant(open) {
@@ -772,7 +896,8 @@ function toggleAssistant(open) {
   if (open) {
     syncAssistantConversation();
     refreshAssistantContext();
-    if(assistantScope()?.item)activeEditor?.requestContext?.()?.catch(e=>{$('assistant-status').textContent=e.message;});
+    if(assistantReadingMode()!=='selection' && assistantScope(undefined,undefined,false)?.item)
+      activeEditor?.requestContext?.()?.catch(e=>{$('assistant-status').textContent=scoutErrorMessage(e);});
     $('assistant-prompt').focus({preventScroll:true});
   } else {
     $('assistant-form').querySelector('details[open]')?.removeAttribute('open');
@@ -848,10 +973,6 @@ function initializeAssistant() {
       showAssistantHistory(false);
       $('assistant-history-toggle').focus();
     }
-  };
-  $('assistant-create-slides').onclick = () => {
-    const source = assistantAttachments.size ? 'the attachments' : 'this file';
-    sendAssistantMessage('Create a presentation with editable charts from ' + source, {requireChart:true});
   };
   $('assistant-new').append(outlineIcon('plus'));
   $('assistant-new').onclick = () => openAssistantThread(null);

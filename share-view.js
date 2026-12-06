@@ -23,6 +23,48 @@ function field(label,tag,value,host) {
   const box=node('label',label); const input=node(tag); input.value=value || '';
   box.append(input); host.append(box); return input;
 }
+function showSharedCalendar({start,end,events}){
+  document.querySelector('body > header span').textContent='/ Shared calendar';
+  const dayFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'full',timeZone:'UTC'});
+  const timeFormat=new Intl.DateTimeFormat(undefined,{timeStyle:'short'});
+  const dateTimeFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
+  const localDay=value=>{
+    const date=new Date(value);
+    return [date.getFullYear(),date.getMonth()+1,date.getDate()].map((part,index)=>String(part).padStart(index?2:4,'0')).join('-');
+  };
+  const period=start===end?dayFormat.format(new Date(start)):dayFormat.formatRange(new Date(start),new Date(end));
+  const summary=node('p',period+' · View only');summary.className='meta';content.append(summary);
+  if(!events.length){content.append(node('p','No events in this date range.'));return;}
+  const timezone=node('p','Times shown in '+timeFormat.resolvedOptions().timeZone.replaceAll('_',' '));timezone.className='meta';
+  content.append(timezone);
+  const groups=new Map();
+  for(const event of events){
+    const day=event.allDay?event.start:localDay(event.start);
+    if(!groups.has(day))groups.set(day,[]);
+    groups.get(day).push(event);
+  }
+  const agenda=node('div');agenda.className='shared-calendar-agenda';content.append(agenda);
+  function describe(event){
+    if(event.allDay){
+      if(!event.end || Date.parse(event.end)-Date.parse(event.start)<=86400000)return 'All day';
+      return 'All day through '+dayFormat.format(new Date(Date.parse(event.end)-86400000));
+    }
+    const start=new Date(event.start);
+    if(!event.end)return timeFormat.format(start);
+    const end=new Date(event.end);
+    return localDay(event.start)===localDay(event.end)?timeFormat.formatRange(start,end):
+      dateTimeFormat.formatRange(start,end);
+  }
+  for(const [day,items] of [...groups].sort(([a],[b])=>a.localeCompare(b))){
+    const section=node('section'),list=node('ul');
+    section.append(node('h2',dayFormat.format(new Date(day))),list);
+    for(const event of items.sort((a,b)=>Number(b.allDay)-Number(a.allDay) || a.start.localeCompare(b.start))){
+      const row=node('li'),when=node('time',describe(event));when.dateTime=event.start;
+      row.append(when,node('strong',event.title));list.append(row);
+    }
+    agenda.append(section);
+  }
+}
 function showForm(item, closesAt, schemaRevision) {
   content.append(node('p',item.description));
   if(closesAt)content.append(node('p','Responses close '+new Date(closesAt).toLocaleString()+'.'));
@@ -49,7 +91,7 @@ async function showSharedReport(pages) {
     await new Promise((resolve,reject)=>{const el=node('script');el.src=path;el.onload=resolve;el.onerror=reject;document.head.append(el);});
   }
   let engine;
-  try {await script('/shared/chart-data.js');await script('/shared/plot.js');engine=window.echarts;} catch {}
+  try {await script('/shared/chart-visual-options.js');await script('/shared/chart-data.js');await script('/shared/plot.js');engine=window.echarts;} catch {}
   let plots=[],watch=new ResizeObserver(entries=>{for(const {target} of entries)engine?.getInstanceByDom(target)?.resize();});
   function dispose(){watch.disconnect();for(const chart of plots)chart.dispose();plots=[];}
   let pageIndex=0,selection;
@@ -64,28 +106,56 @@ async function showSharedReport(pages) {
       const card=node('article');card.append(node('h2',v.title));cards.append(card);
       const breakdown=v.kind==='kpi'?v.breakdown:v.points;
       const points=selection?.field===v.x && breakdown?breakdown.filter(pt=>pt.x===selection.value):v.points;
-      const plot=node('div');plot.className='shared-plot';
       const choose=value=>{selection=selection?.field===v.x && selection.value===value?null:{field:v.x,value};draw();};
       const interactive=typeof reportCategoryInteractive==='function' && reportCategoryInteractive(v.kind);
-      const canPlot=engine && !['table','kpi'].includes(v.kind) && !reportPlotIssue(v,points);
-      if(canPlot){
-        card.append(plot);const chart=engine.init(plot,null,{renderer:'svg'});plots.push(chart);watch.observe(plot);
-        chart.setOption(reportPlotOption(v,points));chart.on('click',event=>{if(interactive && v.x && event.data?.category!==undefined)choose(event.data.category);});
+      const hasPlot=engine && !['table','kpi'].includes(v.kind);
+      function renderPlot(parent,visual,values){
+        if(!hasPlot)return false;
+        const issue=reportPlotIssue(visual,values);
+        if(issue){parent.append(node('p',issue));return false;}
+        const plot=node('div');plot.className='shared-plot';parent.append(plot);
+        const chart=engine.init(plot,null,{renderer:'svg'});plots.push(chart);watch.observe(plot);
+        const messages=[];
+        chart.setOption(reportPlotOption(visual,values,messages));
+        for(const message of messages){const note=node('p',message);note.className='shared-plot-message';parent.append(note);}
+        chart.on('click',event=>{if(interactive && v.x && event.data?.category!==undefined)choose(event.data.category);});
+        return true;
       }
+      let canPlot=false,panelValues;
+      if(v.panels?.issue)card.append(node('p',v.panels.issue));
+      else if(v.panels){
+        const grid=node('div');grid.className='shared-report-facets';card.append(grid);
+        grid.style.setProperty('--report-columns',v.panels.columns);
+        const groups=v.panels.groups.map(group=>({...group,points:selection?.field===v.x?
+          group.points.filter(point=>point.x===selection.value):group.points}));
+        const panelVisual=hasPlot?reportPanelVisual(v,{...v.panels,groups}):v;
+        panelValues=[];
+        for(const group of groups){
+          const panel=node('section');panel.className='shared-report-facet';
+          panel.append(node('h3',group.label || '(blank)'));grid.append(panel);
+          canPlot=renderPlot(panel,panelVisual,group.points) || canPlot;
+          for(const point of group.points)panelValues.push({...point,panel:group.label});
+        }
+      }else canPlot=renderPlot(card,v,points);
       if(v.kind==='kpi')card.append(node('strong',typeof chartFormat==='function'?chartFormat(points[0]?.value,v.format):String(points[0]?.value ?? '—')));
       const detail=node('details');detail.open=!canPlot && v.kind!=='kpi';detail.append(node('summary','View values'));
       const table=node('table'),header=table.createTHead().insertRow();
-      for(const title of [v.x || 'Category',...(v.series?[v.series]:[]),v.y || 'Value']) header.append(node('th',title));
+      const tableValues=panelValues || points,intervals=tableValues.some(point=>point.interval);
+      for(const title of [...(panelValues?['Panel']:[]),v.x || 'Category',...(v.series?[v.series]:[]),v.y || 'Value',
+        ...(intervals?['Lower bound','Upper bound']:[])]) header.append(node('th',title));
       const body=table.createTBody();let shown=0;
       const more=action('Show more values',moreRows);
       function moreRows(){
-        for(const pt of points.slice(shown,shown+100)){
+        for(const pt of tableValues.slice(shown,shown+100)){
           const row=body.insertRow();
+          if(panelValues)row.insertCell().textContent=pt.panel || '(blank)';
           row.insertCell().append(v.x && interactive?action(pt.x || '(blank)',()=>choose(pt.x)):node('span',pt.x || 'Total'));
           if(v.series)row.insertCell().textContent=pt.series;
           row.insertCell().textContent=typeof chartFormat==='function'?chartFormat(pt.value,v.format):String(pt.value ?? '—');
+          if(intervals)for(const bound of pt.interval || [null,null])row.insertCell().textContent=
+            typeof chartFormat==='function'?chartFormat(bound,v.format):String(bound ?? '—');
         }
-        shown+=100;more.hidden=shown>=points.length;
+        shown+=100;more.hidden=shown>=tableValues.length;
       }
       moreRows();detail.append(table,more);card.append(detail);
     }
@@ -242,6 +312,7 @@ function discussion(data, preview) {
   try {
     const data=await api('item'); const item=data.item;
     document.getElementById('title').textContent=item.name;document.title=item.name+' · Synchronous';
+    if(item.type==='Calendar'){showSharedCalendar(item.calendar);return;}
     if (item.type==='Form') {
       if(data.accepting) showForm(item,data.closesAt,data.schemaRevision);
       else content.append(node('p','The owner has closed this form to responses.'));

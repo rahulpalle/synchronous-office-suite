@@ -1,5 +1,5 @@
 // Use the browser's modal focus handling with the workspace's own colors.
-function workspaceDialog(message, {action = 'OK', cancel = false, value} = {}) {
+function workspaceDialog(message, {action = 'OK', cancel = false, value, inputType='text'} = {}) {
   const dialog = document.createElement('dialog');
   dialog.className = 'workspace-dialog';
   dialog.setAttribute('aria-label', message);
@@ -11,7 +11,7 @@ function workspaceDialog(message, {action = 'OK', cancel = false, value} = {}) {
   let input;
   if (value !== undefined) {
     input = document.createElement('input');
-    input.type = 'text';
+    input.type = inputType;
     input.setAttribute('aria-label', message);
     input.value = value;
     form.append(input);
@@ -42,10 +42,151 @@ function workspaceDialog(message, {action = 'OK', cancel = false, value} = {}) {
     if (input) { input.focus(); input.select(); }
   });
 }
+function chooseWorksheetColor(current) {
+  return workspaceDialog('Worksheet tab color',{action:'Apply color',cancel:true,
+    value:current || '#527ce8',inputType:'color'});
+}
+function paintWorksheetTab(tab,color){
+  if(/^#[a-f0-9]{6}$/i.test(color || ''))tab.style.setProperty('--worksheet-tab-ink',color);
+  else tab.style.removeProperty('--worksheet-tab-ink');
+}
 
 function workspaceAlert(message) { return workspaceDialog(message); }
 function workspaceConfirm(message, action) { return workspaceDialog(message, {action, cancel:true}); }
 function workspacePrompt(message, value = '') { return workspaceDialog(message, {value, cancel:true}); }
+
+function bindWorksheetMenu(trigger, actions, primary=false) {
+  trigger.setAttribute('aria-haspopup','menu');
+  function open(event, atPointer=false) {
+    event.preventDefault();
+    const menu=document.createElement('div');
+    menu.className='worksheet-menu';menu.popover='auto';menu.tabIndex=-1;
+    menu.setAttribute('role','menu');menu.setAttribute('aria-label','Worksheet actions');
+    for(const {label,disabled,action} of actions()){
+      const item=document.createElement('button');
+      item.type='button';item.textContent=label;item.setAttribute('role','menuitem');item.disabled=Boolean(disabled);
+      item.onclick=()=>{menu.hidePopover();action();};
+      menu.append(item);
+    }
+    menu.addEventListener('toggle',event=>{if(event.newState==='closed')menu.remove();});
+    menu.addEventListener('keydown',event=>{
+      const available=[...menu.querySelectorAll('button:enabled')];
+      if(!available.length)return;
+      const index=available.indexOf(document.activeElement);
+      const target={ArrowDown:available[(index+1)%available.length],
+        ArrowUp:available[(index+available.length-1)%available.length],Home:available[0],End:available.at(-1)}[event.key];
+      if(target){event.preventDefault();target.focus();}
+    });
+    const box=trigger.getBoundingClientRect();
+    document.body.append(menu);
+    trigger.focus({preventScroll:true});menu.showPopover();
+    const left=atPointer?event.clientX:box.left;
+    const bottom=atPointer?event.clientY:box.top;
+    menu.style.left=Math.max(4,Math.min(left,innerWidth-menu.offsetWidth-4))+'px';
+    menu.style.top=Math.max(4,Math.min(bottom-menu.offsetHeight,innerHeight-menu.offsetHeight-4))+'px';
+    (menu.querySelector('button:enabled') || menu).focus({preventScroll:true});
+  }
+  trigger.addEventListener('contextmenu',event=>open(event,Boolean(event.clientX || event.clientY)));
+  trigger.addEventListener('keydown',event=>{
+    if(event.key==='ContextMenu' || event.key==='F10' && event.shiftKey)open(event);
+  });
+  if(primary)trigger.addEventListener('click',event=>open(event));
+}
+
+function bindWorksheetDrag(list, move) {
+  let drag,marker,frame,suppressClick=false;
+  function clearMarker(){
+    if(marker)delete marker.dataset.worksheetDrop;
+    marker=null;
+  }
+  function after(x,tab){
+    const box=tab.getBoundingClientRect();
+    const right=x>=box.left+box.width/2;
+    return getComputedStyle(list).direction==='rtl'?!right:right;
+  }
+  function target(){
+    const tab=document.elementFromPoint(drag.x,drag.y)?.closest('button[data-worksheet]');
+    return drag.source.isConnected && tab && tab!==drag.source && list.contains(tab)?tab:null;
+  }
+  function draw(){
+    const tab=target();
+    clearMarker();
+    if(!tab)return;
+    tab.dataset.worksheetDrop=after(drag.x,tab)?'after':'before';
+    marker=tab;
+  }
+  function scroll(){
+    if(!drag?.started)return;
+    const box=list.getBoundingClientRect();
+    if(drag.y>=box.top && drag.y<=box.bottom && drag.x>=box.left && drag.x<=box.right){
+      const delta=drag.x<box.left+20?-8:drag.x>box.right-20?8:0;
+      if(delta){list.scrollLeft+=delta;draw();}
+    }
+    frame=requestAnimationFrame(scroll);
+  }
+  list.addEventListener('pointerdown',event=>{
+    const source=event.target.closest('button[data-worksheet-movable]');
+    if(!source || !event.isPrimary || event.button!==0 || drag)return;
+    const listeners=new AbortController(),settings={signal:listeners.signal};
+    drag={source,x:event.clientX,y:event.clientY,started:false};
+    const origin=event;
+    document.addEventListener('pointermove',event=>{
+      if(event.pointerId!==origin.pointerId)return;
+      drag.x=event.clientX;drag.y=event.clientY;
+      if(!drag.started){
+        if(origin.defaultPrevented || !source.isConnected || Math.abs(drag.x-origin.clientX)<6)return;
+        drag.started=true;
+        list.setPointerCapture(event.pointerId);
+        frame=requestAnimationFrame(scroll);
+      }
+      draw();
+    },settings);
+    function stop(event){
+      if(event.pointerId!==origin.pointerId)return;
+      if(drag.started){
+        drag.x=event.clientX;drag.y=event.clientY;
+        const tab=event.type==='pointerup'?target():null;
+        suppressClick=true;
+        setTimeout(()=>{suppressClick=false;},0);
+        if(tab)move(source.dataset.worksheet,tab.dataset.worksheet,after(drag.x,tab));
+      }
+      drag=null;cancelAnimationFrame(frame);clearMarker();listeners.abort();
+    }
+    document.addEventListener('pointerup',stop,settings);
+    document.addEventListener('pointercancel',stop,settings);
+  });
+  list.addEventListener('click',event=>{
+    if(suppressClick && event.detail){event.preventDefault();event.stopPropagation();}
+  },true);
+}
+
+function chooseHiddenWorksheets(names) {
+  if(!names.length)return Promise.resolve([]);
+  const dialog=document.createElement('dialog');
+  dialog.className='workspace-dialog worksheet-unhide';
+  dialog.setAttribute('aria-label','Unhide worksheets');
+  const form=document.createElement('form');form.method='dialog';
+  const title=document.createElement('h2');title.textContent='Unhide worksheets';
+  const list=document.createElement('fieldset');
+  const legend=document.createElement('legend');legend.textContent='Hidden worksheets';list.append(legend);
+  const fields=names.map(name=>{
+    const label=document.createElement('label'),input=document.createElement('input');
+    input.type='checkbox';input.value=name;label.append(input,document.createTextNode(name));
+    list.append(label);return input;
+  });
+  const actions=document.createElement('div');
+  const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.onclick=()=>dialog.close();
+  const unhide=document.createElement('button');unhide.type='submit';unhide.value='unhide';unhide.textContent='Unhide';unhide.disabled=true;
+  list.onchange=()=>{unhide.disabled=!fields.some(input=>input.checked);};
+  actions.append(cancel,unhide);form.append(title,list,actions);dialog.append(form);document.body.append(dialog);
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>{
+      const selected=dialog.returnValue==='unhide'?fields.filter(input=>input.checked).map(input=>input.value):[];
+      dialog.remove();resolve(selected);
+    },{once:true});
+    dialog.showModal();
+  });
+}
 
 const lookupFunctionDescription = 'Find a value in a row or column and return the corresponding value from another range.';
 

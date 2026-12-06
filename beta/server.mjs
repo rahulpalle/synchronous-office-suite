@@ -11,9 +11,12 @@ import {createOfficeService} from './office.mjs';
 import {createSmsSettings} from './sms-settings.mjs';
 import {createReportSources} from '../report-data-sources.mjs';
 import {createReportRefresh} from './report-refresh.mjs';
+import {meetingNetwork} from '../meeting-service.mjs';
 import {accountFileSizes,accountFileStorage,assistantUsageSince,authenticate,body,changeAccountPassword,filesOf,hash,issueInvite,issueRecovery,openBetaDatabase,putBlob,readState,recordAssistantUsage,requireValue,send,token,transaction,writeState} from './database.mjs';
 
 const publicFile=new Map([['/beta/login',['login.html','text/html']],['/beta/login.js',['login.js','text/javascript']],['/beta/login.css',['login.css','text/css']],['/beta/client.js',['client.js','text/javascript']],['/beta/merge.js',['merge.js','text/javascript']],['/beta/sheet-equation.js',['sheet-equation.js','text/javascript']]]);
+const guestMeetingAssets=new Set(['/call.html','/call.css','/call.js','/call-recorder.js','/workspace-dialog.js','/workspace-dialog.css','/zip-store.js']);
+const guestMeetingAction=/^\/api\/meetings\/[a-f0-9-]{36}\/(role|join|events|admission|cancel-admission|leave|state|signal|chat|caption|notes|materials|lock|remove|recording|transcribing|waiting-room|admit|decline|mute|end|assets(?:\/[a-f0-9-]{36})?|recording-file(?:\/[a-f0-9-]{36})?)$/i;
 function snapshot(db,user) {return Object.fromEntries(db.prepare('SELECT key,value FROM state WHERE account=?').all(user).map(row=>[row.key,row.value]));}
 function stateTag(db,user) {return '"'+user+'-'+(db.prepare('SELECT revision FROM state_versions WHERE account=?').get(user)?.revision || 0)+'"';}
 function originOf(value) {
@@ -22,6 +25,7 @@ function originOf(value) {
 }
 export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin,wopiOrigin=origin,env=process.env,fetcher=fetch}) {
   const url=originOf(origin);originOf(editorOrigin);
+  const upstreamOrigin=env.SYNCHRONOUS_UPSTREAM_ORIGIN && originOf(env.SYNCHRONOUS_UPSTREAM_ORIGIN);
   requireValue(origin!==editorOrigin,400,'Use separate origins for the workspace and its document editor.');
   const allowedHost=(header,address)=>header===address.host || !address.port && header===address.hostname+(address.protocol==='https:'?':443':':80');
   const storageOrigin=new URL(wopiOrigin);
@@ -33,6 +37,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
   const reportSources=createReportSources(env.SYNCHRONOUS_REPORT_SOURCES);
   const scheduled=reportSources.hasSources?createReportRefresh(db,reportSources):null;
   const base=createWorkspaceHandler({workspaceOrigin:origin,calendarOptions:{env,grants,upstream:fetcher},assistantGrants:grants,
+    meetingNetworkConfig:meetingNetwork(env),
     meetingArchiveDirectory:resolve(directory,'meeting-archives'),
     reportSources,scheduledReportSource:scheduled?.cached,
     apiKey:env.OPENAI_API_KEY || '',models:(env.SYNCHRONOUS_MODELS || '').split(',').map(s=>s.trim()).filter(Boolean),
@@ -41,13 +46,18 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
   const name=url.protocol==='https:'?'__Host-synchronous':'synchronous_test';
   const cookie=(value,age)=>name+'='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+age+(url.protocol==='https:'?'; Secure':'');
   const attempts=new Map();
-  function countAttempt(key,limit) {
+  function countAttempt(key,limit,message='Too many sign-in attempts. Try again later.') {
     const now=Date.now();
     for(const [k,v] of attempts)if(v.until<=now)attempts.delete(k);
     requireValue(attempts.size<10000,429,'The sign-in service is busy. Try again later.');
     const entry=attempts.get(key) || {count:0,until:now+900000};
-    requireValue(entry.count<limit,429,'Too many sign-in attempts. Try again later.');
+    requireValue(entry.count<limit,429,message);
     entry.count++;attempts.set(key,entry);
+  }
+  function clientIp(req){
+    const forwarded=req.headers['x-synchronous-client-ip'];
+    return env.SYNCHRONOUS_TRUST_PROXY==='1' && typeof forwarded==='string' && isIP(forwarded)?
+      forwarded:req.socket.remoteAddress || 'unknown';
   }
   const sms=createSmsSettings(db,env,fetcher,countAttempt);
   const handler=async(req,res)=>{
@@ -58,7 +68,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         requireValue(allowedHost(req.headers.host,url) || allowedHost(req.headers.host,storageOrigin),403,'Unknown host.');
         return await office.wopi(req,res,uri,origin);
       }
-      requireValue(allowedHost(req.headers.host,url),403,'Unknown workspace host.');
+      requireValue(allowedHost(req.headers.host,url) || upstreamOrigin && allowedHost(req.headers.host,upstreamOrigin),403,'Unknown workspace host.');
       req.headers.host=url.host;
       if(path==='/healthz')return send(res,200,{ok:Boolean(db.prepare('SELECT 1').get())});
       if(path==='/readyz'){try {await office.discover(true);} catch {return send(res,503,{ready:false});} return send(res,200,{ready:true});}
@@ -66,8 +76,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
       if(!['GET','HEAD'].includes(method))requireValue(req.headers.origin===origin,403,'A same-origin browser request is required.');
       if(path.startsWith('/shared/'))return await shares(req,res,path,true);
       if(path==='/beta/login' && method==='POST') {
-        const forwarded=req.headers['x-synchronous-client-ip'];
-        const ip=env.SYNCHRONOUS_TRUST_PROXY==='1' && typeof forwarded==='string' && isIP(forwarded)?forwarded:req.socket.remoteAddress || 'unknown';
+        const ip=clientIp(req);
         const now=Date.now();
         const form=Object.fromEntries(new URLSearchParams((await body(req,4096)).toString()));
         // Per-account and process limits also work behind a reverse proxy.
@@ -84,7 +93,14 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
       const key=(req.headers.cookie || '').split(';').map(c=>c.trim()).find(c=>c.startsWith(name+'='))?.slice(name.length+1);
       const person=key && db.prepare('SELECT a.id,a.email FROM sessions s JOIN accounts a ON s.account=a.id WHERE s.key=? AND s.expires>?').get(hash(key),Date.now());
       if(!person) {
-        if(method==='GET' && ['/', '/index.html','/call.html'].includes(path)){
+        if(method==='GET' && guestMeetingAssets.has(path))return await base(req,res);
+        const guestAction=guestMeetingAction.exec(path)?.[1];
+        if(guestAction){
+          if(method==='POST' && guestAction==='join')countAttempt('meeting:'+clientIp(req),120,'Too many meeting join attempts. Try again later.');
+          req.meetingGuest=true;
+          return await base(req,res);
+        }
+        if(method==='GET' && ['/', '/index.html'].includes(path)){
           res.writeHead(302,{Location:'/beta/login?next='+encodeURIComponent(path+uri.search)});return res.end();
         }
         return send(res,401,{error:'Sign in to your beta account.'});

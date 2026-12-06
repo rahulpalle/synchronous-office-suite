@@ -80,20 +80,30 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   const reportingPath=join(directory,'reporting.sqlite');
   const reporting=new DatabaseSync(reportingPath);
   reporting.exec("CREATE TABLE sales(region TEXT, amount INTEGER); CREATE VIEW revenue AS SELECT region, amount FROM sales; INSERT INTO sales VALUES ('West', 12)");
+  reporting.exec("CREATE TABLE sales_per_account(owner TEXT, amount INTEGER); CREATE VIEW scoped_revenue AS SELECT owner,amount FROM sales_per_account");
+  const insertSale=reporting.prepare('INSERT INTO sales_per_account VALUES(?,?)');
+  insertSale.run(owner.account,35);insertSale.run(guest.account,81);
   fixtureEnv.SYNCHRONOUS_REPORT_SOURCES=JSON.stringify([{id:'revenue',name:'Revenue',database:reportingPath,view:'revenue',
-    columns:['region','amount'],accounts:[owner.account]}]);
+    columns:['region','amount'],accounts:[owner.account]},
+  {id:'scoped',name:'Scoped revenue',database:reportingPath,view:'scoped_revenue',
+    columns:['amount'],accountColumn:'owner',accounts:[owner.account,guest.account]}]);
   db.close();start();
-  assert.deepEqual(await (await request('/api/report-sources',owner)).json(),{sources:[{id:'revenue',name:'Revenue'}],backgroundRefresh:true});
-  assert.deepEqual(await (await request('/api/report-sources',guest)).json(),{sources:[],backgroundRefresh:true});
+  const scopedSource={id:'scoped',name:'Scoped revenue'};
+  assert.deepEqual(await (await request('/api/report-sources',owner)).json(),{sources:[{id:'revenue',name:'Revenue'},scopedSource],backgroundRefresh:true});
+  assert.deepEqual(await (await request('/api/report-sources',guest)).json(),{sources:[scopedSource],backgroundRefresh:true});
   assert.equal((await request('/api/report-sources/revenue',guest)).status,404);
   const {columns,rows}=await (await request('/api/report-sources/revenue',owner)).json();
   assert.deepEqual({columns,rows},{columns:['region','amount'],rows:[['West','12']]});
-  db.prepare('INSERT INTO state VALUES(?,?,?)').run(owner.account,'synchronous.files',JSON.stringify([
-    {id:'scheduled-report',type:'Chart',content:{source:{databaseId:'revenue'},refreshSeconds:30}}
-  ]));
+  const addReport=db.prepare('INSERT INTO state VALUES(?,?,?)');
+  const scheduledReport=id=>({id:'scheduled-'+id,type:'Chart',content:{source:{databaseId:id},refreshSeconds:30}});
+  addReport.run(owner.account,'synchronous.files',JSON.stringify(['revenue','scoped'].map(scheduledReport)));
+  addReport.run(guest.account,'synchronous.files',JSON.stringify(['scoped'].map(scheduledReport)));
   const cachedPath='/api/report-sources/revenue?scheduled=1';
   const now=Date.now();
   await refreshReports(now);
+  const scopedPath='/api/report-sources/scoped?scheduled=1';
+  assert.deepEqual((await (await request(scopedPath,owner)).json()).rows,[['35']]);
+  assert.deepEqual((await (await request(scopedPath,guest)).json()).rows,[['81']]);
   reporting.exec('UPDATE sales SET amount=27');
   await refreshReports(now+29000);
   assert.deepEqual((await (await request(cachedPath,owner)).json()).rows,[['West','12']]);
@@ -101,6 +111,7 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.deepEqual((await (await request(cachedPath,owner)).json()).rows,[['West','27']]);
   assert.equal((await request(cachedPath,guest)).status,404);
   db.prepare('DELETE FROM state WHERE account=? AND key=?').run(owner.account,'synchronous.files');
+  db.prepare('DELETE FROM state WHERE account=? AND key=?').run(guest.account,'synchronous.files');
   reporting.close();
   assert.deepEqual((await (await request('/api/report-sources/revenue',owner)).json()).rows,[['West','27']]);
   assert.equal((await request('/beta/state',{...guest,account:owner.account})).status,409);

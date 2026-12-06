@@ -85,6 +85,52 @@ async function commitOfficeBlob(record, previous, blob) {
     if (!committed) await removeUnusedOfficeBlob(key);
   }
 }
+async function chooseWorksheetTransfer(sheet,canMove,lightweight=false) {
+  const editor=activeEditor,source=editor?.readFile();
+  if(source?.type!=='Sheet')return null;
+  const workbooks=files.filter(file=>file.type==='Sheet' && file.id!==source.id && !file.trash &&
+    !file.sharedDocument && !file.responseSourceForm && (lightweight?!file.officeBlob:
+      !file.officeExtension || file.officeExtension==='xlsx'));
+  const dialog=$('file-action-dialog'),body=$('file-action-body');
+  $('file-action-title').textContent='Move or copy worksheet';
+  const form=element('form');body.replaceChildren(form);dialog.returnValue='';
+  const target=field('Destination workbook','select','',form);
+  target.add(new Option('New workbook','new'));
+  for(const file of workbooks)target.add(new Option(file.name,file.id));
+  const name=field('Workbook name','input',sheet+' workbook',form);name.required=true;
+  target.onchange=()=>{name.parentElement.hidden=target.value!=='new';name.required=target.value==='new';};
+  const operation=field('Operation','select','',form);
+  operation.add(new Option('Copy worksheet','copy'));
+  if(canMove)operation.add(new Option('Move worksheet','move'));
+  form.append(element('p','The worksheet is added at the end of the destination. Moving removes it from this workbook after the destination saves.','muted'));
+  const actions=element('div','','actions'),submit=element('button','Continue','primary');
+  submit.type='submit';actions.append(button('Cancel',()=>dialog.close()),submit);form.append(actions);
+  form.onsubmit=event=>{event.preventDefault();if(form.reportValidity())dialog.close('transfer');};
+  await new Promise(resolve=>{dialog.addEventListener('close',resolve,{once:true});dialog.showModal();});
+  if(dialog.returnValue!=='transfer' || activeEditor!==editor)return null;
+  const previous=workbooks.find(file=>file.id===target.value);
+  if(target.value!=='new' && (!previous || JSON.stringify(files.find(file=>file.id===previous.id))!==JSON.stringify(previous)))
+    throw Error('The destination workbook changed. Reopen the worksheet menu.');
+  const record=previous || {...create('Sheet',name.value.trim() || sheet+' workbook'),parent:source.parent};
+  return {editor,record,previous,move:operation.value==='move'};
+}
+async function prepareNativeWorksheetTransfer(sheet,canMove){
+  const plan=await chooseWorksheetTransfer(sheet,canMove);
+  if(!plan)return null;
+  const input=plan.previous && (plan.previous.officeBlob?await savedOfficeBlob(plan.previous):excelPackage(plan.previous));
+  if(input && await readWorkbookStructureLock(input))throw Error('Unlock the destination workbook before transferring a worksheet.');
+  return {plan,bytes:input && await input.arrayBuffer()};
+}
+async function saveNativeWorksheetTransfer(plan,bytes){
+  if(activeEditor!==plan.editor)throw Error('The source workbook is no longer open.');
+  const blob=new Blob([bytes],{type:officeMime+nativeExport.Sheet[2]});
+  const archive=await readOfficeArchive(blob);
+  if(archive.names.some(path=>path.startsWith('xl/externalLinks/')))
+    throw Error('The destination would contain external workbook links. Use a worksheet with self-contained formulas.');
+  const saved=await commitOfficeBlob({...plan.record,officeExtension:'xlsx',officeExcerpt:'',officeSheetPreview:undefined},plan.previous,blob);
+  if(window.betaAccount)await betaFlush();
+  return saved.name;
+}
 function showOfficeHistory(file) {
   const dialog = $('file-action-dialog');
   $('file-action-title').textContent = 'Version history · ' + file.name;
@@ -358,6 +404,36 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     const saved=waitForOfficeSave();request('save');await saved;
     return previous;
   }
+  function scoutSelectionRequest(kind,id,replacement,signal){
+    if(!ready || disposed || leaving || !name.checkValidity())throw Error('Wait for the Office editor to finish opening.');
+    signal?.throwIfAborted();
+    const source=port;
+    return new Promise((resolve,reject)=>{
+      const finish=(error,value)=>{
+        clearTimeout(timer);source.removeEventListener('message',receive);signal?.removeEventListener('abort',abort);
+        if(error)reject(error);else resolve(value);
+      };
+      const receive=({data})=>{
+        if(data.kind==='scout-result' && data.id===id)finish(data.error && Error(data.error),data.selection);
+      };
+      const abort=()=>finish(signal.reason);
+      const timer=setTimeout(()=>finish(Error('The Office editor did not confirm the selection operation.')),8000);
+      source.addEventListener('message',receive);
+      signal?.addEventListener('abort',abort,{once:true});
+      source.postMessage({kind,id,replacement,commit:kind==='scout-selection'});
+    });
+  }
+  async function readScoutSelection(signal){
+    const id=crypto.randomUUID();
+    const value=await scoutSelectionRequest('scout-selection',id,undefined,signal);
+    return {...value,id};
+  }
+  async function applyScoutSelection(selection,replacement){
+    if(cellEditing || formulaEditing)throw Error('Finish editing the cell, then select the range again and retry.');
+    await scoutSelectionRequest('scout-apply',selection.id,replacement);
+    try{await saveForInsertion();}
+    catch(error){throw Error('The edit is in your open file. Save it from the editor. '+error.message);}
+  }
   function fail(message) {
     insertionWaiter?.(Error(message));
     clearTimeout(startTimer);
@@ -605,6 +681,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     },
     busy: () => Boolean(pending),
     requestContext, readChartWorksheet, scheduleSave, saveForInsertion,
+    readScoutSelection, applyScoutSelection,
     saveBeforeLeave() {
       if (!ready) return;
       if (!name.validity.valid) return;

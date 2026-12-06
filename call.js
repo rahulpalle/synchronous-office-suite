@@ -1,10 +1,12 @@
 'use strict';
 const byId = id => document.getElementById(id);
-const [room,hostKey] = location.hash.slice(1).split('~');
-if(hostKey)history.replaceState(null,'','#'+room);
+const [room,linkHostKey] = location.hash.slice(1).split('~');
+const hostKey=linkHostKey || (history.state?.room===room ? history.state.hostKey : undefined);
+if(linkHostKey)history.replaceState({room,hostKey:linkHostKey},'','#'+room);
 const validRoom = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(room);
 let session, sharing, polling, generation = 0, hand = false, selectedPanel = '';
 const peers = new Map();
+const blockedPlayback = new Set();
 const assets = new Map();
 let roomInfo = {}, recording, waitingTicket, waitingGuests=[];
 let recordingStopped, pendingRecording, savingRecording;
@@ -16,7 +18,21 @@ const preview = byId('preview');
 const localVideo = byId('local-video');
 
 const badge = document.createElement('span'); badge.className = 'badge'; preview.append(badge);
-const say = message => { byId('status').textContent = message; };
+const say = message => {
+  const inLobby=!byId('lobby').hidden;
+  byId('status').textContent=inLobby?'':message;
+  byId('join-status').textContent=inLobby?message:'';
+  byId('join-status').hidden=!inLobby || !message;
+};
+let organizer=Boolean(hostKey);
+function showJoinRole(){
+  byId('join-title').textContent=organizer?'Start as host':'Join meeting';
+  byId('join-submit').textContent=organizer?'Start meeting':'Join now';
+  byId('meeting-access-option').hidden=byId('meeting-access-help').hidden=!organizer;
+  byId('meeting-access-help').textContent=byId('meeting-access').value==='private'
+    ? 'Guests wait for you to admit them.' : 'Anyone with the invite link can join once you start.';
+}
+byId('meeting-access').onchange=showJoinRole;
 const glyphs = {
   lobby:'M3 21h15M6 21V3l10 2v16m-4-8h1m5-6 3 3-3 3m-2-3h5',
   lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
@@ -95,7 +111,7 @@ function appearance(tile,name,flags) {
 function people() {
   const names = session ? [[session.id,byId('name').value + ' (you)',state()], ...[...peers.values()].map(p => [p.id,p.name,p.state])] : [];
   byId('people').replaceChildren(...names.map(([id,name,flags]) => {
-    const row = document.createElement('li'); row.textContent = name + (flags.hand ? ' · Hand raised' : '') + (roomInfo.host === id ? ' · Host' : '');
+    const row = document.createElement('li'); row.textContent = name + (flags.hand ? ' · Hand raised' : '') + (roomInfo.host === id ? ' · Host' : ' · Participant');
     if (roomInfo.host === session?.id && id !== session.id) {
       const remove = document.createElement('button');remove.type='button';remove.textContent='Remove';
       remove.setAttribute('aria-label','Remove ' + name);
@@ -321,6 +337,21 @@ function showAsset(asset) {
   item.append(title,details,download);
   byId('asset-list').append(item);
 }
+async function playRemoteMedia(member) {
+  try {
+    await member.tile.querySelector('video').play();
+    blockedPlayback.delete(member.id);
+  } catch(error) {
+    if(error.name==='NotAllowedError' && peers.get(member.id)===member)blockedPlayback.add(member.id);
+  }
+  byId('enable-meeting-audio').hidden=!blockedPlayback.size;
+}
+byId('enable-meeting-audio').onclick=()=>{
+  for(const id of blockedPlayback){
+    const member=peers.get(id);
+    if(member)playRemoteMedia(member);
+  }
+};
 function addPeer(info,offering=false) {
   if (peers.has(info.id)) return peers.get(info.id);
   const pc = new RTCPeerConnection({iceServers:session.iceServers});
@@ -334,7 +365,7 @@ function addPeer(info,offering=false) {
     const transceiver = pc.addTransceiver(track || kind,{direction:'sendrecv'});
     member.senders[kind] = transceiver.sender;
   }
-  pc.ontrack = e => { remote.addTrack(e.track); video.play().catch(() => {}); };
+  pc.ontrack = e => { remote.addTrack(e.track); playRemoteMedia(member); };
   pc.onicecandidate = e => { if (e.candidate && session) request('signal',{to:info.id,kind:'ice',value:e.candidate.toJSON()}).catch(e => say(e.message)); };
   pc.onconnectionstatechange = () => {
     tile.dataset.connection = pc.connectionState;
@@ -345,11 +376,17 @@ function addPeer(info,offering=false) {
 }
 function removePeer(id) {
   const member = peers.get(id);
+  blockedPlayback.delete(id);
+  byId('enable-meeting-audio').hidden=!blockedPlayback.size;
   if (member) { member.pc.close(); member.tile.remove(); peers.delete(id); people(); }
 }
 function roomControls(info) {
   roomInfo = info;
   const host = Boolean(session && info.host === session.id);
+  const access=byId('meeting-access-status');
+  access.hidden=!session;
+  access.textContent=info.waitingRoom?'Private · Host approval':'Public link';
+  if(host){byId('meeting-access').value=info.waitingRoom?'private':'public';showJoinRole();}
   byId('end-meeting').hidden=!host || selectedPanel!=='people';
   byId('lobby-mode').hidden=!host;
   byId('lobby-mode').setAttribute('aria-pressed',String(!!info.waitingRoom));
@@ -524,7 +561,12 @@ byId('join').onsubmit = async event => {
   try {
     if (!validRoom || !window.RTCPeerConnection) throw Error('Use a valid meeting link and a browser with WebRTC.');
     const epoch=generation;
-    let joined=await request('join',{name:byId('name').value,hostKey});
+    say(organizer?'Starting meeting…':'Joining meeting…');
+    let joined=await request('join',{name:byId('name').value,hostKey,start:organizer,access:byId('meeting-access').value},undefined,{signal:AbortSignal.timeout(15000)});
+    if(generation!==epoch && joined.waiting){
+      await request('cancel-admission',{},joined);
+      return;
+    }
     if(joined.waiting) {
       waitingTicket=joined;byId('cancel-wait').hidden=false;say('Waiting for the host to admit you…');
       while(joined.waiting && generation===epoch) {
@@ -702,7 +744,12 @@ byId('export-meeting').onclick=async event=>{
   finally{control.disabled=false;}
 };
 byId('invite').onclick = async () => {
-  try { await navigator.clipboard.writeText(location.href); say('Invite link copied.'); } catch { workspacePrompt('Copy meeting link',location.href); }
+  const invite=new URL(location.href);invite.hash=room;
+  const localInvite=['localhost','127.0.0.1'].includes(invite.hostname);
+  const message=localInvite?'Local invite copied. It opens on this device only.':'Invite link copied.';
+  try { await navigator.clipboard.writeText(invite.href); say(message); } catch {
+    workspacePrompt(localInvite?'Copy local invite for this device':'Copy meeting link',invite.href);
+  }
 };
 for (const [id,kind] of [['mics','audio'],['cameras','video']]) byId(id).onchange = () => {
   if (localTrack(kind)) toggleDevice(kind,true).catch(e => say(e.message));
@@ -710,5 +757,20 @@ for (const [id,kind] of [['mics','audio'],['cameras','video']]) byId(id).onchang
 byId('devices').ontoggle = () => { if (byId('devices').open) refreshDevices().catch(e => say(e.message)); };
 addEventListener('beforeunload',e => {if (recording?.state === 'recording' || pendingRecording) e.preventDefault();});
 addEventListener('pagehide',leave);
-if (!validRoom) { byId('join').querySelector('button').disabled = true; say('Open a meeting link from Synchronous.'); }
+showJoinRole();
+if(validRoom){
+  const code=byId('meeting-code');
+  code.textContent='Meeting '+room.slice(-8).toUpperCase();
+  code.title=location.host;
+  code.hidden=false;
+}
+if (!validRoom || location.protocol==='file:') {
+  byId('join-submit').disabled=byId('invite').disabled=true;
+  byId('open-local-meetings').hidden=location.protocol!=='file:';
+  say('Open Meetings from the running Synchronous workspace, then use Start meeting or an invite link.');
+} else if(!organizer) {
+  request('role',undefined,undefined,{signal:AbortSignal.timeout(5000)}).then(info=>{
+    if(info.host && !session){organizer=true;showJoinRole();}
+  }).catch(()=>{});
+}
 syncState();

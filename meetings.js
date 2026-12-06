@@ -22,19 +22,25 @@ async function createSynchronousRoom() {
 function meetingRoomId(link) {
   try{
     const target=new URL(link);
-    if(target.origin===location.origin && target.pathname==='/call.html' &&
+    if(target.pathname==='/call.html' &&
       /^#[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(target.hash))return target.hash.slice(1);
   }catch{}
 }
 async function reserveScheduledRoom(record, signal) {
   const room=meetingRoomId(record.url);
   if(!room || record.meetingArchiveAccess)return;
+  const target=new URL(record.url);
+  if(!meetingOrigin)await loadSynchronousMeetingOrigin(signal);
+  if(target.origin===location.origin && target.origin!==meetingOrigin){
+    throw Error('This invite points to the workspace. Create a new Synchronous meeting link to use the configured meeting server.');
+  }
+  if(target.origin!==(meetingOrigin || location.origin))return;
   const secret=crypto.randomUUID();
   const response=await fetch('/api/meetings/'+room+'/reserve',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({secret}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)
   });
-  const result=await response.json();
+  const result=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(result.error || 'Could not reserve the meeting archive.');
   record.meetingArchiveAccess=secret;
 }
@@ -228,7 +234,17 @@ function meetingAnchor(name,url) {
 }
 function renderMeetingLobby(host, meetingSaved) {
   const lobby = element('div','','meeting-lobby'); host.prepend(lobby);
-  const tools = element('div','','meeting-launch');
+  const tools = element('details','','meeting-launch');
+  const trigger = element('summary','','meeting-launch-trigger');
+  trigger.append(outlineIcon('video'),document.createTextNode('New meeting'));
+  const options = element('div','','meeting-launch-options');
+  tools.append(trigger,options);
+  tools.onkeydown = event => {
+    if(event.key!=='Escape' || !tools.open)return;
+    tools.open=false;
+    trigger.focus();
+    event.stopPropagation();
+  };
   const invite = element('div','','meeting-invite'); invite.hidden = true;
   const launch = ribbonTool('Start meeting','video',() => saveRoom(true),true);
   const later = ribbonTool('Create invite link','link',() => saveRoom(false),true);
@@ -239,32 +255,33 @@ function renderMeetingLobby(host, meetingSaved) {
     try{
       const now=new Date(), end=new Date(now.getTime()+3600000);
       const record={id:crypto.randomUUID(),type:'meeting',title:'Instant meeting',
-        when:calendarTime(now,false),end:calendarTime(end,false),allDay:false,url:newMeetingLink()};
+        when:calendarTime(now,false),end:calendarTime(end,false),allDay:false,url:await createSynchronousRoom()};
       await reserveScheduledRoom(record);
       const saved=persistRecords(recordsKey,workspaceRecords,[...workspaceRecords,record]);
       if(!saved){tab?.close();return;}
       workspaceRecords=saved;
       meetingSaved();
+      tools.open=false;
+      trigger.focus({preventScroll:true});
       const organizer=organizerMeetingLink(record);
       if(tab && !tab.closed){tab.location.replace(organizer);return;}
       invite.hidden=false;invite.replaceChildren();
       const address=field('Meeting link','input',record.url,invite);address.readOnly=true;
       invite.append(button('Copy link',async()=>{
         try{await navigator.clipboard.writeText(record.url);}catch{address.select();}
-      }),meetingAnchor('Open room',organizer));
+      }),meetingAnchor('Start as host',organizer));
       if(isLocalRoom(new URL(record.url)))invite.append(element('p','This room is accessible on this computer.'));
     }catch(error){tab?.close();workspaceAlert(error.message || 'Could not create the meeting.');}
     finally{launch.disabled=later.disabled=false;}
   }
   if (location.protocol !== 'file:') {
-    // Wait for the service address before generating an invitation on the wrong host.
-    launch.disabled = later.disabled = true;
-    fetch('/api/meeting-settings').then(r => r.ok ? r.json() : {}).then(config => {
-      meetingOrigin = config.origin || location.origin;
-      launch.disabled = later.disabled = false;
-    }).catch(() => {meetingOrigin = location.origin; launch.disabled = later.disabled = false;});
-    tools.append(launch,later);
+    options.append(launch,later);
+  } else {
+    options.append(meetingAnchor('Open Synchronous Meetings','http://127.0.0.1:8080/#meetings'));
   }
+  const google=meetingAnchor('Start in Google Meet','https://meet.new/');
+  google.onclick=()=>{tools.open=false;};
+  options.append(google);
   const providers = element('details','','meeting-providers');
   providers.append(element('summary','Other providers'),meetingAnchor('Google Meet','https://meet.google.com/'),meetingAnchor('Microsoft Teams','https://teams.microsoft.com/'),meetingAnchor('Zoom','https://zoom.us/join'));
 
@@ -395,7 +412,7 @@ function renderMeetings(host) {
       open.append(element('strong',record.title),element('small',record.allDay ? 'All day' : date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})));
       if (record.provider) open.append(element('small',calendarNames[record.provider]));
       row.append(stamp,open);
-      if (safeMeetingUrl(record.url)) row.append(meetingAnchor('Join',organizerMeetingLink(record)));
+      if (safeMeetingUrl(record.url)) row.append(meetingAnchor(record.meetingArchiveAccess?'Start as host':'Join',organizerMeetingLink(record)));
       list.append(row);
     }
     if (!found.length) {

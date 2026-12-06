@@ -105,7 +105,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
     await record.waitFor({state:'hidden'});
     await navigate('Scheduled');
     await page.getByRole('button',{name:/Pilot review/}).click();
-    assert.match(await record.getByRole('link',{name:'Join meeting'}).getAttribute('href'),/\/call\.html#[a-f0-9-]{36}~[a-f0-9-]{36}$/i);
+    assert.match(await record.getByRole('link',{name:'Start as host'}).getAttribute('href'),/\/call\.html#[a-f0-9-]{36}~[a-f0-9-]{36}$/i);
     await button('Draft follow-up',record).click();
     await record.getByLabel('To',{exact:true}).fill('pilot@example.test');
     await button('Save',record).click();
