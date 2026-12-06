@@ -1,4 +1,4 @@
-import {mkdtemp,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -7,7 +7,8 @@ if(upstream.protocol!=='https:' || upstream.href!==upstream.origin+'/' || upstre
   throw Error('Pass the HTTPS origin of the public workspace backend.');
 }
 const directory=await mkdtemp(join(tmpdir(),'synchronous-vercel-'));
-const config={rewrites:[{source:'/:path*',destination:upstream.origin+'/:path*'}]};
-await writeFile(join(directory,'vercel.json'),JSON.stringify(config,null,2)+'\n');
-await writeFile(join(directory,'index.html'),'<!doctype html><title>Synchronous</title>\n');
+const output=join(directory,'.vercel','output');
+await mkdir(output,{recursive:true});
+const config={version:3,routes:[{src:'^/(.*)$',dest:upstream.origin+'/$1'}]};
+await writeFile(join(output,'config.json'),JSON.stringify(config,null,2)+'\n');
 console.log(directory);

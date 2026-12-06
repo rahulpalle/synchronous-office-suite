@@ -34,7 +34,7 @@ From the repository root, generate the Vercel routing package and deploy it to t
 ```sh
 front_door=$(node deploy/vercel-front-door.mjs https://workspace-origin.example.com)
 vercel link --cwd "${front_door}" --project synchronous-meetings-beta
-vercel deploy --cwd "${front_door}" --prod
+vercel deploy --cwd "${front_door}" --prebuilt --prod
 ```
 
 Use a public production deployment so signed-out guests can reach the invite. Verify login cookies, `/healthz`, and public and private meeting joins on the public domain before sharing a link.

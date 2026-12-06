@@ -30,6 +30,7 @@ async function verify(browser,url) {
   assert.equal((await read('Autosave note')).content,'pending edit');
   await note.fill('re-enabled');
   await peer.locator('#settings').click();
+  await peer.getByRole('tab',{name:'Preferences',exact:true}).click();
   await peer.getByLabel('Automatically save workspace edits').check();
   await page.waitForFunction(()=>document.querySelector('.autosave-switch').ariaChecked==='true');
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('synchronous.files')).some(f=>f.content==='re-enabled'));
