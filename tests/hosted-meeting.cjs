@@ -36,7 +36,7 @@ async function main(){
     async function participant(){
       const context=await browser.newContext({baseURL:origin,permissions:['microphone','camera']});
       const page=await context.newPage();
-      if(requireRelay)await page.addInitScript(()=>{
+      if(requireRelay)await context.addInitScript(()=>{
         window.RTCPeerConnection=class extends RTCPeerConnection {
           constructor(config){super({...config,iceTransportPolicy:'relay'});}
         };
@@ -59,24 +59,29 @@ async function main(){
     });
     const button=(page,name)=>page.getByRole('button',{name,exact:true});
     const email=deployedOrigin?process.env.BETA_QA_EMAIL:'host@example.test';
-    const room=randomUUID(),hostKey=randomUUID();
-    const api='/api/meetings/'+room,link=origin+'/call.html#'+room;
     const headers={Origin:origin};
     const login=await host.request.post('/beta/login',{headers,form:{
       email,password:randomBytes(24).toString('hex'),invite:deployedOrigin?process.env.BETA_QA_INVITE:issueInvite(db,email)
     }});
     assert.equal(login.status(),200);
-    const reservation=await host.request.post(api+'/reserve',{headers,data:{secret:hostKey}});
-    assert.equal(reservation.status(),200);
-    assert.equal((await guest.request.post(api+'/reserve',{headers,data:{secret:hostKey}})).status(),401);
+    await host.goto('/#meetings');
+    await host.getByText('New meeting',{exact:true}).click();
+    const [organizer]=await Promise.all([
+      host.waitForEvent('popup'),button(host,'Start meeting').click()
+    ]);
+    await organizer.getByRole('heading',{name:'Start as host',exact:true}).waitFor();
+    await host.close();
+    host=organizer;
+    const link=host.url(),room=new URL(link).hash.slice(1);
+    assert.match(room,/^[a-f0-9-]{36}$/i,'The public meeting URL must omit the host key.');
+    const api='/api/meetings/'+room;
+    assert.equal((await guest.request.post(api+'/reserve',{headers,data:{secret:randomUUID()}})).status(),401);
     assert.equal((await guest.request.get('/beta/state')).status(),401);
     assert.equal((await guest.request.get(api+'/archive')).status(),401);
     await guest.goto(link);
     await guest.getByLabel('Your name').fill('Guest');
     await button(guest,'Join now').click();
     await guest.getByText('The host hasn’t started this meeting yet.',{exact:false}).waitFor();
-    await host.goto(link+'~'+hostKey);
-    assert.equal(host.url(),link,'The organizer can share the visible URL without the host key.');
     await host.reload();
     await host.getByLabel('Your name').fill('Host');
     await button(host,'Start meeting').click();
