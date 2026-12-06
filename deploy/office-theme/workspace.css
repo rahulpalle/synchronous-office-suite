@@ -12,6 +12,17 @@ html[data-theme='dark'],html:not([data-theme]){
 html[data-bg-theme='dark']{--color-background-document:#000;--color-calc-grid:#333}
 iframe.iframe-welcome-modal{color-scheme:dark;background:#080808}
 
+:is(#toolbar-up,#notebookbar,#toolbar-wrapper) button:not(:disabled) img.icon-maskable{opacity:.78}
+:is(#toolbar-up,#notebookbar,#toolbar-wrapper) button:is(:hover,:focus-visible,[aria-pressed='true']) img.icon-maskable{opacity:1}
+.workspace-pencil-layer{position:fixed;z-index:450;touch-action:none;cursor:crosshair;overflow:hidden}
+.workspace-table-placement{
+  position:fixed;z-index:1000;bottom:42px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;gap:12px;max-width:90%;width:max-content;box-sizing:border-box;
+  padding:8px 12px;background:#202020;color:#eee;border:1px solid #444;border-radius:8px;
+  font:400 13px/1.4 var(--cool-font)
+}
+.workspace-table-placement button{background:transparent;color:inherit;border:0;font:inherit;cursor:pointer}
+
 #navigation-sidebar:has(#slide-sorter),#presentation-controls-wrapper #slide-sorter{background-color:#000!important}
 #slide-sorter{scroll-padding-block:6px}
 #presentation-controls-wrapper:not(.parts-preview-grid) #slide-sorter .preview-frame:not(#first-drop-site){

@@ -42,7 +42,8 @@ let library = libraryDefaults();
 function libraryView() {
   if (library.layout) return library.layout;
   const saved = workspaceStorage.getItem('synchronous.libraryView.' + view);
-  return saved === 'grid' || saved === 'list' ? saved : view === 'Notes' ? 'grid' : 'list';
+  const fallback=workspacePreference('defaultFileView');
+  return saved === 'grid' || saved === 'list' ? saved : ['grid','list'].includes(fallback) ? fallback : view === 'Notes' ? 'grid' : 'list';
 }
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -59,26 +60,28 @@ function button(value, click, className) {
   return node;
 }
 // Apply only changed records so a save in one tab preserves unrelated edits in another.
+function mergeChangedRecords(previous, next, latest) {
+  const old = new Map(previous.map(item => [item.id,item]));
+  const updated = new Map(next.map(item => [item.id,item]));
+  const current = new Map(latest.map(item => [item.id,item]));
+  for (const id of new Set([...old.keys(),...updated.keys()])) {
+    if (old.get(id) === updated.get(id)) continue;
+    if (JSON.stringify(old.get(id)) !== JSON.stringify(current.get(id))) {
+      throw Error('This item changed in another tab. Reopen the latest version before saving.');
+    }
+    if (updated.has(id)) current.set(id,updated.get(id));
+    else current.delete(id);
+  }
+  return [...current.values()];
+}
 function persistRecords(key, previous, next) {
   try {
     const latest = JSON.parse(workspaceStorage.getItem(key) ?? 'null') ?? previous;
-    const old = new Map(previous.map(item => [item.id,item]));
-    const updated = new Map(next.map(item => [item.id,item]));
-    const current = new Map(latest.map(item => [item.id,item]));
-    const changed = new Set([...old.keys(),...updated.keys()].filter(id => old.get(id) !== updated.get(id)));
-    for (const id of changed) {
-      if (JSON.stringify(old.get(id)) !== JSON.stringify(current.get(id))) {
-        workspaceAlert('This item changed in another tab. Reopen the latest version before saving.');
-        return null;
-      }
-      if (updated.has(id)) current.set(id,updated.get(id));
-      else current.delete(id);
-    }
-    const merged = [...current.values()];
+    const merged = mergeChangedRecords(previous,next,latest);
     workspaceStorage.setItem(key,JSON.stringify(merged));
     return merged;
-  } catch {
-    workspaceAlert('The browser could not save this change. Storage may be full or disabled.');
+  } catch (error) {
+    workspaceAlert(error.message || 'The workspace could not save this change.');
     return null;
   }
 }
@@ -90,6 +93,8 @@ function save(next) {
   return true;
 }
 const iconPaths = {
+  scout: 'M5 12.4V5.8a1.8 1.8 0 0 1 3.6 0v4.6M8.6 5.8V3.4a1.8 1.8 0 0 1 3.6 0v7M12.2 5.2a1.8 1.8 0 0 1 3.6 0v8a1.8 1.8 0 0 0 3.6 0v-3a1.8 1.8 0 0 0-3.6 0M19.4 13.2v3.6a5.3 5.3 0 0 1-5.3 5.3H9.6a5.5 5.5 0 0 1-5.3-4l-.8-2.7a2.8 2.8 0 0 1 2.3-3.6l5.6-.7a1.7 1.7 0 0 1 .7 3.3l-3.8 1.1.9 1.6',
+  stop:'M6 6h12v12H6z',
   richTextField:'M3 5h18v14H3zM6 9h9M6 12h12M6 15h7',
   checkboxField:'M4 4h16v16H4zM7 12l3 3 7-7',
   dropdownField:'M3 6h18v12H3zM6 12h5m3-1 2 2 2-2',
@@ -171,6 +176,7 @@ const iconPaths = {
   import: 'M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5',
   trash: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5',
   panel: 'M3 5h18v14H3zM9 5v14',
+  sidebar: 'M6 4.5h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3ZM9 4.5v15',
   plug: 'M9 3v5m6-5v5M7 8h10v3a5 5 0 0 1-5 5m-5-5a5 5 0 0 0 5 5v5',
   home: 'm3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9',
   space: 'M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z',
@@ -184,6 +190,7 @@ const iconPaths = {
   drawing: 'm5 16-1 4 4-1L19 8l-3-3Z M13 8l3 3',
   folder: 'M3 7h7l2 2h9v10H3z',
   project: 'M4 6h16v13H4zM8 6V4h8v2m-12 6h16',
+  documentSearch: 'M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8l5 5v3m-5-8v5h5m-.5 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7ZM15 19l-3 3',
   chat: 'M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5h-2l-5 2v-4a7.5 7.5 0 0 1 5-13h2a7.5 7.5 0 0 1 7.5 7.5Z M8.5 11.5h.01m3.5 0h.01m3.5 0h.01',
   video: 'M3 6h12v12H3zM15 9l6-3v12l-6-3',
   draft: 'M13 4H5v16h14v-8M10 14l1-4 8-8 3 3-8 8z',
@@ -244,6 +251,7 @@ function icon(type) {
 }
 function navigate(next, parent = null) {
   if (!closeEditor(()=>navigate(next,parent))) return;
+  const changed = view !== next || folder !== parent;
   library = libraryDefaults();
   view = next;
   folder = parent;
@@ -251,6 +259,8 @@ function navigate(next, parent = null) {
   $('search-box').hidden = true;
   $('search-toggle').setAttribute('aria-expanded','false');
   render();
+  if(changed && !matchMedia('(prefers-reduced-motion: reduce)').matches && workspacePreference('sidebarMotion')!=='off')
+    $('workspace-content').animate([{opacity:.55,transform:'translateY(3px)'},{opacity:1,transform:'none'}],{duration:150,easing:'ease-out'});
 }
 let menuTrigger;
 function closeFileMenu() {
@@ -288,22 +298,29 @@ function showFileMenu(file, trigger) {
       closeFileMenu();
       openWorkspaceFile(file);
     }),
-    ...(!window.betaAccount && (canRunOffice || location.protocol === 'file:') && !file.officeBlob && nativeExport[file.type] ? [button('Open lightweight editor', () => { closeFileMenu(); openWorkspaceFile(file, false, { lightweight: true }); })] : []),
+    ...(!window.betaAccount && (canRunOffice || location.protocol === 'file:') && !file.officeBlob && !file.responseSourceForm && nativeExport[file.type] ? [button('Open lightweight editor', () => { closeFileMenu(); openWorkspaceFile(file, false, { lightweight: true }); })] : []),
     ...(file.type === 'Note' ? noteFileActions(file) : []),
-    ...(location.protocol !== 'file:' ? [button('Share…', () => { closeFileMenu(); manageShare(file); })] : []),
+    ...(location.protocol !== 'file:' && !file.responseSourceForm ? [button('Share…', () => { closeFileMenu(); manageShare(file); })] : []),
     button('Rename', () => { closeFileMenu(); manageFile(file, 'Rename'); }),
     button('Move to folder', () => { closeFileMenu(); manageFile(file, 'Move'); }),
     ...(original ? [original] : []),
     button('Make a copy', () => { closeFileMenu(); duplicateFile(file); }),
+    ...(file.type==='Slide' && !file.sharedDocument?[button(file.slideTemplate?'Remove from templates':'Use as template',()=>{
+      closeFileMenu();
+      save(files.map(item=>item.id===file.id?{...item,slideTemplate:!item.slideTemplate}:item));
+    })]:[]),
     ...(file.officeBlob ? [button('Version history', () => { closeFileMenu(); showOfficeHistory(file); })] : []),
     button('Export ' + (file.officeExtension?.toUpperCase() ?? nativeExport[file.type]?.[0] ?? exportFormat(file)[0]), () => { closeFileMenu(); exportFile(file); }),
-    ...(file.type === 'Sheet' && !file.officeBlob ? [button('Export CSV', () => { closeFileMenu(); exportFile(file, true); })] : []),
+    ...(file.type === 'Sheet' && !file.officeBlob && !file.responseSourceForm ? [button('Export CSV', () => { closeFileMenu(); exportFile(file, true); })] : []),
     button('Move to Trash', () => { closeFileMenu(); trashFile(file); }, 'delete-action'),
     button(file.starred ? 'Remove from Starred' : 'Add to Starred', () => {
+      const history = trigger.closest('#assistant-history-list');
+      const previousGroup = trigger.closest('section')?.getAttribute('aria-label');
       closeFileMenu();
       save(files.map(item => item.id === file.id ? { ...item, starred: !item.starred } : item));
-      const replacement = [...document.querySelectorAll('.file-actions')].find(item => item.dataset.id === file.id);
-      (replacement ?? document.querySelector('.library-toolbar:not([hidden]) .library-search input') ?? $('sort')).focus();
+      const candidates = [...(history || document).querySelectorAll('.file-actions')].filter(item=>item.dataset.id===file.id && item.getClientRects().length);
+      const replacement = candidates.find(item=>item.closest('section')?.getAttribute('aria-label')===previousGroup) || candidates[0];
+      (replacement ?? (history ? $('assistant-library-new') : document.querySelector('.library-toolbar:not([hidden]) .library-search input') ?? $('sort'))).focus({preventScroll:true});
     })
   );
   menuTrigger = trigger;
@@ -334,7 +351,14 @@ function renderHome() {
     const panel = element('section', '', 'home-panel');
     const heading = element('h2');
     const link = button('', () => navigate(label), 'home-panel-link');
-    link.append(outlineIcon(name), element('span', label), element('span', '›', 'home-panel-arrow'));
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('class', 'home-app-icon');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const artwork = document.createElementNS(icon.namespaceURI, 'use');
+    artwork.setAttribute('href', '#home-icon-' + name);
+    icon.append(artwork);
+    link.append(icon, element('span', label), element('span', '›', 'home-panel-arrow'));
     heading.append(link);
     panel.append(heading);
     if (items.length) {
@@ -398,12 +422,14 @@ function render() {
   for (const [index, links] of groups.entries()) {
     if (index) $('nav').append(element('hr', '', 'nav-divider'));
     for (const [label, name] of links) {
-      const item = button('', () => navigate(label));
+      const item = button('', () => {
+        dismissMobileSidebar();
+        navigate(label);
+      });
       item.title = label;
       item.dataset.view = label;
       item.append(outlineIcon(name), element('span', label, 'nav-label'));
       $('nav').append(item);
-      if (label === 'Chats') renderAssistantLinks($('nav'));
     }
   }
   syncSidebarSelection();
@@ -489,13 +515,15 @@ function render() {
       const itemType = kind || 'Folder';
       actions.push(ribbonTool('New ' + itemType.toLowerCase(), 'plus', () => openWorkspaceFile(create(itemType), true, {blank: true}), true));
     }
-    if (kind === 'Chat') actions.push(ribbonTool('New assistant chat', 'chat', () => openAssistantThread(null), true));
+    if (kind === 'Chat') actions.push(ribbonTool('New Scout chat', 'chat', () => openAssistantThread(null), true));
     if (canRunOffice && officeDefaults[kind]) extraActions.push(ribbonTool('Import ' + officeDefaults[kind].toUpperCase(), 'import', () => importOfficeFile(kind), true));
     if (canRunOffice && kind === 'Drawing') extraActions.push(ribbonTool('Import diagram', 'import', importDiagram, true));
     if (location.protocol !== 'file:' && (officeDefaults[kind] || kind === 'Folder' || current)) {
       extraActions.push(ribbonTool('Cloud files', 'folder', () => browseCloudFiles(), true));
     }
     if (kind === 'Chart') extraActions.push(ribbonTool('Import report', 'import', importChartReport, true));
+    if (kind === 'Slide') actions.push(ribbonTool('Templates','layout',chooseSlideTemplate,true),
+      ribbonTool('Brand kits','folder',()=>manageSlideBrands(),true));
     if (kind === 'Sheet') extraActions.push(ribbonTool('Import CSV', 'import', () => $('csv').click(), true));
     const name = current ? current.name : view === 'Project' ? 'projects' : view.toLowerCase();
     const toolbar = libraryToolbar(name, actions, draw, { mixed: !kind, extraActions });
@@ -820,7 +848,8 @@ function closeEditor(resume) {
 
 function openWorkspaceFile(file, isNew = false, options = {}) {
   if (file.type === 'Chat' && file.assistantChat) return openAssistantThread(file.id);
-  if (location.protocol === 'file:' && nativeExport[file.type] && !file.officeBlob && !options.lightweight) {
+  const linkedResponses=file.type==='Sheet' && Boolean(file.responseSourceForm);
+  if (location.protocol === 'file:' && nativeExport[file.type] && !file.officeBlob && !linkedResponses && !options.lightweight) {
     if (closeEditor(() => transferLocalOfficeFile(file))) transferLocalOfficeFile(file);
     return;
   }
@@ -844,11 +873,11 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   name.setAttribute('aria-label', 'File name');
   name.setAttribute('form', form.id);
   const path = $('file-path');
-  path.replaceChildren(back, element('span','Workspace','path-root'), element('span','/','path-root'),
+  path.replaceChildren(back, element('span',workspaceTitle(),'path-root workspace-name'), element('span','/','path-root'),
     element('span',types[file.type][1]), element('span','/'), name);
   path.hidden = false;
   $('workspace-path').hidden = true;
-  const savedMessage=window.betaAccount?'Saved to your account':'Saved on this browser';
+  const savedMessage=window.betaAccount?'Saved to your account':'Saved';
   const status = element('span', isNew ? 'Unsaved' : savedMessage, 'sr-only');
   status.setAttribute('role','status');
   const submit = ribbonTool('Save', 'save', () => form.requestSubmit());
@@ -860,10 +889,15 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   const actions = element('div', '', 'editor-file-actions');
   actions.setAttribute('role','group');
   actions.setAttribute('aria-label','File actions');
-  const useOffice = canRunOffice && !options.lightweight && (file.officeBlob || nativeExport[file.type]);
+  const useOffice = canRunOffice && !linkedResponses && !options.lightweight && (file.officeBlob || nativeExport[file.type]);
   const editableFile = !isContainer(file);
   if (editableFile) actions.append(autosaveSwitch(Boolean(useOffice && window.betaAccount)));
   actions.append(submit, download, status);
+  let insertChart;
+  if(['Doc','Slide'].includes(file.type) && location.protocol!=='file:' && (!file.officeExtension || file.officeExtension===officeDefaults[file.type])) {
+    insertChart=ribbonTool('Insert workspace chart','chart',()=>chooseChartForEditor(activeEditor));
+    insertChart.disabled=Boolean(useOffice);actions.append(insertChart);
+  }
   if (location.protocol !== 'file:') actions.append(ribbonTool('Share saved version','link',() => {
     const savedFile=files.find(f=>f.id===file.id && !f.trash);
     if (!savedFile || activeEditor?.dirty()) {
@@ -878,8 +912,16 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   const surface = element('div', '', 'editor-surface');
   form.append(surface);
   body.replaceChildren(form);
+  if(linkedResponses){
+    actions.replaceChildren();
+    name.readOnly=true;
+    activeEditor={type:file.type,trigger,form,readFile:()=>file,isNew:()=>false,dirty:()=>false,
+      dispose:linkedResponseSheet(file,surface,actions)};
+    showFileEditor(back);
+    return;
+  }
   if (useOffice) {
-    activeEditor = (window.betaAccount ? mountHostedOffice : mountOfficeFile)(file, isNew, { form, surface, name, actions, submit, download, trigger, status, blank: options.blank, csv: options.csv, drawingSource: options.drawingSource });
+    activeEditor = (window.betaAccount ? mountHostedOffice : mountOfficeFile)(file, isNew, { form, surface, name, actions, submit, download, insertChart, trigger, status, blank: options.blank, csv: options.csv, drawingSource: options.drawingSource });
     showFileEditor(isNew ? name : back);
     return;
   }
@@ -1000,7 +1042,18 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
       });
     }
   }
-  activeEditor = {type:file.type, trigger, form, readFile, isNew:()=>isNew, dirty, scheduleSave, saveBeforeLeave,
+  activeEditor = {type:file.type, trigger, form, readFile,
+    assistantBase(current) {
+      if(isNew || JSON.stringify(file)!==JSON.stringify(current))throw Error('Reopen the latest version of this file before changing it.');
+      if(dirty() && !autosaveEnabled())throw Error('Save your current edits before applying this action.');
+      if(!name.validity.valid)throw Error('Give the file a name before applying this action.');
+      return dirty()?readFile():current;
+    },
+    acceptAssistantFile(updated) {
+      clearTimeout(autosaveTimer);file=updated;name.value=file.name;
+      if(file.type==='Note')surface.querySelector('.note-writing-area').value=file.content || '';
+      saved=snapshot();showStatus(savedMessage);
+    },saveForInsertion:async()=>{if(!persist())throw Error('Could not save the current file.');return file;}, isNew:()=>isNew, dirty, scheduleSave, saveBeforeLeave,
     dispose() { clearTimeout(autosaveTimer); dispose?.(); }};
   showFileEditor(isNew ? name : back);
 }
@@ -1011,6 +1064,7 @@ function showFileEditor(focusTarget) {
   $('search-toggle').setAttribute('aria-expanded', 'false');
   $('workspace-content').hidden = true;
   $('editor').hidden = false;
+  if (narrowSidebar.matches) mobileSidebarCollapsed = true;
   setSidebarCollapsed(true);
   refreshAssistantContext();
   focusTarget.focus();
@@ -1067,26 +1121,41 @@ $('new').textContent = '';
 $('new').append(outlineIcon('plus'), element('span', 'New', 'nav-label'));
 $('new').setAttribute('aria-label', 'New');
 $('new').title = 'New';
-$('sidebar-toggle').append(outlineIcon('panel'));
+$('sidebar-toggle').append(outlineIcon('sidebar'));
 const narrowSidebar = window.matchMedia('(max-width: 760px)');
 let mobileSidebarCollapsed = true;
 
-function setSidebarCollapsed(collapsed) {
+function setSidebarCollapsed(collapsed, animate = true) {
+  document.body.classList.toggle('sidebar-motion', animate && document.body.classList.contains('sidebar-initialized'));
   document.body.classList.toggle('sidebar-collapsed', collapsed);
   $('sidebar-toggle').setAttribute('aria-expanded', String(!collapsed));
   $('sidebar-toggle').setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  $('sidebar-toggle').title = $('sidebar-toggle').getAttribute('aria-label');
 }
 
-function restoreSidebar() {
+function dismissMobileSidebar() {
+  if (!narrowSidebar.matches || mobileSidebarCollapsed) return false;
+  mobileSidebarCollapsed = true;
+  setSidebarCollapsed(true);
+  return true;
+}
+
+function restoreSidebar(animate = true) {
   setSidebarCollapsed(narrowSidebar.matches ? mobileSidebarCollapsed :
-    workspaceStorage.getItem('synchronous.sidebarCollapsed') === 'true');
+    workspaceStorage.getItem('synchronous.sidebarCollapsed') === 'true', animate);
 }
 
-restoreSidebar();
+restoreSidebar(false);
+document.body.classList.add('sidebar-initialized');
+document.querySelector('.sidebar-dismiss').onclick = () => {
+  dismissMobileSidebar();
+  $('sidebar-toggle').focus({preventScroll:true});
+};
+document.querySelector('main').addEventListener('focusin', dismissMobileSidebar);
 narrowSidebar.addEventListener('change', () => {
   mobileSidebarCollapsed = true;
-  if (activeEditor) setSidebarCollapsed(true);
-  else restoreSidebar();
+  if (activeEditor) setSidebarCollapsed(true, false);
+  else restoreSidebar(false);
 });
 $('sidebar-toggle').onclick = () => {
   const collapsed = !document.body.classList.contains('sidebar-collapsed');
@@ -1108,6 +1177,15 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.key === 'Escape') {
+    if (!$('new-menu').hidden) {
+      toggleMenu(false);
+      $('new').focus();
+      return;
+    }
+    if (!document.querySelector('dialog[open],:popover-open') && dismissMobileSidebar()) {
+      $('sidebar-toggle').focus({preventScroll:true});
+      return;
+    }
     toggleMenu(false);
     if (event.target === $('search')) {
       toggleSearch(false);
@@ -1150,20 +1228,9 @@ window.addEventListener('resize', closeFileMenu);
 document.addEventListener('scroll', event => {
   if (!$('file-menu').contains(event.target)) closeFileMenu();
 }, true);
-$('settings').onclick = () => $('settings-dialog').showModal();
+initializeWorkspaceSettings();
 $('office-autosave').checked = workspaceStorage.getItem(autosaveKey) !== 'false';
 $('office-autosave').onchange = () => setAutosave(autosaveEnabled());
-$('compact').checked = workspaceStorage.getItem('synchronous.compact') === 'true';
-document.body.classList.toggle('compact', $('compact').checked);
-$('compact').onchange = () => {
-  const compact = $('compact').checked;
-  document.body.classList.toggle('compact', compact);
-  try {
-    workspaceStorage.setItem('synchronous.compact', String(compact));
-  } catch {
-    workspaceAlert('The browser could not save this preference.');
-  }
-};
 $('csv').onchange = async () => {
   const upload = $('csv').files[0];
   $('csv').value = '';
@@ -1204,6 +1271,11 @@ if (['#calendar-connected','#calendar-auth-cancelled','#notes-account'].includes
   history.replaceState(null,'',location.pathname + location.search);
 }
 render();
+if(['#settings-connections','#settings-billing'].includes(location.hash)){
+  const section=location.hash.slice('#settings-'.length);
+  history.replaceState(null,'',location.pathname+location.search);
+  openWorkspaceSettings(section);
+}
 if (connectedKey && driveService(connectedKey)) browseCloudFiles(connectedKey);
 if (location.protocol === 'file:') {
   const full = element('a', 'Open full workspace', 'full-workspace-link');
@@ -1211,7 +1283,7 @@ if (location.protocol === 'file:') {
   full.target = '_blank';
   full.rel = 'noopener';
   full.title = 'Open the local server workspace';
-  document.querySelector('.sidebar-footer').before(full);
+  document.querySelector('.sidebar').append(full);
 } else {
   openTransferredOfficeFile();
   const fileId = new URLSearchParams(location.search).get('file');

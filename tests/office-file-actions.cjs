@@ -15,7 +15,7 @@ async function checkFreezePanes(page,frame,file){
     await frame.locator('dialog[open] [data-command=".uno:'+command+'"]').click();
     await frame.locator('dialog[open]').waitFor({state:'hidden'});
     await save.click();
-    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
     const split=await page.evaluate(async name=>{
       const f=files.find(f=>f.name===name),zip=await readOfficeArchive(await savedOfficeBlob(f));
       const text=await (await zip.read('xl/worksheets/sheet1.xml',4000000)).text();
@@ -55,7 +55,7 @@ async function checkRehearsal(page,frame,file){
   await page.setViewportSize(viewport);
   await frame.getByText('Slide timings applied.').waitFor();
   await page.getByRole('button',{name:'Save',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
   const timings=await page.evaluate(async name=>{
     const file=files.find(f=>f.name===name),pkg=await readOfficeArchive(await savedOfficeBlob(file));
     const durations=[];
@@ -99,7 +99,7 @@ async function checkLayers(page,frame,file){
   await group('Home');await command('Undo');await tab('Overlay').waitFor();
   await command('Redo');await tab('Review marks').waitFor();
   await page.getByRole('button',{name:'Save',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
   const paper=await page.evaluate(async title=>{
     const saved=files.find(entry=>entry.name===title);
     const zip=await readOfficeArchive(await savedOfficeBlob(saved));
@@ -147,7 +147,8 @@ async function checkPreview(page, section, file) {
     assert.equal(await page.getByRole('textbox',{name:'File name',exact:true}).inputValue(),'Rename while opening');
     await page.getByRole('textbox',{name:'File name',exact:true}).fill(file);
   }else if(section==='Drawings'){
-    await page.getByText('Reopening Draw…',{exact:true}).waitFor({timeout:90000});
+    const initial = await page.locator('.office-frame').elementHandle();
+    await page.waitForFunction(frame=>!frame.isConnected,initial,{timeout:90000});
   }
   await frame.getByRole('tab',{name:'View',exact:true}).click({timeout:90000});
   if(section==='Docs'||section==='Sheets'){

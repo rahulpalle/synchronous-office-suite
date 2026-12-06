@@ -21,6 +21,18 @@ export function openBetaDatabase(directory) {
     CREATE TABLE IF NOT EXISTS state(account TEXT REFERENCES accounts(id),key TEXT,value TEXT NOT NULL,PRIMARY KEY(account,key));
     CREATE TABLE IF NOT EXISTS state_versions(account TEXT PRIMARY KEY REFERENCES accounts(id),revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS blobs(account TEXT REFERENCES accounts(id),key TEXT,data BLOB NOT NULL,PRIMARY KEY(account,key));
+    CREATE TABLE IF NOT EXISTS assistant_usage(
+      account TEXT NOT NULL REFERENCES accounts(id), day TEXT NOT NULL, model TEXT NOT NULL,
+      requests INTEGER NOT NULL, measured INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
+      cached INTEGER NOT NULL, reasoning INTEGER NOT NULL, PRIMARY KEY(account,day,model)
+    );
+    CREATE TABLE IF NOT EXISTS sms_settings(
+      account TEXT PRIMARY KEY REFERENCES accounts(id), phone TEXT NOT NULL, enabled INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sms_verifications(
+      account TEXT PRIMARY KEY REFERENCES accounts(id), phone TEXT NOT NULL,
+      sid TEXT NOT NULL, expires INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,owner TEXT REFERENCES accounts(id),local TEXT,ext TEXT,room TEXT,UNIQUE(owner,local));
     CREATE TABLE IF NOT EXISTS editors(doc TEXT REFERENCES documents(id),account TEXT REFERENCES accounts(id),PRIMARY KEY(doc,account));
     CREATE TABLE IF NOT EXISTS office_saves(room TEXT,receipt TEXT,at INTEGER NOT NULL,PRIMARY KEY(room,receipt));
@@ -89,8 +101,22 @@ export async function authenticate(db,{email,password,invite,recover}) {
   }
   const user=db.prepare('SELECT * FROM accounts WHERE email=?').get(email);
   const derived=await scrypt(password,user?.salt || 'synchronous-beta-unregistered',64);
-  requireValue(user && timingSafeEqual(user.password,derived),401,'Email or password is incorrect.');
+  requireValue(user && timingSafeEqual(user.password,derived) && db.prepare('SELECT 1 FROM accounts WHERE id=? AND salt=?').get(user.id,user.salt),401,'Email or password is incorrect.');
   return user.id;
+}
+export async function changeAccountPassword(db,account,session,current,next) {
+  requireValue(typeof current==='string' && current.length<=256 && typeof next==='string' && next.length>=12 && next.length<=256,400,'Use your current password and a new password of 12 to 256 characters.');
+  requireValue(current!==next,400,'Choose a different new password.');
+  const user=db.prepare('SELECT salt,password FROM accounts WHERE id=?').get(account);
+  requireValue(user && timingSafeEqual(user.password,await scrypt(current,user.salt,64)),403,'Your current password is incorrect.');
+  const salt=token(),password=await scrypt(next,salt,64);
+  transaction(db,()=>{
+    requireValue(db.prepare('SELECT 1 FROM sessions WHERE key=? AND account=? AND expires>?').get(session,account,Date.now()),401,'Sign in again to change your password.');
+    requireValue(db.prepare('UPDATE accounts SET salt=?,password=? WHERE id=? AND salt=?').run(salt,password,account,user.salt).changes===1,409,'The password changed during this request. Try again.');
+    db.prepare('DELETE FROM sessions WHERE account=? AND key<>?').run(account,session);
+    db.prepare('DELETE FROM office_tokens WHERE account=?').run(account);
+    db.prepare('DELETE FROM recoveries WHERE account=?').run(account);
+  });
 }
 export function readState(db,id,key) {
   return db.prepare('SELECT value FROM state WHERE account=? AND key=?').get(id,key)?.value ?? null;
@@ -101,11 +127,28 @@ export function writeState(db,id,key,value) {
 }
 export const fileKey='synchronous.files';
 export function filesOf(db,id) {return JSON.parse(readState(db,id,fileKey) || '[]');}
+export function accountFileStorage(db,id) {
+  const {used}=db.prepare('SELECT COALESCE(SUM(length(data)),0) AS used FROM blobs WHERE account=?').get(id);
+  return {used,quota:512*1024*1024};
+}
+export function accountFileSizes(db,id) {
+  return db.prepare('SELECT key,length(data) AS bytes FROM blobs WHERE account=?').all(id);
+}
+export function recordAssistantUsage(db,account,{day,model,measured,input,output,cached,reasoning}) {
+  db.prepare(`INSERT INTO assistant_usage VALUES(?,?,?,1,?,?,?,?,?)
+    ON CONFLICT(account,day,model) DO UPDATE SET requests=requests+1,
+    measured=measured+excluded.measured,input=input+excluded.input,output=output+excluded.output,
+    cached=cached+excluded.cached,reasoning=reasoning+excluded.reasoning`)
+    .run(account,day,model,measured,input,output,cached,reasoning);
+}
+export function assistantUsageSince(db,account,since) {
+  return db.prepare('SELECT day,model,requests,measured,input,output,cached,reasoning FROM assistant_usage WHERE account=? AND day>=? ORDER BY day DESC,model').all(account,since);
+}
 export function putBlob(db,id,key,data) {
   const old=db.prepare('SELECT data FROM blobs WHERE account=? AND key=?').get(id,key);
   if(old){requireValue(Buffer.from(old.data).equals(data),409,'This version already contains different bytes.');return;}
-  const {used}=db.prepare('SELECT COALESCE(SUM(length(data)),0) AS used FROM blobs WHERE account=?').get(id);
-  requireValue(used+data.length<=512*1024*1024,413,'This beta workspace has reached its 512 MiB file limit.');
+  const {used,quota}=accountFileStorage(db,id);
+  requireValue(used+data.length<=quota,413,'This beta workspace has reached its 512 MiB file limit.');
   db.prepare('INSERT INTO blobs VALUES(?,?,?)').run(id,key,data);
 }
 export async function body(req,limit) {

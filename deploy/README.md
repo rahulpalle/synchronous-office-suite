@@ -42,6 +42,25 @@ For live editing, open a Doc, Sheet, Slide or Drawing, choose **Manage document 
 
 The server accepts native files up to 32 MiB and stores up to 512 MiB of file versions per account. The workspace metadata limit is 16 MiB per account. Published review copies have separate size limits. Browser recovery archives and administrator backups contain private user content.
 
+## Read-only chart databases
+
+Set `SYNCHRONOUS_REPORT_SOURCES` to a JSON array of approved SQLite views. Each entry specifies a source ID, display name, absolute database path, view, allowed columns, and the beta account IDs that can use it. Mount the reporting database inside the workspace container with read access. Use a separate reporting database for this feature.
+
+```json
+[
+  {
+    "id": "sales-summary",
+    "name": "Sales summary",
+    "database": "/data/reporting.sqlite",
+    "view": "sales_summary",
+    "columns": ["region", "revenue"],
+    "accounts": ["beta-account-id"]
+  }
+]
+```
+
+Choose **Data source → Database view** in Charts. Local standalone workspaces can omit `accounts`. Use a view that filters or aggregates to the report limits of 10,000 rows, 128 fields and 2 MB. For saved beta reports, the server can keep the configured view current on a schedule while the browser is closed. Reports load the refreshed data when opened. In the standalone workspace, refresh runs while the report is open and visible.
+
 ## Connected accounts and AI
 
 Set the optional Google and Microsoft client variables in the deployment environment before offering cloud mail, files, events or OneNote. Use the HTTPS workspace host as the base for these redirect paths.
@@ -51,7 +70,13 @@ Set the optional Google and Microsoft client variables in the deployment environ
 | Google | `/api/accounts/gmail/callback`, `/api/accounts/drive/callback`, `/api/calendars/google/callback` |
 | Microsoft | `/api/accounts/outlook/callback`, `/api/accounts/onedrive/callback`, `/api/calendars/microsoft/callback`, `/api/onenote/callback` |
 
-Enable the requested Google APIs and obtain provider consent for the intended testers. Set a separate 32-byte hex key in `SYNCHRONOUS_PROVIDER_KEY` to store each account’s provider grants encrypted and renew them after restarts. Generate it with `openssl rand -hex 32` and retain it in your secret store for recovery. Without this key, users reconnect after the service restarts. Disconnecting removes the stored grant. Users can also revoke consent at their provider. To offer a cloud assistant, set `OPENAI_API_KEY` and an explicit comma-separated `SYNCHRONOUS_MODELS` allowlist. Test with a disposable tenant, a consenting recipient and a test document. Keep actual keys in the host's secret store or the restricted environment file.
+Enable the requested Google APIs and obtain provider consent for the intended testers. Set a separate 32-byte hex key in `SYNCHRONOUS_PROVIDER_KEY` to store each account’s provider grants encrypted and renew them after restarts. Generate it with `openssl rand -hex 32` and retain it in your secret store for recovery. Without this key, users reconnect after the service restarts. Disconnecting removes the stored grant. Users can also revoke consent at their provider.
+
+To offer shared assistant models, set `OPENAI_API_KEY` and an explicit comma-separated `SYNCHRONOUS_MODELS` allowlist. Users can also connect a personal Responses API model under **Settings → Assistant**. Synchronous verifies the model with a short tool call. With `SYNCHRONOUS_PROVIDER_KEY` configured, personal model credentials are encrypted per account and survive a restart. Otherwise the server holds the connection in memory for up to 12 hours. **Disconnect model** removes the credential. Test integrations with a disposable tenant, a consenting recipient and a test document. Keep deployment secrets in the host's secret store or restricted environment file.
+
+**Billing** uses the Stripe customer portal. Enable the portal in Stripe, set `SYNCHRONOUS_STRIPE_SECRET`, and map each billed account's lowercase email to its existing Stripe customer ID in `SYNCHRONOUS_STRIPE_CUSTOMERS`. Use credentials and customer IDs from the same Stripe environment.
+
+**SMS** uses Twilio Verify for phone verification and a Messaging Service for password-change alerts. Set `SYNCHRONOUS_TWILIO_ACCOUNT`, `SYNCHRONOUS_TWILIO_TOKEN`, `SYNCHRONOUS_TWILIO_VERIFY`, and `SYNCHRONOUS_TWILIO_MESSAGING`. Users must verify their number and opt in to security alerts. Users can disable alerts or remove their number in Settings.
 
 ## Back up and recover
 

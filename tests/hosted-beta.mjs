@@ -5,19 +5,47 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID,createHmac} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
 import {createBetaHandler} from '../beta/server.mjs';
 import {issueInvite,issueRecovery} from '../beta/database.mjs';
 import {createMeetingService,meetingNetwork} from '../meeting-service.mjs';
 
 test('hosted accounts, durable files, concurrent saves, sharing permissions, session recovery and restart',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'beta-account-test-'));
-  let handler,db;
+  let handler,db,refreshReports;
   const server=createServer((req,res)=>handler(req,res));
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
   const discovery='<action name="edit" ext="docx" urlsrc="http://office/browser/test/cool.html?"/><action name="edit" ext="xlsx" urlsrc="http://office/browser/test/cool.html?"/>';
   let officeAvailable=true;
-  function start(){({handler,db}=createBetaHandler({directory,origin,editorOrigin:'http://localhost:9980',fetcher:async()=>new Response(discovery,{status:officeAvailable?200:503})}));}
+  let alerts=0;
+  const fixtureEnv={OPENAI_API_KEY:'fixture',SYNCHRONOUS_MODELS:'test-model',
+    SYNCHRONOUS_STRIPE_SECRET:'fixture',SYNCHRONOUS_STRIPE_CUSTOMERS:'{"owner@example.test":"cus_Fixture"}',
+    SYNCHRONOUS_TWILIO_ACCOUNT:'AC'+'a'.repeat(32),SYNCHRONOUS_TWILIO_TOKEN:'fixture',
+    SYNCHRONOUS_TWILIO_VERIFY:'VA'+'a'.repeat(32),SYNCHRONOUS_TWILIO_MESSAGING:'MG'+'a'.repeat(32)};
+  function start(){({handler,db,refreshReports}=createBetaHandler({directory,origin,editorOrigin:'http://localhost:9980',env:fixtureEnv,fetcher:async(url,options)=>{
+    const address=new URL(url);
+    if(address.pathname==='/cool/convert-to/pdf'){
+      assert.equal(options.body.get('data').name,'preview.docx');
+      return new Response('%PDF-1.7\nfixture',{headers:{'Content-Type':'application/pdf'}});
+    }
+    if(address.hostname==='api.openai.com')return Response.json({usage:{input_tokens:20,output_tokens:8,
+      input_tokens_details:{cached_tokens:3},output_tokens_details:{reasoning_tokens:2}},output:[{content:[{type:'output_text',text:'Fixture answer'}]}]});
+    if(address.hostname==='api.stripe.com'){
+      assert.equal(options.body.get('customer'),'cus_Fixture');
+      assert.equal(options.body.get('return_url'),origin+'/#settings-billing');
+      return Response.json({url:'https://billing.stripe.com/p/session?secret=fixture'});
+    }
+    if(address.hostname==='verify.twilio.com'){
+      if(address.pathname.endsWith('/Verifications')){
+        assert.equal(options.body.get('To'),'+15550100123');
+        return Response.json({sid:'VE'+'a'.repeat(32),status:'pending'});
+      }
+      return Response.json({status:options.body.get('Code')==='123456'?'approved':'pending'});
+    }
+    if(address.hostname==='api.twilio.com'){assert.equal(options.body.get('To'),'+15550100123');alerts++;return Response.json({status:'queued'});}
+    return new Response(discovery,{status:officeAvailable?200:503});
+  }}));}
   start();
   t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(directory,{recursive:true,force:true});});
   function request(path,{method='GET',cookie,account,data,headers}={}){
@@ -34,6 +62,11 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.equal((await request('/beta/login',{method:'POST',headers:{origin:'https://wrong.example'}})).status,403);
   assert.equal((await login(other,{invite})).status,403);
   const owner=await identity(await login(email,{invite}));
+  const inlinePreview=await request('/beta/preview/docx',{...owner,method:'POST',data:Buffer.from('attachment')});
+  assert.equal(inlinePreview.status,200);
+  assert.equal(inlinePreview.headers.get('content-type'),'application/pdf');
+  assert.ok((await inlinePreview.text()).startsWith('%PDF-'));
+  assert.equal((await request('/beta/preview/docx',{method:'POST',data:'attachment'})).status,401);
   const home=await (await request('/',owner)).text();
   const scripts=Array.from(home.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),match=>new URL(match[1],origin).pathname);
   for(const script of scripts){
@@ -44,10 +77,72 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   }
   assert.equal((await login(email,{invite})).status,403);
   const guest=await identity(await login(other,{invite:issueInvite(db,other)}));
+  const reportingPath=join(directory,'reporting.sqlite');
+  const reporting=new DatabaseSync(reportingPath);
+  reporting.exec("CREATE TABLE sales(region TEXT, amount INTEGER); CREATE VIEW revenue AS SELECT region, amount FROM sales; INSERT INTO sales VALUES ('West', 12)");
+  fixtureEnv.SYNCHRONOUS_REPORT_SOURCES=JSON.stringify([{id:'revenue',name:'Revenue',database:reportingPath,view:'revenue',
+    columns:['region','amount'],accounts:[owner.account]}]);
+  db.close();start();
+  assert.deepEqual(await (await request('/api/report-sources',owner)).json(),{sources:[{id:'revenue',name:'Revenue'}],backgroundRefresh:true});
+  assert.deepEqual(await (await request('/api/report-sources',guest)).json(),{sources:[],backgroundRefresh:true});
+  assert.equal((await request('/api/report-sources/revenue',guest)).status,404);
+  const {columns,rows}=await (await request('/api/report-sources/revenue',owner)).json();
+  assert.deepEqual({columns,rows},{columns:['region','amount'],rows:[['West','12']]});
+  db.prepare('INSERT INTO state VALUES(?,?,?)').run(owner.account,'synchronous.files',JSON.stringify([
+    {id:'scheduled-report',type:'Chart',content:{source:{databaseId:'revenue'},refreshSeconds:30}}
+  ]));
+  const cachedPath='/api/report-sources/revenue?scheduled=1';
+  const now=Date.now();
+  await refreshReports(now);
+  reporting.exec('UPDATE sales SET amount=27');
+  await refreshReports(now+29000);
+  assert.deepEqual((await (await request(cachedPath,owner)).json()).rows,[['West','12']]);
+  await refreshReports(now+31000);
+  assert.deepEqual((await (await request(cachedPath,owner)).json()).rows,[['West','27']]);
+  assert.equal((await request(cachedPath,guest)).status,404);
+  db.prepare('DELETE FROM state WHERE account=? AND key=?').run(owner.account,'synchronous.files');
+  reporting.close();
+  assert.deepEqual((await (await request('/api/report-sources/revenue',owner)).json()).rows,[['West','27']]);
   assert.equal((await request('/beta/state',{...guest,account:owner.account})).status,409);
+  function jsonPost(path,identity,method,data){
+    return request(path,{...identity,method,headers:{'Content-Type':'application/json'},data:JSON.stringify(data)});
+  }
+  const room='/api/meetings/'+randomUUID(), hostKey=randomUUID();
+  const archiveHeaders={'X-Meeting-Archive':hostKey};
+  assert.equal((await jsonPost(room+'/reserve',owner,'POST',{secret:hostKey})).status,200);
+  assert.equal((await jsonPost(room+'/join',guest,'POST',{name:'Guest',hostKey})).status,403);
+  const joined=await (await jsonPost(room+'/join',owner,'POST',{name:'Organizer',hostKey})).json();
+  assert.equal(joined.archiveEnabled,true);
+  const meetingPost=(action,data)=>request(room+'/'+action,{...owner,method:'POST',
+    headers:{'Content-Type':'application/json','X-Participant':joined.id,Authorization:'Bearer '+joined.token},
+    data:JSON.stringify(data)});
+  assert.equal((await meetingPost('notes',{text:'Durable meeting notes',revision:0})).status,200);
+  assert.equal((await (await meetingPost('end',{})).json()).archived,true);
+  assert.equal((await request(room+'/archive',{...guest,headers:archiveHeaders})).status,404);
+  assert.equal((await jsonPost('/api/assistant',owner,'POST',{model:'test-model',messages:[{role:'user',content:'Test usage'}],context:''})).status,200);
+  const usagePath='/api/assistant/usage?days=30',usage=(await (await request(usagePath,owner)).json()).rows;
+  assert.deepEqual(usage.map(({day,...row})=>row),[{model:'test-model',requests:1,measured:1,input:20,output:8,cached:3,reasoning:2}]);
+  assert.equal((await (await request(usagePath,guest)).json()).rows.length,0);
+  assert.deepEqual(await (await request('/beta/billing',guest)).json(),{configured:false});
+  assert.equal((await jsonPost('/beta/billing',guest,'POST',{})).status,503);
+  assert.deepEqual(await (await request('/beta/billing',owner)).json(),{configured:true});
+  assert.equal((await (await jsonPost('/beta/billing',owner,'POST',{})).json()).url,'https://billing.stripe.com/p/session?secret=fixture');
+  const peer=await identity(await login(email));
+  assert.deepEqual(await (await request('/beta/account/sessions',owner)).json(),{otherSessions:1});
+  assert.equal((await jsonPost('/beta/account/sessions',owner,'DELETE',{})).status,200);
+  assert.equal((await request('/beta/state',peer)).status,401);
+  assert.equal((await jsonPost('/beta/sms/start',owner,'POST',{phone:'+15550100123',consent:false})).status,400);
+  assert.equal((await jsonPost('/beta/sms/start',owner,'POST',{phone:'+15550100123',consent:true})).status,200);
+  assert.equal((await jsonPost('/beta/sms/verify',owner,'POST',{code:'999999'})).status,400);
+  assert.equal((await jsonPost('/beta/sms/verify',owner,'POST',{code:'123456'})).status,200);
+  assert.equal((await jsonPost('/beta/sms',owner,'PATCH',{enabled:true})).status,200);
+  assert.equal((await (await request('/beta/sms',guest)).json()).number,null);
   const path='/beta/blobs/test-original',source=Buffer.from('test revision contents');
   assert.equal((await request(path,{...owner,method:'PUT',data:source})).status,200);
   assert.equal((await request(path,guest)).status,404);
+  assert.deepEqual(await (await request('/beta/storage',owner)).json(),{used:source.length,quota:512*1024*1024});
+  assert.deepEqual(await (await request('/beta/storage',guest)).json(),{used:0,quota:512*1024*1024});
+  assert.deepEqual((await (await request('/beta/storage?details=1',owner)).json()).revisions,[{key:'test-original',bytes:source.length}]);
   const key='synchronous.files';
   const file={id:'sample-one',type:'Doc',name:'Test',officeExtension:'docx',officeBlob:'test-original',updated:Date.now()};
   const next=[file];
@@ -76,6 +171,9 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.deepEqual(sharedFiles.map(({name,updated})=>({name,updated})),[{name:'Revised',updated:currentFiles[0].updated}]);
   assert.equal((await request(prefix+'/file',guest)).status,200);
   const session=await (await request(prefix+'/session',{...guest,method:'POST'})).json();
+  assert.equal((await request(prefix+'/insert-chart',{...owner,method:'POST',headers:{'If-Match':'older'},data:'chart edit'})).status,409);
+  assert.equal((await request(prefix+'/insert-chart',{...owner,method:'POST',headers:{'If-Match':'test-original'},data:'chart edit'})).status,423);
+  assert.equal((await request(prefix+'/insert-chart',{...guest,method:'POST',headers:{'If-Match':'test-original'},data:'chart edit'})).status,403);
   const wopi='/wopi/files/'+doc.id+'/contents?access_token='+session.token;
   assert.equal((await request(wopi)).status,200);
   const ownerSession=await (await request(prefix+'/session',{...owner,method:'POST'})).json();
@@ -83,6 +181,11 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.equal((await request(prefix+'/editors',{...owner,method:'DELETE',data:JSON.stringify({email:other})})).status,200);
   assert.equal((await request(wopi)).status,401);
   assert.equal((await request(ownerWopi,{method:'POST',headers:{'X-WOPI-Override':'PUT'},data:'obsolete edit'})).status,401);
+  const inserted=await request(prefix+'/insert-chart',{...owner,method:'POST',headers:{'If-Match':'test-original'},data:'owner revision with chart'});
+  assert.equal(inserted.status,200);
+  assert.notEqual((await inserted.json()).officeBlob,'test-original');
+  assert.equal(await (await request(prefix+'/file',owner)).text(),'owner revision with chart');
+  assert.equal((await request(prefix+'/insert-chart',{...owner,method:'POST',headers:{'If-Match':'test-original'},data:'outdated insert'})).status,409);
   const nextSession=await (await request(prefix+'/session',{...owner,method:'POST'})).json();
   assert.notEqual(nextSession.room,ownerSession.room);
   assert.equal((await request('/wopi/files/'+nextSession.room+'/contents?access_token='+nextSession.token)).status,200);
@@ -92,8 +195,21 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.equal(stored.status,200);
   assert.equal((await (await request(confirmation,owner)).json()).committed,true);
   assert.equal((await request(prefix+'/file',guest)).status,404);
+  const archiveKey=randomUUID(), archivePath='/beta/blobs/'+archiveKey;
+  assert.equal((await request(archivePath,{...owner,method:'PUT',data:'meeting archive fixture'})).status,200);
+  const latest=JSON.parse((await (await request('/beta/state',owner)).json())[key]);
+  const note={id:randomUUID(),type:'Note',name:'Meeting archive',content:'Decision',updated:Date.now(),meetingArchiveKey:archiveKey};
+  assert.equal((await write(owner,latest,[...latest,note])).status,200);
+  await request(archivePath,{...owner,method:'DELETE'});
+  assert.equal((await request(archivePath,guest)).status,404);
   db.close();start();
+  const {sessions}=await (await request(room+'/archive',{...owner,headers:archiveHeaders})).json();
+  assert.equal(sessions.length,1);
+  const material=await (await request(room+'/archive/'+sessions[0].id+'/summary',{...owner,headers:archiveHeaders})).json();
+  assert.equal(material.notes,'Durable meeting notes');
+  assert.deepEqual((await (await request(usagePath,owner)).json()).rows,usage);
   assert.deepEqual(Buffer.from(await (await request(path,owner)).arrayBuffer()),source);
+  assert.equal(await (await request(archivePath,owner)).text(),'meeting archive fixture');
   assert.equal((await (await request('/beta/state',guest)).json())[key],undefined);
   const recover=issueRecovery(db,email);
   assert.equal((await login(other,{recover})).status,403);
@@ -101,6 +217,10 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.equal((await request('/beta/state',owner)).status,401);
   assert.equal((await login(email)).status,401);
   assert.equal((await request('/beta/state',fresh)).status,200);
+  assert.equal((await jsonPost('/beta/account/password',fresh,'POST',{current:'a-different-test-password',next:'another-fixture-password'})).status,200);
+  assert.equal(alerts,1);
+  assert.equal((await jsonPost('/beta/sms',fresh,'DELETE',{})).status,200);
+  assert.equal((await (await request('/beta/sms',fresh)).json()).enabled,false);
   assert.equal((await request('/beta/logout',{...fresh,method:'POST'})).status,200);
   assert.equal((await request('/beta/state',fresh)).status,401);
 });

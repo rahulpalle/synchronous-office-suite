@@ -47,6 +47,74 @@ function workspaceAlert(message) { return workspaceDialog(message); }
 function workspaceConfirm(message, action) { return workspaceDialog(message, {action, cancel:true}); }
 function workspacePrompt(message, value = '') { return workspaceDialog(message, {value, cancel:true}); }
 
+const lookupFunctionDescription = 'Find a value in a row or column and return the corresponding value from another range.';
+
+async function chooseSheetFunction(names, describe, unavailable = {}) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'workspace-dialog function-library';
+  dialog.setAttribute('aria-label', 'Function library');
+  dialog.innerHTML = `<form method="dialog"><h2>Function library</h2>
+    <input type="search" aria-label="Search functions" placeholder="Search functions" autocomplete="off" spellcheck="false">
+    <p class="function-count" role="status"></p>
+    <select aria-label="Functions" size="8"></select>
+    <p class="function-description" aria-live="polite"></p>
+    <div><button type="button">Cancel</button><button type="submit" value="insert">Insert function</button></div></form>`;
+  const search = dialog.querySelector('input'), list = dialog.querySelector('select');
+  const count = dialog.querySelector('.function-count'), detail = dialog.querySelector('.function-description');
+  const insert = dialog.querySelector('[type=submit]');
+  const catalog = [...new Set([...names, 'XLOOKUP'])].filter(Boolean).sort();
+  async function showDescription() {
+    const name = list.value;
+    insert.disabled = !name || Object.hasOwn(unavailable, name);
+    detail.textContent = '';
+    if (!name) return;
+    if (insert.disabled) {
+      detail.textContent = unavailable[name];
+      return;
+    }
+    const text = name === 'XLOOKUP' ? lookupFunctionDescription : await describe(name).catch(() => '');
+    if (list.value === name) detail.textContent = text;
+  }
+  function filter() {
+    const query = search.value.trim().replace(/^=/, '').toUpperCase();
+    const matches = catalog.filter(name => name.startsWith(query))
+      .concat(catalog.filter(name => !name.startsWith(query) && name.includes(query)));
+    const previous = list.value;
+    list.replaceChildren(...matches.map(name => new Option(Object.hasOwn(unavailable, name) ? name + ' · Unavailable' : name, name)));
+    list.value = matches.includes(query) ? query : matches.includes(previous) ? previous : matches[0] || '';
+    count.textContent = matches.length ? matches.length + (matches.length === 1 ? ' function' : ' functions') : 'No matching functions';
+    showDescription();
+  }
+  search.oninput = filter;
+  dialog.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dialog.close();
+    } else if (event.key === 'Enter' && [search,list].includes(event.target)) {
+      event.preventDefault();
+      if (!insert.disabled) dialog.close('insert');
+    } else if (event.key === 'ArrowDown' && event.target === search && list.value) {
+      event.preventDefault();
+      list.focus();
+    }
+  };
+  list.onchange = showDescription;
+  list.ondblclick = () => { if (!insert.disabled) dialog.close('insert'); };
+  dialog.querySelector('[type=button]').onclick = () => dialog.close();
+  document.body.append(dialog);
+  filter();
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      const name = dialog.returnValue === 'insert' ? list.value : null;
+      dialog.remove();
+      resolve(name);
+    };
+    dialog.showModal();
+    search.focus();
+  });
+}
+
 function chooseLookupFormula() {
   const dialog = document.createElement('dialog');
   dialog.className = 'workspace-dialog lookup-dialog';

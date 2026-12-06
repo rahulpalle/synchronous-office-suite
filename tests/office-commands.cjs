@@ -12,7 +12,7 @@ async function verifyControls(page, section, file) {
   async function savedContents() {
     await page.getByRole('button',{name:'Save',exact:true}).click();
     await page.waitForFunction(() =>
-      document.querySelector('.office-status')?.textContent === 'Saved on this browser');
+      document.querySelector('.office-status')?.textContent === 'Saved');
     return page.evaluate(async ({file,section}) => {
       const record = files.find(f => f.name === file);
       const zip = await readOfficeArchive(await savedOfficeBlob(record));
@@ -23,6 +23,7 @@ async function verifyControls(page, section, file) {
       return {
         rows:table ? [...table.getElementsByTagNameNS('*',names[1])].map(row => row.getElementsByTagNameNS('*',names[2]).length) : [],
         text:table?.textContent,
+        paths:[...body.getElementsByTagNameNS('*','path')].map(path=>path.getAttribute('svg:d')),
         merged:!!table?.getElementsByTagNameNS('*','gridSpan').length,
         diamond:[...body.getElementsByTagNameNS('*','enhanced-geometry')].some(el=>
           el.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:drawing:1.0','type') === 'diamond')
@@ -155,6 +156,30 @@ async function verifyControls(page, section, file) {
     await page.mouse.up();
     assert.ok((await savedContents()).diamond,'The selected shape must be in the saved drawing');
     await page.keyboard.press('Escape');
+    await tab('Home').click();await ready();
+    const before=(await savedContents()).paths;
+    await tool('Pencil').click();
+    await frame.locator('canvas[aria-busy="false"]').waitFor();
+    const x=area.x+area.width*.42,y=area.y+area.height*.55;
+    for(const [offset,sign] of [[0,1],[40,-1]]) {
+      await page.mouse.move(x,y+offset);await page.mouse.down();
+      for(const [dx,dy] of [[20,-14],[38,-25],[58,8],[74,22],[94,-3]]) {
+        await page.mouse.move(x+dx,y+offset+sign*dy,{steps:5});
+      }
+      await page.mouse.up();
+    }
+    const drawn=(await savedContents()).paths;
+    assert.equal(drawn.length,before.length+2,'Pencil stays active between strokes');
+    const strokes=drawn.filter(path=>!before.includes(path));
+    assert.equal(new Set(strokes).size,2,'Each gesture supplies its own geometry');
+    assert.ok(strokes.every(path=>/[cq]/i.test(path) && !/z\s*$/i.test(path)),'Both curves are open and editable');
+    await tool('Undo').click();assert.deepEqual((await savedContents()).paths,drawn.slice(0,-1));
+    await tool('Redo').click();assert.deepEqual((await savedContents()).paths,drawn);
+    await page.getByRole('button',{name:'Back to files',exact:true}).click();
+    await page.getByRole('button',{name:file,exact:true}).click();await ready();
+    assert.deepEqual((await savedContents()).paths,drawn,'Pencil stroke survives reopening');
+    await tab('Draw').click();await ready();
+    assert.ok(await tool('Pencil').isEnabled(),'Draw tab offers the same freehand pencil');
   } else await shapes.getByRole('button',{name:'Cancel',exact:true}).click();
   await ready();
 

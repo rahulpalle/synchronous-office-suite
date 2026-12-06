@@ -15,6 +15,7 @@
 <script src="form-questions.js" defer></script>
 <script src="forms.js" defer></script>
 <script src="office-editors.js" defer></script>
+<script src="zip-store.js" defer></script>
 <script src="office-export.js" defer></script>
 <script src="vendor/plugin-icons.js" defer></script>
 <script src="plugins.js" defer></script>
@@ -23,8 +24,11 @@
 <script src="connected-calendars.js" defer></script>
 <script src="cloud-workspace.js" defer></script>
 <script src="calendar.js" defer></script>
+<script src="assistant-actions.js" defer></script>
+<script src="workspace-settings.js" defer></script>
 <script src="assistant.js" defer></script>
 <script src="native-office.js" defer></script>
+<script src="slide-templates.js" defer></script>
 <script src="recovery.js" defer></script>
 <script src="office-package.js" defer></script>
 <script src="sharing.js" defer></script>
@@ -36,17 +40,17 @@
 <script src="projects.js" defer></script>
 <script src="app.js" defer></script>
 </head>
-<body>
+<body class="workspace-shell">
 <aside class="sidebar">
   <div class="sidebar-heading"><a class="brand" id="brand" href="./index.html">Synchronous</a><button class="icon-button" id="sidebar-toggle" aria-label="Collapse sidebar" aria-controls="nav" aria-expanded="true"></button></div>
   <div class="new-wrap"><button class="new" id="new" aria-expanded="false">New</button><div id="new-menu" class="menu" hidden></div></div>
   <nav id="nav" aria-label="Workspace views"></nav>
-  <div class="sidebar-footer"><span class="status-dot"></span> Saved on this browser</div>
 </aside>
+<div class="sidebar-dismiss" aria-hidden="true"></div>
 <main>
   <header class="topbar">
     <div id="file-path" aria-label="File path" hidden></div>
-    <span class="breadcrumb" id="workspace-path">Workspace <span> / </span> <strong id="crumb">Home</strong></span>
+    <span class="breadcrumb" id="workspace-path"><span id="workspace-name" class="workspace-name">Workspace</span><span> / </span><strong id="crumb">Home</strong></span>
     <label class="search" id="search-box" hidden><input id="search" type="search" placeholder="Search workspace…" aria-label="Search workspace"></label>
     <div class="top-actions" role="group" aria-label="Workspace tools">
       <button class="icon-button" id="search-toggle" aria-label="Search workspace" aria-controls="search-box" aria-expanded="false" title="Search workspace (/)">
@@ -55,14 +59,89 @@
       <button class="icon-button" id="settings" aria-label="Workspace settings" title="Workspace settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.5 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.7v2.2l1.8 1.7-2 3.4-2.3-1.1-2 .9L14 21h-4l-.5-2.5-2-.9-2.3 1.1-2-3.4L5 13.6v-2.2L3.2 9.7l2-3.4 2.3 1.1 2-.9L10 3Z" transform="translate(0 -.5)"/><circle cx="12" cy="12" r="3"/></svg>
       </button>
-      <button class="icon-button" id="assistant" aria-controls="assistant-panel" aria-expanded="false" aria-label="Workspace assistant" title="Workspace assistant">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3c0 5-2 7-7 7 5 0 7 2 7 7 0-5 2-7 7-7-5 0-7-2-7-7Z"/><path d="M19 14v6m-3-3h6"/></svg>
-      </button>
+      <button class="icon-button" id="assistant" aria-controls="assistant-panel" aria-expanded="false" aria-label="Scout" title="Scout"></button>
     </div>
   </header>
+  <div id="workspace-sync-error" role="status" hidden></div>
   <div class="content" id="workspace-content">
     <input id="csv" type="file" accept=".csv,text/csv" hidden>
     <section id="home-grid" class="home-grid" aria-label="Workspace overview" hidden></section>
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
+      <defs>
+        <symbol id="home-icon-mail" viewBox="0 0 24 24">
+          <rect x="1.5" y="4.5" width="21" height="15.5" rx="3.5" fill="#388cef"/>
+          <path d="m2.8 18.8 7.6-7h3.2l7.6 7a3.4 3.4 0 0 1-2.2.8H5a3.4 3.4 0 0 1-2.2-.8Z" fill="#60b5ff"/>
+          <path d="M5 4.5h14a3.5 3.5 0 0 1 3.1 1.9l-8.6 6.5a2.5 2.5 0 0 1-3 0L1.9 6.4A3.5 3.5 0 0 1 5 4.5Z" fill="#9ad8ff"/>
+        </symbol>
+        <symbol id="home-icon-calendar" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="18" rx="3.5" fill="#ffd9df"/>
+          <path d="M6.5 4h11A3.5 3.5 0 0 1 21 7.5V10H3V7.5A3.5 3.5 0 0 1 6.5 4Z" fill="#ff627e"/>
+          <path d="M7.5 2.5v4m9-4v4" fill="none" stroke="#ffa1b1" stroke-width="2.3" stroke-linecap="round"/>
+          <path d="M7 13h3v2.5H7zm5 0h3v2.5h-3zm-5 4h3v2H7z" fill="#bd3e60"/>
+        </symbol>
+        <symbol id="home-icon-video" viewBox="0 0 24 24">
+          <path d="M14 10.2 20.4 6c1-.7 2.1 0 2.1 1.1v9.8c0 1.1-1.1 1.8-2.1 1.1L14 13.8Z" fill="#83A8FF"/>
+          <rect x="1.5" y="5" width="15" height="14" rx="3.5" fill="#476FF2"/>
+          <circle cx="6" cy="9.4" r="1.2" fill="#DAE5FF"/>
+        </symbol>
+        <symbol id="home-icon-project" viewBox="0 0 24 24">
+          <rect x="8.3" y="3" width="7.4" height="5.5" rx="1.7" fill="none" stroke="#b9a0ff" stroke-width="2"/>
+          <rect x="2" y="6.5" width="20" height="14" rx="3" fill="#805bdc"/>
+          <path d="M5 6.5h14a3 3 0 0 1 3 3v2.3c-5.1 2.5-14.9 2.5-20 0V9.5a3 3 0 0 1 3-3Z" fill="#ad8afa"/>
+          <rect x="10.5" y="11.8" width="3" height="3.5" rx=".8" fill="#e6dcff"/>
+        </symbol>
+        <symbol id="home-icon-folder" viewBox="0 0 24 24">
+          <path d="M2 6a2.5 2.5 0 0 1 2.5-2.5h4.8l2.4 2.4h7.8A2.5 2.5 0 0 1 22 8.4v8.7H2Z" fill="#e69326"/>
+          <path d="M2 9h20l-.8 9.1a2.5 2.5 0 0 1-2.5 2.2H5.2a2.5 2.5 0 0 1-2.5-2.2Z" fill="#ffca54"/>
+        </symbol>
+        <symbol id="home-icon-chat" viewBox="0 0 24 24">
+          <path d="M12 3c5.6 0 10 3.7 10 8.5S17.6 20 12 20c-1.5 0-2.9-.3-4.2-.8l-4.6 1.7.9-4.3A7.7 7.7 0 0 1 2 11.5C2 6.7 6.4 3 12 3Z" fill="#65d9aa"/>
+          <g fill="#175947">
+            <circle cx="7.5" cy="11.5" r="1.2"/>
+            <circle cx="12" cy="11.5" r="1.2"/>
+            <circle cx="16.5" cy="11.5" r="1.2"/>
+          </g>
+        </symbol>
+        <symbol id="home-icon-doc" viewBox="0 0 24 24">
+          <path d="M6 2h8l5.5 5.5V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" fill="#5589f7"/>
+          <path d="M14 2v4.3a1.2 1.2 0 0 0 1.2 1.2h4.3Z" fill="#a9c9ff"/>
+          <path d="M8 11.5h7m-7 3.2h7m-7 3.2h4" stroke="#e3eeff" stroke-width="1.4" stroke-linecap="round"/>
+        </symbol>
+        <symbol id="home-icon-slide" viewBox="0 0 24 24">
+          <path d="M12 17v3.5m-4 0h8" fill="none" stroke="#FF9186" stroke-width="2" stroke-linecap="round"/>
+          <rect x="2" y="3.5" width="20" height="14.5" rx="2.7" fill="#FF7368"/>
+          <path d="M6 7h7v1.7H6zm0 4h4.8v1.7H6z" fill="#792C32"/>
+          <circle cx="16.3" cy="11.6" r="2.7" fill="#FFCEBE"/>
+        </symbol>
+        <symbol id="home-icon-sheet" viewBox="0 0 24 24">
+          <path d="M6 2h8l5.5 5.5V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" fill="#29b779"/>
+          <path d="M14 2v4.3a1.2 1.2 0 0 0 1.2 1.2h4.3Z" fill="#93e4af"/>
+          <path d="M7.5 10.5h8.6v7.2H7.5zm3.4 0v7.2m-3.4-3.6h8.6" fill="none" stroke="#d8f8e2" stroke-width="1.3"/>
+        </symbol>
+        <symbol id="home-icon-chart" viewBox="0 0 24 24">
+          <rect x="2.5" y="12" width="5" height="8.5" rx="1.5" fill="#2CAAF4"/>
+          <rect x="9.5" y="7.5" width="5" height="13" rx="1.5" fill="#5ADBF5"/>
+          <rect x="16.5" y="3" width="5" height="17.5" rx="1.5" fill="#8EEDFF"/>
+        </symbol>
+        <symbol id="home-icon-note" viewBox="0 0 24 24">
+          <path d="M5 2.5h14a2.5 2.5 0 0 1 2.5 2.5v10.3l-6.2 6.2H5A2.5 2.5 0 0 1 2.5 19V5A2.5 2.5 0 0 1 5 2.5Z" fill="#f6d665"/>
+          <path d="M15.3 21.5v-4.2a2 2 0 0 1 2-2h4.2Z" fill="#d49e36"/>
+          <path d="M7 8h10m-10 4h7" stroke="#947326" stroke-width="1.5" stroke-linecap="round"/>
+        </symbol>
+        <symbol id="home-icon-form" viewBox="0 0 24 24">
+          <rect x="4" y="3.5" width="16" height="18.5" rx="2.5" fill="#a57ce9"/>
+          <rect x="8.5" y="2" width="7" height="4" rx="1.6" fill="#ddc6ff"/>
+          <path d="M8 10h.2m-.2 5h.2" stroke="#f7efff" stroke-width="2.3" stroke-linecap="round"/>
+          <path d="M11.7 10h4m-4 5h4" stroke="#f7efff" stroke-width="1.5" stroke-linecap="round"/>
+        </symbol>
+        <symbol id="home-icon-drawing" viewBox="0 0 24 24">
+          <path d="m4 14.7 10.5-10.5 5.3 5.3L9.3 20l-7 1.7Z" fill="#f58ab4"/>
+          <path d="m14.5 4.2 1.8-1.8a1.8 1.8 0 0 1 2.5 0l2.8 2.8a1.8 1.8 0 0 1 0 2.5l-1.8 1.8Z" fill="#ffc3d8"/>
+          <path d="m4 14.7 5.3 5.3-7 1.7Z" fill="#ffdbac"/>
+          <path d="m3.2 18.1 2.7 2.7-3.6.9Z" fill="#ae6093"/>
+        </symbol>
+      </defs>
+    </svg>
     <div id="folders" class="folders"></div>
     <section class="file-section" id="file-section" aria-label="Files">
       <div class="table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col"><button id="sort" class="flat">Last updated ↓</button></th><th scope="col"><span class="sr-only">File actions</span></th></tr></thead><tbody id="files"></tbody></table></div>
@@ -97,52 +176,277 @@
   <section id="editor" class="editor-workspace" aria-label="File editor" hidden><div id="editor-body"></div></section>
 </main>
 <dialog id="presentation"><div id="presentation-slide"></div><div id="presentation-controls" class="actions"></div></dialog>
-<aside id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title" hidden>
-  <header class="assistant-header"><strong id="assistant-title">Assistant</strong><button class="icon-button" id="assistant-new" aria-label="New assistant conversation" title="New assistant conversation"></button><button class="icon-button" id="assistant-close" aria-label="Close assistant" title="Close assistant"></button></header>
-  <div class="assistant-context-bar">
-    <span id="assistant-context"></span>
-    <label><input id="assistant-use-context" type="checkbox" checked> Include context</label>
+<div class="assistant-slot">
+<aside id="assistant-panel" class="assistant-panel" aria-label="Scout" inert>
+  <header class="assistant-header">
+    <aside class="scout-sidebar" aria-label="Scout sidebar">
+      <div class="scout-library-bar">
+        <strong>Scout</strong>
+        <button class="icon-button" id="assistant-history-find" type="button" aria-label="Search chats" title="Search chats" aria-controls="assistant-history-search" aria-expanded="false"></button>
+        <button class="icon-button" id="assistant-history-toggle" type="button" aria-label="Conversation history" title="Conversation history" aria-controls="assistant-library" aria-expanded="false"></button>
+      </div>
+      <div id="assistant-library" hidden>
+        <input type="search" id="assistant-history-search" aria-label="Search conversations" placeholder="Search chats, projects, and folders" hidden>
+        <button type="button" id="assistant-library-new" class="scout-library-new">New chat</button>
+        <div id="assistant-history-list" class="assistant-history"></div>
+      </div>
+    </aside>
+    <div id="assistant-tabs" class="assistant-tabs" role="tablist" aria-label="Open Scout chats"></div>
+    <button class="icon-button" id="assistant-new" aria-label="New Scout conversation" title="New Scout conversation"></button>
+    <button class="icon-button" id="assistant-close" aria-label="Close Scout" title="Close Scout"></button>
+  </header>
+  <div id="assistant-chat" class="assistant-chat" role="tabpanel">
+    <div id="assistant-thread" class="assistant-thread" role="log" aria-label="Conversation"></div>
   </div>
-  <div id="assistant-thread" class="assistant-thread" role="log" aria-label="Conversation"></div>
-  <div id="assistant-tools" class="assistant-tools"></div>
+  <div class="assistant-compose-area">
+  <dialog id="assistant-attach-dialog" class="scout-popup" aria-labelledby="assistant-attach-title">
+    <header class="dialog-top"><strong id="assistant-attach-title">Files and folders</strong><button type="button" class="icon-button" aria-label="Close picker">×</button></header>
+    <div id="assistant-files" class="dialog-content"></div>
+  </dialog>
   <form id="assistant-form" class="assistant-composer">
+    <div id="assistant-tools" class="assistant-tools" hidden>
+      <button type="button" id="assistant-create-slides" hidden>Create slides with charts</button>
+    </div>
     <div id="assistant-attachments" class="assistant-attachments"></div>
-    <textarea id="assistant-prompt" aria-label="Message" placeholder="Ask about this workspace…" rows="3" required></textarea>
+    <textarea id="assistant-prompt" aria-label="Message" placeholder="Ask Scout about this workspace…" rows="3" required></textarea>
     <p id="assistant-status" role="status"></p>
     <div class="assistant-composer-actions">
-      <details id="assistant-add" class="catalog-options">
+      <details id="assistant-add" class="catalog-options" name="scout-menu">
         <summary id="assistant-add-icon" class="icon-button" aria-label="Add context" title="Add context"></summary>
-        <div class="assistant-add-menu">
-          <button id="assistant-upload" type="button">Upload a text file</button>
-          <button id="assistant-attach" type="button">Attach workspace file</button>
+        <div class="assistant-add-menu scout-popup">
+          <button id="assistant-attach" type="button">Files and folders</button>
+          <button id="assistant-add-media" type="button">Images and videos</button>
+          <button id="assistant-add-reference" type="button">References</button>
+          <button id="assistant-add-plugin" type="button">Plugins</button>
         </div>
       </details>
-      <input id="assistant-file" type="file" accept=".txt,.md,.csv,.json,.tsv,.log" multiple hidden>
-      <label class="sr-only" for="assistant-model">Model</label>
-      <select id="assistant-model"><option value="local">Local tools</option></select>
+      <input id="assistant-file" type="file" accept=".txt,.md,.csv,.json,.tsv,.log,.docx,.pptx,.xlsx,.ods,.odt,.odp" multiple hidden>
+      <input id="assistant-media" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/*" multiple hidden>
+      <details id="assistant-project-menu" class="catalog-options" name="scout-menu">
+        <summary class="icon-button" id="assistant-projects" aria-label="Scout project"></summary>
+        <div id="assistant-workspace" class="assistant-add-menu scout-popup" role="group" aria-label="Scout projects"></div>
+      </details>
+      <details id="assistant-context-menu" class="catalog-options" name="scout-menu">
+        <summary class="icon-button" id="assistant-document-context" aria-label="Scout reading scope" aria-describedby="assistant-context"></summary>
+        <div class="assistant-add-menu assistant-context-options scout-popup" role="group" aria-label="Scout reading scope options">
+          <label><input type="radio" name="assistant-reading-scope" value="page" checked>Read this page only</label>
+          <label><input type="radio" name="assistant-reading-scope" value="folder">Read the entire folder</label>
+          <label><input type="radio" name="assistant-reading-scope" value="workspace">Read the entire workspace</label>
+          <label><input type="radio" name="assistant-reading-scope" value="off">No workspace context</label>
+          <p id="assistant-context-detail"></p>
+        </div>
+      </details>
+      <span class="sr-only" id="assistant-context"></span>
+      <details class="assistant-model-control" id="assistant-model-menu" name="scout-menu">
+        <summary id="assistant-model-trigger" title="Scout model and reasoning options"><span class="sr-only">Scout model and reasoning options, </span><span id="assistant-model-label">Auto</span></summary>
+        <div class="assistant-model-menu scout-popup">
+          <div class="assistant-effort-heading">
+            <strong id="assistant-effort-brand">Scout</strong>
+            <output id="assistant-effort-label" for="assistant-effort">Medium</output>
+            <label class="assistant-effort-auto">
+              <span>Auto</span>
+              <input id="assistant-effort-auto" type="checkbox" role="switch" aria-label="Automatic reasoning effort" checked>
+            </label>
+          </div>
+          <input type="range" id="assistant-effort" min="0" max="3" value="1" step="1" aria-label="Reasoning effort" aria-valuetext="Medium">
+          <select id="assistant-model" aria-label="Model" size="4" hidden><option value=":auto">Auto</option><option value="local">Built-in</option><option value=":settings" data-settings>Model settings…</option></select>
+        </div>
+      </details>
       <button id="assistant-mic" type="button" class="icon-button" aria-label="Start dictation" title="Start dictation"></button>
+      <button id="assistant-stop" type="button" class="icon-button" hidden aria-label="Stop response" title="Stop response"></button>
       <button id="assistant-send" type="submit" class="icon-button primary" aria-label="Send message" title="Send message"></button>
     </div>
   </form>
+  </div>
 </aside>
-<dialog id="assistant-attach-dialog">
-  <form method="dialog" class="dialog-top"><strong>Attach workspace file</strong><button aria-label="Close file picker">×</button></form>
-  <div id="assistant-files" class="dialog-content"></div>
-</dialog>
+</div>
 <dialog id="plugin-detail" aria-labelledby="plugin-detail-title">
   <form class="dialog-top" method="dialog"><strong id="plugin-detail-title">App details</strong><button aria-label="Close app details">×</button></form>
   <div id="plugin-detail-body" class="dialog-content"></div>
 </dialog>
 <dialog id="file-action-dialog"><form class="dialog-top" method="dialog"><strong id="file-action-title"></strong><button aria-label="Close">×</button></form><div id="file-action-body" class="dialog-content"></div></dialog>
 <div id="file-menu" class="menu file-menu" popover aria-label="File actions"></div>
-<dialog id="settings-dialog">
-  <form method="dialog" class="dialog-top"><strong>Workspace settings</strong><button aria-label="Close settings">×</button></form>
-  <div class="dialog-content"><label class="setting"><input type="checkbox" id="compact"> Compact file rows</label>
-    <label class="setting" id="office-autosave-setting"><input type="checkbox" id="office-autosave"> Automatically save workspace edits</label>
-    <section class="backup-settings" aria-label="Workspace backup"><h3>Workspace backup</h3>
-      <div class="actions"><button type="button" id="backup-export">Download backup</button><button type="button" id="backup-import">Restore backup…</button></div>
-      <input type="file" accept=".syncbackup" id="backup-picker" hidden><p id="backup-status" role="status"></p>
-      <button type="button" id="backup-confirm" hidden>Restore as copies</button></section></div>
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <form method="dialog" class="dialog-top"><strong id="settings-title">Workspace settings</strong><button id="settings-close" class="icon-button" aria-label="Close settings" title="Close settings"></button></form>
+  <div class="settings-layout">
+    <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" id="settings-tab-general" role="tab" aria-selected="true" aria-controls="settings-general">General</button>
+      <button type="button" id="settings-tab-account" role="tab" aria-selected="false" aria-controls="settings-account-panel" tabindex="-1">Account</button>
+      <button type="button" id="settings-tab-billing" role="tab" aria-selected="false" aria-controls="settings-billing" tabindex="-1">Billing</button>
+      <button type="button" id="settings-tab-usage" role="tab" aria-selected="false" aria-controls="settings-usage" tabindex="-1">Usage</button>
+      <button type="button" id="settings-tab-storage" role="tab" aria-selected="false" aria-controls="settings-storage" tabindex="-1">Storage</button>
+      <button type="button" id="settings-tab-preferences" role="tab" aria-selected="false" aria-controls="settings-preferences" tabindex="-1">Preferences</button>
+      <button type="button" id="settings-tab-assistant" role="tab" aria-selected="false" aria-controls="settings-assistant" tabindex="-1">Scout</button>
+      <button type="button" id="settings-tab-plugins" role="tab" aria-selected="false" aria-controls="settings-plugins" tabindex="-1">Plugins</button>
+      <button type="button" id="settings-tab-connections" role="tab" aria-selected="false" aria-controls="settings-connections" tabindex="-1">Connections</button>
+      <button type="button" id="settings-tab-memory" role="tab" aria-selected="false" aria-controls="settings-memory" tabindex="-1">Memory</button>
+      <button type="button" id="settings-tab-sms" role="tab" aria-selected="false" aria-controls="settings-sms" tabindex="-1">SMS</button>
+    </div>
+    <div class="settings-panels">
+      <section id="settings-general" role="tabpanel" aria-labelledby="settings-tab-general">
+        <h3>General</h3>
+        <form id="settings-workspace-form" class="settings-credentials">
+          <label>Workspace name<input id="settings-workspace-name" maxlength="64" required></label>
+          <button type="submit">Save workspace name</button>
+          <p id="settings-workspace-status" class="settings-hint" role="status"></p>
+        </form>
+        <div class="setting"><span>Time zone</span><span id="settings-timezone"></span></div>
+        <h4>Workspace overview</h4>
+        <dl id="settings-overview" class="settings-metrics"></dl>
+        <div class="actions">
+          <button type="button" data-settings-section="preferences">Workspace preferences</button>
+          <button type="button" data-settings-section="account">Account settings</button>
+        </div>
+      </section>
+      <section id="settings-account-panel" role="tabpanel" aria-labelledby="settings-tab-account" hidden>
+        <h3>Account</h3>
+        <div class="settings-account">
+          <div>
+            <strong id="settings-account"></strong>
+            <p id="settings-account-mode" class="settings-hint"></p>
+          </div>
+          <button type="button" id="settings-sign-out" hidden>Sign out</button>
+        </div>
+        <p id="settings-sign-out-status" class="settings-hint" role="status"></p>
+        <h4>Profile</h4>
+        <form id="settings-profile-form" class="settings-credentials">
+          <label>Display name<input id="settings-display-name" maxlength="80" autocomplete="nickname"></label>
+          <div><button type="submit">Save profile</button></div>
+          <p id="settings-profile-status" class="settings-hint" role="status"></p>
+        </form>
+        <h4 id="settings-security-title" hidden>Sign-in and security</h4>
+        <details id="settings-password" class="settings-disclosure" hidden><summary>Change password</summary>
+          <form id="settings-password-form" class="settings-credentials">
+            <label>Current password<input type="password" name="current" required maxlength="256" autocomplete="current-password"></label>
+            <label>New password<input type="password" name="next" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+            <small>Use at least 12 characters. Changing your password signs out other sessions.</small>
+            <button type="submit">Update password</button><p role="status"></p>
+          </form>
+        </details>
+        <div id="settings-sessions" hidden>
+          <h4>Active sessions</h4>
+          <p class="settings-hint">This browser is your current session.</p>
+          <p id="settings-session-count" role="status"></p>
+          <div class="actions">
+            <button type="button" id="settings-refresh-sessions">Refresh sessions</button>
+            <button type="button" id="settings-revoke-sessions" disabled>Sign out other sessions</button>
+            <button type="button" data-settings-section="sms">SMS security alerts</button>
+          </div>
+        </div>
+        <h4>Workspace data</h4>
+        <div class="actions">
+          <button type="button" data-settings-section="storage">Storage and backups</button>
+          <button type="button" data-settings-section="connections">Connected accounts</button>
+        </div>
+      </section>
+      <section id="settings-billing" role="tabpanel" aria-labelledby="settings-tab-billing" hidden>
+        <h3>Billing</h3>
+        <h4>Subscription and invoices</h4>
+        <p id="settings-billing-status" role="status"></p>
+        <button id="settings-billing-portal" type="button" hidden>Manage billing</button>
+        <h4>Connected model charges</h4>
+        <p class="settings-hint">Your model provider handles charges for requests made with your personal key.</p>
+        <button type="button" data-settings-section="assistant">Review model connection</button>
+        <button type="button" data-settings-section="usage">See AI usage</button>
+      </section>
+      <section id="settings-usage" role="tabpanel" aria-labelledby="settings-tab-usage" hidden>
+        <div class="settings-section-heading"><h3>AI usage</h3>
+          <select id="settings-usage-range" aria-label="Usage date range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+        </div>
+        <dl id="settings-usage-metrics" class="settings-metrics"></dl>
+        <p id="settings-usage-status" class="settings-hint" role="status"></p>
+        <div class="settings-table-wrap" id="settings-usage-models" hidden>
+          <table><caption>Usage by model</caption><thead><tr><th scope="col">Model</th><th scope="col">Requests</th><th scope="col">Input</th><th scope="col">Output</th></tr></thead><tbody id="settings-usage-rows"></tbody></table>
+        </div>
+        <details id="settings-usage-days" class="settings-disclosure" hidden>
+          <summary>Daily activity</summary>
+          <div class="settings-table-wrap">
+            <table aria-label="Daily AI usage"><thead><tr><th scope="col">Date (UTC)</th><th scope="col">Requests</th><th scope="col">Input</th><th scope="col">Output</th></tr></thead><tbody id="settings-usage-day-rows"></tbody></table>
+          </div>
+        </details>
+        <button id="settings-usage-export" type="button" hidden>Export daily usage CSV</button>
+      </section>
+      <section id="settings-preferences" role="tabpanel" aria-labelledby="settings-tab-preferences" hidden>
+        <h3>Preferences</h3>
+        <label class="setting"><span>Compact file rows</span><input type="checkbox" id="compact"></label>
+        <label class="setting"><span>Default file view<small>Used until you choose a view in a library.</small></span><select id="settings-view"><option value="auto">By library</option><option value="list">List</option><option value="grid">Grid</option></select></label>
+        <label class="setting"><span>Desktop sidebar</span><select id="settings-sidebar"><option value="false">Expanded</option><option value="true">Icons only</option></select></label>
+        <label class="setting"><span>Workspace animations</span><select id="settings-motion"><option value="system">System default</option><option value="off">Off</option></select></label>
+        <label class="setting" id="office-autosave-setting"><span>Automatically save workspace edits<small>Shared Office files always autosave.</small></span><input type="checkbox" id="office-autosave" aria-label="Automatically save workspace edits"></label>
+      </section>
+      <section id="settings-storage" role="tabpanel" aria-labelledby="settings-tab-storage" hidden>
+        <h3>Cloud storage</h3>
+        <p id="settings-storage-quota" role="status"></p>
+        <progress id="settings-storage-meter" aria-label="Cloud storage used" hidden></progress>
+        <dl id="settings-storage-metrics" class="settings-metrics"></dl>
+        <div id="settings-storage-files" class="settings-table-wrap" hidden>
+          <table><caption>Largest files and their saved versions</caption><thead><tr><th scope="col">File</th><th scope="col">Storage</th></tr></thead><tbody id="settings-storage-rows"></tbody></table>
+        </div>
+        <div class="actions">
+          <button type="button" id="settings-storage-refresh" hidden>Refresh storage</button>
+          <button type="button" id="settings-open-trash">Open Trash</button>
+          <button type="button" data-settings-section="connections">Manage cloud connections</button>
+        </div>
+        <section class="backup-settings" aria-label="Workspace backup"><h3>Workspace backup</h3>
+          <div class="actions"><button type="button" id="backup-export">Download backup</button><button type="button" id="backup-import">Restore backup…</button></div>
+          <input type="file" accept=".syncbackup" id="backup-picker" hidden><p id="backup-status" role="status"></p>
+          <button type="button" id="backup-confirm" hidden>Restore as copies</button></section>
+      </section>
+      <section id="settings-assistant" role="tabpanel" aria-labelledby="settings-tab-assistant" hidden>
+        <div class="settings-section-heading"><h3>Scout</h3><button type="button" id="settings-open-assistant">Open Scout</button></div>
+        <label class="setting"><span>Scout model</span><select id="settings-model"><option value=":auto">Auto</option><option value="local">Built-in</option></select></label>
+        <label class="setting"><span>Reasoning effort</span><select id="settings-effort"><option value="auto">Auto</option><option value="0">Light</option><option value="1">Medium</option><option value="2">High</option><option value="3">Extra high</option></select></label>
+        <p id="settings-model-state" class="settings-hint" role="status"></p>
+        <button type="button" id="settings-model-refresh">Refresh models</button>
+        <details id="settings-personal-model" class="settings-disclosure"><summary>Personal OpenAI connection</summary>
+          <form id="settings-model-form" class="settings-credentials" autocomplete="off">
+            <label>Model ID<input id="settings-model-id" required maxlength="160" placeholder="Responses API model ID"></label>
+            <label>API key<input id="settings-api-key" type="password" required autocomplete="off" spellcheck="false"></label>
+            <small>Connecting runs a short tool call using your API key.</small><small id="settings-key-storage"></small>
+            <div class="actions"><button type="submit">Connect model</button><button type="button" id="settings-model-disconnect" hidden>Disconnect model</button></div>
+            <p id="settings-connection-status" role="status"></p>
+          </form>
+        </details>
+        <label class="setting"><span>Include workspace context<small>Choose what Scout can read from the document icon in the chat composer.</small></span><input id="settings-context" type="checkbox" aria-label="Include workspace context"></label>
+        <label class="setting"><span>Allow workspace actions<small>Create files, organize projects, schedule events, and prepare drafts.</small></span><input id="settings-actions" type="checkbox" aria-label="Allow workspace actions"></label>
+      </section>
+      <section id="settings-plugins" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>
+        <div class="settings-section-heading"><h3>Added plugins</h3><button type="button" id="settings-browse-plugins">Browse plugins</button></div>
+        <div id="settings-added-plugins" aria-live="polite"></div>
+      </section>
+      <section id="settings-connections" role="tabpanel" aria-labelledby="settings-tab-connections" hidden>
+        <div class="settings-section-heading"><h3>Connected accounts</h3><button type="button" id="settings-connections-refresh">Refresh</button></div>
+        <div id="settings-providers" aria-live="polite"></div>
+      </section>
+      <section id="settings-memory" role="tabpanel" aria-labelledby="settings-tab-memory" hidden>
+        <h3>Scout memory</h3>
+        <label class="setting"><span>Use saved instructions<small>Include the instructions below on future connected-model requests.</small></span><input type="checkbox" id="settings-memory-enabled" aria-label="Use saved instructions"></label>
+        <form id="settings-memory-form" class="settings-credentials">
+          <label>Saved instructions<textarea id="settings-memory-text" maxlength="4000" rows="5" placeholder="For example, use ISO dates in reports."></textarea></label>
+          <div class="actions"><button type="submit">Save instructions</button><button type="button" id="settings-memory-clear">Clear instructions</button></div>
+          <p id="settings-memory-status" role="status"></p>
+        </form>
+      </section>
+      <section id="settings-sms" role="tabpanel" aria-labelledby="settings-tab-sms" hidden>
+        <h3>SMS notifications</h3>
+        <p id="settings-sms-status" role="status"></p>
+        <form id="settings-sms-start" class="settings-credentials" hidden>
+          <label>Mobile number<input name="phone" type="tel" placeholder="+1 555 010 0123" autocomplete="tel" required maxlength="28"></label>
+          <label class="setting"><span>I agree to receive a verification text.</span><input name="consent" type="checkbox" required></label>
+          <button type="submit">Text me a code</button>
+        </form>
+        <form id="settings-sms-verify" class="settings-credentials" hidden>
+          <label>Verification code<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required></label>
+          <button type="submit">Verify number</button>
+        </form>
+        <div id="settings-sms-controls" hidden>
+          <label class="setting"><span>Security alerts by SMS<small>Receive a text when you change your workspace password.</small></span><input id="settings-sms-enabled" type="checkbox"></label>
+          <button id="settings-sms-remove" type="button">Remove mobile number</button>
+        </div>
+      </section>
+      <p id="settings-status" role="status"></p>
+    </div>
+  </div>
 </dialog>
 </body>
 </html>

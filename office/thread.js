@@ -13,6 +13,8 @@ Module.zetajs.then(bridge => {
     doc: ['swriter','MS Word 97'], rtf: ['swriter','Rich Text Format'], xls: ['scalc','MS Excel 97'], ppt: ['simpress','MS PowerPoint 97']
   };
   let model;
+  let copiedSlide;
+  let functionDescriptions;
   let hasLookupFallbacks=false, checkedLookupRevision=-1;
   function compatibleFormula(formula) {
     const compiled=standaloneLookup(formula);
@@ -273,6 +275,27 @@ Module.zetajs.then(bridge => {
       console.warn('Unavailable office command', id, error?.message || error?.Message || String(error));
     }
   }
+  function chartSource(worksheet) {
+    const sheets = model.getSheets();
+    const name = worksheet && sheets.getElementNames().find(value => value.toLowerCase()===worksheet.toLowerCase());
+    if (worksheet && !name) throw Error('Worksheet “'+worksheet+'” could not be found.');
+    const sheet = name ? sheets.getByName(name) : model.getCurrentController().getActiveSheet();
+    const cursor = sheet.createCursor();
+    cursor.gotoEndOfUsedArea(true);
+    const {EndRow,EndColumn} = cursor.getRangeAddress();
+    if (EndRow > 10000 || EndColumn >= 128) throw Error('Use a worksheet with up to 10,000 data rows and 128 columns.');
+    const matrix = [];
+    const encoder = new TextEncoder();
+    let size = 0;
+    for (let start=0; start<=EndRow; start+=64) {
+      const range = sheet.getCellRangeByPosition(0,start,EndColumn,Math.min(start+63,EndRow));
+      const rows = range.getDataArray().map(row => row.map(value => String(bridge.fromAny(value) ?? '')));
+      size += encoder.encode(JSON.stringify(rows)).byteLength;
+      if (size > 2*1024*1024) throw Error('The worksheet exceeds the 2 MB chart limit. Choose a smaller worksheet.');
+      matrix.push(...rows);
+    }
+    return {tab:sheet.getName(),matrix};
+  }
   function contextText() {
     const limit = 30000;
     sheetPreview = undefined;
@@ -362,13 +385,13 @@ Module.zetajs.then(bridge => {
     const advanceAfter=page.getPropertyValue('Change')===1 ? page.getPropertyValue('HighResDuration') : null;
     port.postMessage({kind:'show-slide',output,index,pageIndex:visible[index],count:visible.length,sequence:request.sequence,notes:notes.join('\n'),effect,advanceAfter});
   }
-  function selectionState(pickId,addressRequest) {
+  function selectionState(pickId,addressRequest,editCell=false,focusSlide=false) {
     const controller=model.getCurrentController(),factory=formats[extension][0];
     if (factory==='scalc') {
       const sheet=controller.getActiveSheet(), selection=controller.getSelection();
       const range=selection?.getRangeAddress?.() || selection?.getRangeAddresses?.()[0];
       const sheets=model.getSheets();
-      const view={kind:'navigation-state',pickId,addressRequest,sheet:sheet.getName(),canAddSheet:canChangeWorksheets(),
+      const view={kind:'navigation-state',pickId,addressRequest,editCell,sheet:sheet.getName(),canAddSheet:canChangeWorksheets(),
         sheets:sheets.getElementNames().filter(name=>sheets.getByName(name).getPropertyValue('IsVisible'))};
       if (!range){port.postMessage({...view,address:'',value:''});return;}
       const cell=sheet.getCellByPosition(range.StartColumn,range.StartRow);
@@ -382,7 +405,7 @@ Module.zetajs.then(bridge => {
     } else if (['simpress','sdraw'].includes(factory)) {
       const page=controller.getCurrentPage();
       const view={kind:'navigation-state',count:model.getDrawPages().getCount(),index:page.getPropertyValue('Number')-1,
-        pageRatio:page.getPropertyValue('Width')/page.getPropertyValue('Height')};
+        pageRatio:page.getPropertyValue('Width')/page.getPropertyValue('Height'),focusSlide};
       if (factory === 'simpress') view.layout = page.getPropertyValue('Layout');
       if(factory==='sdraw'){
         view.layers=model.getLayerManager().getElementNames().filter(name=>!['background','backgroundobjects'].includes(name));
@@ -774,8 +797,21 @@ Module.zetajs.then(bridge => {
         readValidation();
       } else if(data.kind==='set-validation' && formats[extension][0]==='scalc'){
         applyValidation(data.rule);
+      } else if(data.kind==='sheet-functions' && formats[extension][0]==='scalc'){
+        try {
+          const ctx=bridge.getUnoComponentContext();
+          functionDescriptions ??= ctx.getServiceManager().createInstanceWithContext('com.sun.star.sheet.FunctionDescriptions',ctx);
+          let result;
+          if(data.name){
+            const description=functionDescriptions.getByName(data.name).find(p=>p.Name==='Description');
+            result=description ? bridge.fromAny(description.Value) : '';
+          }else result=functionDescriptions.getElementNames();
+          port.postMessage({kind:'sheet-functions',name:data.name,result});
+        }catch{
+          port.postMessage({kind:'sheet-functions',name:data.name,error:'The function library could not be loaded. Try again.'});
+        }
       } else if(data.kind==='navigation-state') {
-        selectionState(data.pickId);
+        selectionState(data.pickId,undefined,data.editCell===true);
       } else if(data.kind==='rename-sheet' && formats[extension][0]==='scalc'){
         const sheets=model.getSheets(),name=data.name.trim();
         let problem;
@@ -842,6 +878,33 @@ Module.zetajs.then(bridge => {
       } else if (data.kind==='select-page') {
         model.getCurrentController().setCurrentPage(model.getDrawPages().getByIndex(data.index));
         selectionState();
+      } else if (['copy-slide','paste-slide'].includes(data.kind) && formats[extension][0]==='simpress') {
+        const pages=model.getDrawPages();
+        const target=pages.getByIndex(data.index);
+        if(data.kind==='copy-slide'){
+          copiedSlide=target;
+          port.postMessage({kind:'view-feedback',message:'Slide copied.'});
+          return;
+        }
+        if(!copiedSlide)throw Error('Copy a slide from this presentation first.');
+        if(model.isReadonly())throw Error('This presentation is read only.');
+        const controller=model.getCurrentController(), count=pages.getCount();
+        const sourceIndex=copiedSlide.getPropertyValue('Number')-1;
+        if(sourceIndex<0 || sourceIndex>=count || pages.getByIndex(sourceIndex).getName()!==copiedSlide.getName()){
+          throw Error('Copy a slide again before pasting.');
+        }
+        const insertion=data.index+1;
+        controller.setCurrentPage(copiedSlide);
+        const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
+        dispatcher.executeDispatch(nativeDispatchProvider,'.uno:DuplicatePage','_self',0,[
+          prop('InsertPos',new bridge.Any(bridge.type.unsigned_short,insertion)),prop('SynchronMode',true)
+        ]);
+        if(pages.getCount()!==count+1 || controller.getCurrentPage().getPropertyValue('Number')!==insertion+1){
+          if(pages.getCount()>count)model.getUndoManager().undo();
+          controller.setCurrentPage(target);
+          throw Error('The editor could not paste after the selected slide.');
+        }
+        selectionState(undefined,undefined,false,true);
       } else if (data.kind==='select-layer' && formats[extension][0]==='sdraw') {
         const layers=model.getLayerManager();
         if (layers.hasByName(data.name)) model.getCurrentController().setPropertyValue('ActiveLayer',layers.getByName(data.name));
@@ -936,10 +999,23 @@ Module.zetajs.then(bridge => {
           desktopControls?.(true);
           showScrollbars(true);
         } else setCompactView();
-      } else if (data.kind === 'select-all' && ['swriter','sdraw','simpress'].includes(formats[extension][0])) {
+      } else if (data.kind==='move-text-cursor' && formats[extension][0]==='swriter'){
+        const cursor=model.getCurrentController().getViewCursor();
+        const extend=data.extend===true;
+        if(data.boundary==='start')cursor.gotoStart(extend);
+        if(data.boundary==='end')cursor.gotoEnd(extend);
+        if(data.boundary==='line-start')cursor.gotoStartOfLine(extend);
+        if(data.boundary==='line-end')cursor.gotoEndOfLine(extend);
+      } else if (data.kind === 'edit-shortcut') {
+        // The native controller resolves the action against the current selection,
+        // including when the command's ribbon tab is closed.
+        if (!['SelectAll','Bold','Copy','Cut','Italic','Underline','Undo','Redo','SearchDialog',
+              'GoLeft','GoRight','GoUp','GoDown'].includes(data.command)) return;
         const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
-        dispatcher.executeDispatch(nativeDispatchProvider,'.uno:SelectAll','_self',0,[prop('SynchronMode',true)]);
-        port.postMessage({kind:'navigation-dirty'});
+        dispatcher.executeDispatch(nativeDispatchProvider,'.uno:'+data.command,'_self',0,
+          data.command==='SearchDialog' ? [] : [prop('SynchronMode',true)]);
+        if(data.focusSlide && formats[extension][0]==='simpress')selectionState(undefined,undefined,false,true);
+        else port.postMessage({kind:'navigation-dirty'});
       } else if (data.kind === 'watch') {
         try { watchCommands(data); }
         finally { port.postMessage({kind:'watch-ready', generation:data.generation}); }
@@ -1008,7 +1084,10 @@ Module.zetajs.then(bridge => {
           port.postMessage({kind:'navigation-dirty'});
         } else if (data.pointerTool) {
           const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
-          dispatcher.executeDispatch(nativeDispatchProvider,data.id,'_self',0,[prop('SynchronMode',true)]);
+          const activate=()=>dispatcher.executeDispatch(nativeDispatchProvider,data.id,'_self',0,[prop('SynchronMode',true)]);
+          activate();
+          // Draw keeps the current tool active across strokes when it is selected twice.
+          if(formats[extension][0]==='sdraw' && data.id==='.uno:Freeline_Unfilled')activate();
           // The dispatcher can return before the UI loop installs the mouse tool.
           const uiQueue=css.awt.AsyncCallback.create(bridge.getUnoComponentContext());
           uiQueue.addCallback(bridge.unoObject([css.awt.XCallback],{
@@ -1181,6 +1260,9 @@ Module.zetajs.then(bridge => {
       } else if (data.kind === 'check-edits') {
         // Check the live model on its own queue. A modify notification may still be in transit.
         port.postMessage({kind:'edit-state',modified:model.isModified(),revision,check:data.check});
+      } else if (data.kind === 'chart-source') {
+        try { port.postMessage({kind:'chart-source',id:data.id,...chartSource(data.worksheet)}); }
+        catch(error){port.postMessage({kind:'chart-source',id:data.id,error:error.message || 'Could not read the active worksheet.'});}
       } else if (data.kind === 'context') {
         port.postMessage({ kind: 'context', text: contextText(), sheetPreview });
       }
@@ -1202,6 +1284,9 @@ Module.zetajs.then(bridge => {
         return;
       }
       if(data.kind==='clipboard-graphics'){port.postMessage({kind:data.kind,token:data.token});return;}
+      if(['copy-slide','paste-slide'].includes(data.kind)){
+        port.postMessage({kind:'view-feedback',message:error instanceof Error?error.message:'Copy the slide again before pasting.'});return;
+      }
       if(data.kind==='read-layer' || data.kind==='edit-layer'){
         port.postMessage({kind:'layer-result',error:'The drawing could not apply this layer change.'});return;
       }

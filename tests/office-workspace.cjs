@@ -55,7 +55,7 @@ async function verifyEditors(browser, url) {
   const ready = () => tab('Home').waitFor({ timeout: 90000 });
   async function save() {
     await button('Save').click();
-    await page.waitForFunction(() => document.querySelector('.office-status')?.textContent === 'Saved on this browser' &&
+    await page.waitForFunction(() => document.querySelector('.office-status')?.textContent === 'Saved' &&
       document.querySelector('.native-file-actions [aria-label="Save"]')?.disabled === false);
   }
   async function download(format) {
@@ -85,10 +85,12 @@ async function verifyEditors(browser, url) {
     // Hold the first editor navigation so the test observes the actual loading state.
     let loadingColors;
     await page.route('**/office/frame.html', async route => {
+      assert.ok(await page.locator('.office-notice').isVisible());
       loadingColors = await page.locator('.office-frame').evaluate(el => [
         getComputedStyle(el).opacity,
         getComputedStyle(el.parentElement).backgroundColor,
-        getComputedStyle(el.parentElement.querySelector('.office-notice')).backgroundColor
+        el.parentElement.querySelector('.office-notice').innerText,
+        el.parentElement.getAttribute('aria-busy')
       ]);
       await route.continue();
     }, {times:1});
@@ -96,7 +98,8 @@ async function verifyEditors(browser, url) {
     await button('Import XLSX').click();
     await (await pick).setFiles({ name: 'Forecast.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(fixture) });
     await ready();
-    assert.deepEqual(loadingColors, ['0', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)']);
+    assert.deepEqual(loadingColors, ['0', 'rgb(0, 0, 0)', 'Loading...', 'true']);
+    await page.locator('.office-notice').waitFor({state:'hidden'});
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.office-frame')).opacity === '1');
     const canvas = frame.locator('canvas');
     const address=frame.getByRole('textbox',{name:'Cell address'}),formula=frame.getByRole('textbox',{name:'Cell value or formula'});

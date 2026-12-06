@@ -49,7 +49,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   document.addEventListener('fullscreenchange',()=>{
     buttons.get('.uno:FullScreen')?.setAttribute('aria-pressed',String(Boolean(document.fullscreenElement)));
   });
-  const drawingTools=new Set(['SelectObject','Rect','Ellipse','Line','LineArrowEnd','Text','DrawText','Polygon','Polygon_Unfilled','Bezier_Unfilled','Freeline','Connector','BasicShapes.rectangle','BasicShapes.ellipse']);
+  const drawingTools=new Set(['SelectObject','Rect','Ellipse','Line','LineArrowEnd','Text','DrawText','Polygon','Polygon_Unfilled','Bezier_Unfilled','Freeline','Freeline_Unfilled','Connector','BasicShapes.rectangle','BasicShapes.ellipse']);
   const formTools=new Set(['Label','Edit','CheckBox','RadioButton','ListBox','ComboBox','NumericField','CurrencyField',
     'PatternField','FormattedField','DateField','TimeField','Pushbutton','Imagebutton','ImageControl','FileControl','NavigationBar','Grid','GroupBox']);
   const nativeChoices = {
@@ -73,7 +73,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     PresentationCurrentSlide:'play',BringToFront:'up',SendToBack:'down',ObjectAlignLeft:'left',ObjectAlignRight:'right',ShowAnnotations:'chat',
     InsertRowsBefore:'row',InsertColumnsBefore:'column',FormatGroup:'group',SubScript:'subscript',SuperScript:'superscript',
     WrapText:'wrapText',ToggleMergeCells:'mergeCells',SelectObject:'pointer',ConnectorToolbox:'connector',Connector:'connector',
-    TextWrap:'wrapText',JumpToSpecificPage:'jumpToPage',OriginalSize:'originalSize',CalculateHard:'refresh',
+    Freeline_Unfilled:'drawing',TextWrap:'wrapText',JumpToSpecificPage:'jumpToPage',OriginalSize:'originalSize',CalculateHard:'refresh',
     InsertContentControl:'richTextField',InsertPlainTextContentControl:'type',InsertCheckboxContentControl:'checkboxField',
     InsertDropdownContentControl:'dropdownField',InsertComboBoxContentControl:'comboField',InsertDateContentControl:'calendar',
     InsertPictureContentControl:'picture',ContentControlProperties:'sliders',
@@ -83,7 +83,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     swriter:['Bold','Italic','Underline','Strikeout','LeftPara','CenterPara','RightPara','JustifyPara','DefaultBullet','DefaultNumbering','IncrementIndent','DecrementIndent','InsertGraphic','InsertAnnotation'],
     scalc:['Bold','Italic','Underline','AlignLeft','AlignHorizontalCenter','AlignRight','WrapText','ToggleMergeCells','NumberFormatPercent','NumberFormatIncDecimals','NumberFormatDecDecimals','AutoSum','DataSort','DataFilterAutoFilter','InsertRowsBefore','InsertColumnsBefore'],
     simpress:['Cut','Copy','Paste','InsertSlide','DuplicateSlide','DeleteSlide','AssignLayout','Text','InsertGraphic','BasicShapes.rectangle','Bold','Italic','Underline','LeftPara','CenterPara','DefaultBullet','PresentationCurrentSlide'],
-    sdraw:['Cut','Copy','Paste','SelectObject','Line','BasicShapes.rectangle','BasicShapes.ellipse','Text','ConnectorToolbox','Polygon_Unfilled','Bezier_Unfilled','FormatArea','FormatLine','InsertGraphic','DistributeSelection']
+    sdraw:['SelectObject','Freeline_Unfilled','Line','BasicShapes.rectangle','BasicShapes.ellipse','Text','Cut','Copy','Paste','ConnectorToolbox','Polygon_Unfilled','Bezier_Unfilled','FormatArea','FormatLine','InsertGraphic','DistributeSelection']
   };
   let generation = 0;
   let paletteButtons;
@@ -325,6 +325,9 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       ids=ids.filter(id=>id.includes('ContentControl') || id==='.uno:Validation');
     }
     if (title === 'Table') ids = [...new Set(['.uno:InsertTable', '.uno:TableDialog', ...ids])];
+    if (moduleName === 'sdraw' && title === 'Draw') {
+      ids = [...new Set(['.uno:SelectObject','.uno:Freeline_Unfilled',...ids])];
+    }
     if (title === 'Insert') {
       for (const [mode,label] of [['symbol','Symbol'],['equation','Equation']]) {
         const tool = document.createElement('button');
@@ -355,16 +358,16 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       controls.append(effects);
     }
     if (moduleName === 'scalc' && title === 'Formulas') {
-      const lookup = document.createElement('button');
-      lookup.type = 'button';
-      lookup.append(parent.outlineIcon('find'),'XLOOKUP');
-      lookup.setAttribute('aria-haspopup','dialog');
-      lookup.onclick = () => updateNavigation?.({kind:'insert-lookup'});
+      const library = document.createElement('button');
+      library.type = 'button';
+      library.append(parent.outlineIcon('find'),'Function library');
+      library.setAttribute('aria-haspopup','dialog');
+      library.onclick = () => updateNavigation?.({kind:'browse-functions'});
       const check = document.createElement('button');
       check.type = 'button';
       check.textContent = 'Check formulas';
       check.onclick = () => { showFormulaReport(); port.postMessage({ kind: 'check-formulas' }); };
-      controls.append(lookup,check);
+      controls.append(library,check);
     }
     if (title==='View') {
       const zoom=document.createElement('select');
@@ -387,7 +390,9 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       controls.append(animated,notes);
     }
     ids.forEach((command, index) => {
-      const [label, png, id] = commands[command];
+      const [nativeLabel, png, id] = commands[command];
+      const pencil = moduleName === 'sdraw' && id === '.uno:Freeline_Unfilled';
+      const label = pencil ? 'Pencil' : nativeLabel;
       if (buttons.has(id)) return;
       if (nativeChoices[id]) {
         const picker = document.createElement('select');
@@ -448,7 +453,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       button.dataset.command = id;
       button.title = id === '.uno:TableDialog' ? 'Table properties, borders, and shading' : label;
       button.setAttribute('aria-label', label);
-      if(title==='Home' && index===2) controls.append(separator(),
+      if(title==='Home' && (moduleName==='sdraw' ? id==='.uno:Text' : index===2)) controls.append(separator(),
         formatPicker('Font family',fonts,
           font=>port.postMessage({kind:'font-format',font})),
         formatPicker('Font size',[8,9,10,11,12,14,16,18,20,24,28,32,36,48,60,72,96],size=>port.postMessage({kind:'font-format',size:Number(size)})),separator());
@@ -460,7 +465,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
         icon.alt = '';
         button.append(icon);
       }
-      if ((!glyph && !png) || (ids.length < 5 && title!=='Home')) button.append(label);
+      if (pencil || (!glyph && !png) || (ids.length < 5 && title!=='Home')) button.append(label);
       if (commandGroups[command] || id === '.uno:InsertTable') button.setAttribute('aria-haspopup','dialog');
       button.addEventListener('click', async () => {
         if(moduleName==='sdraw' && (id==='.uno:InsertLayer' || id==='.uno:ModifyLayer')){

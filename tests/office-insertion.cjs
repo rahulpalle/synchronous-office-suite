@@ -127,7 +127,7 @@ async function run() {
           await page.keyboard.press('Escape');
         }
         await page.getByRole('button',{name:'Save',exact:true}).click();
-        await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+        await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
         const saved = await page.evaluate(async()=>{
           const record=files.filter(f=>f.officeBlob).sort((a,b)=>b.officeSavedAt-a.officeSavedAt)[0];
           return {name:record.name,bytes:Array.from(new Uint8Array(await (await savedOfficeBlob(record)).arrayBuffer()))};

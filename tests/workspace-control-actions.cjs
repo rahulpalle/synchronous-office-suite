@@ -50,6 +50,16 @@ async function catalog(page) {
   console.log('Verified each of '+apps.length+' catalog icons, destinations, add/remove actions, filters and both sort orders.');
 }
 
+async function checkTextClipboard(page,input){
+  const original=await input.inputValue();
+  await input.press('ControlOrMeta+a');await input.press('ControlOrMeta+c');
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),original);
+  await input.press('ControlOrMeta+x');assert.equal(await input.inputValue(),'');
+  await input.press('ControlOrMeta+v');assert.equal(await input.inputValue(),original);
+  await input.press('ControlOrMeta+z');assert.equal(await input.inputValue(),'');
+  await input.press('ControlOrMeta+Shift+z');assert.equal(await input.inputValue(),original);
+}
+
 async function controls(page){
   const nav=name=>button(page.locator('#nav'),name).click(),editor=page.locator('#editor');
   const tool=name=>button(editor,name).click();
@@ -60,6 +70,8 @@ async function controls(page){
   await page.locator('.notes-grid.list').waitFor();
   await toolOutside('Team sync notes');
   const text=editor.getByLabel('Content',{exact:true});await text.fill('Plan ');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
+  await checkTextClipboard(page,text);
   await tool('Bullet');await tool('Date');
   assert.match(await text.inputValue(),/Plan • \S/);
   await tool('Checklist item');await editor.getByLabel('List item',{exact:true}).fill('Review');
@@ -70,6 +82,7 @@ async function controls(page){
   await page.getByLabel('File name',{exact:true}).fill('Questions');
   const questions=editor.getByLabel('Question',{exact:true});
   await questions.first().fill('Alpha');await tool('Add question');await questions.nth(1).fill('Beta');
+  await checkTextClipboard(page,questions.nth(1));
   const card=editor.locator('.form-question');
   await button(card.nth(1),'Duplicate question').click();await questions.nth(2).fill('Gamma');
   await button(card.nth(2),'Move question up').click();await button(card.first(),'Move question down').click();
@@ -90,6 +103,17 @@ async function lightweightEditors(page){
   }
   await open('Docs','Operating plan');
   const body=editor.getByRole('textbox',{name:'Document content'});
+  await page.evaluate(()=>navigator.clipboard.write([new ClipboardItem({
+    'text/html':new Blob(['<b>Formatted paste</b>'],{type:'text/html'}),
+    'text/plain':new Blob(['Plain paste'],{type:'text/plain'})
+  })]));
+  await body.press('ControlOrMeta+a');await body.press('ControlOrMeta+v');
+  assert.equal(await body.innerText(),'Formatted paste');
+  assert.equal(await body.locator('b,strong').textContent(),'Formatted paste');
+  await body.press('ControlOrMeta+z');
+  await body.press('ControlOrMeta+a');await body.press('ControlOrMeta+Shift+v');
+  await page.waitForFunction(()=>document.querySelector('.document-page').innerText==='Plain paste');
+  assert.equal(await body.innerText(),'Plain paste');assert.equal(await body.locator('b,strong').count(),0);
   await body.fill('Review formatting');
   await body.selectText();await body.dispatchEvent('mouseup');
   const active=command=>body.evaluate((_,name)=>document.queryCommandState(name),command);
@@ -107,6 +131,30 @@ async function lightweightEditors(page){
   await open('Sheets','Weekly metrics');
   await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
   const cells=editor.getByRole('table',{name:'Worksheet cells'});
+  const cell=address=>cells.getByLabel(address,{exact:true});
+  const location=editor.getByLabel('Cell or range',{exact:true});
+  const range=async address=>{await location.fill(address);await location.press('Enter');};
+  await cell('H1').fill('42');await cell('I1').fill('=H1+1');await cell('J1').fill('=$I$1+1');await cell('J1').press('Enter');
+  await range('H1:I1');await page.keyboard.press('ControlOrMeta+b');await page.keyboard.press('ControlOrMeta+c');
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'42\t43');
+  await cell('H2').click();await cell('H2').press('ControlOrMeta+v');
+  assert.equal(await cell('I2').inputValue(),'43');
+  await cell('I2').click();assert.equal(await editor.getByLabel('Formula bar',{exact:true}).inputValue(),'=H2+1');
+  await range('H1:I1');await page.keyboard.press('ControlOrMeta+x');
+  assert.equal(await cell('H1').inputValue(),'');assert.equal(await cell('I1').inputValue(),'');
+  await page.keyboard.press('ControlOrMeta+z');assert.equal(await cell('I1').inputValue(),'43');
+  await page.keyboard.press('Control+y');assert.equal(await cell('I1').inputValue(),'');
+  await cell('H3').click();await cell('H3').press('ControlOrMeta+v');
+  await cell('I3').click();assert.equal(await editor.getByLabel('Formula bar',{exact:true}).inputValue(),'=H3+1');
+  assert.equal(await cell('J1').inputValue(),'44');
+  await cell('J1').click();assert.equal(await editor.getByLabel('Formula bar',{exact:true}).inputValue(),'=$I$3+1');
+  await cell('I4').click();await cell('I4').press('ControlOrMeta+d');
+  assert.equal(await editor.getByLabel('Formula bar',{exact:true}).inputValue(),'=H4+1');
+  assert.equal(await cell('I3').evaluate(el=>el.style.fontWeight),'bold');
+  await cell('I3').press('ControlOrMeta+a');assert.equal(await location.inputValue(),'A1:R42');
+  await cell('I3').click();await cell('I3').press('ControlOrMeta+f');
+  const find=editor.getByRole('searchbox',{name:'Find in worksheet'});await find.fill('Metric');await find.press('Enter');
+  assert.equal(await location.inputValue(),'A1');await button(editor,'Home').click();
   await cells.getByLabel('A1',{exact:true}).click();
   await button(editor,'Copy values').click();
   await page.waitForFunction(async()=>await navigator.clipboard.readText()==='Metric');
@@ -118,7 +166,11 @@ async function lightweightEditors(page){
   await lookup.press('Enter');
   assert.equal(await lookup.inputValue(),'45100');
   await cells.getByLabel('F1',{exact:true}).click();await button(editor,'Formulas').click();
-  await button(editor,'XLOOKUP').click();
+  await button(editor,'Function library').click();
+  const library=page.getByRole('dialog',{name:'Function library'});
+  assert.equal(await library.getByRole('option').count(),7);
+  await library.getByRole('searchbox').fill('xlookup');
+  await button(library,'Insert function').click();
   const builder=page.getByRole('dialog',{name:'Insert XLOOKUP'});
   await builder.getByLabel('Lookup value or cell').fill('Orders');
   await builder.getByLabel('Lookup range').fill('A2:A4');await builder.getByLabel('Return range').fill('C2:C4');
@@ -141,6 +193,7 @@ async function lightweightEditors(page){
   assert.equal(await cells.getByLabel('A1',{exact:true}).inputValue(),'Metric');
   await button(page,'Back to files').click();
   await open('Slides','Weekly review');
+  await checkTextClipboard(page,editor.getByLabel('Slide title',{exact:true}));
   const font=editor.getByRole('combobox',{name:'Slide font'});
   const bold=button(editor,'Bold slide text');
   const thumbnails=editor.locator('.slide-thumbnail');
@@ -170,12 +223,20 @@ async function lightweightEditors(page){
     assert.equal(count,pointCount,tool+' stroke geometry');
   }
   await button(editor,'Undo drawing').click();assert.equal(await drawing.locator('polyline').count(),initialCount+3);
+  const surface=editor.getByRole('group',{name:'Drawing canvas'});
+  await surface.press('Meta+Shift+z');assert.equal(await drawing.locator('polyline').count(),initialCount+4);
+  await surface.press('Control+z');assert.equal(await drawing.locator('polyline').count(),initialCount+3);
   await button(editor,'Redo drawing').click();await button(page,'Save').click();await button(page,'Back to files').click();
   await open('Drawings','Workflow map');assert.equal(await drawing.locator('polyline').count(),initialCount+4);
   await button(page,'Back to files').click();
   console.log('Lightweight Drawings verified four stroke tools, Undo, Redo and saved strokes after reopening.');
   await page.getByRole('link',{name:'Synchronous',exact:true}).click();
   assert.equal(await page.locator('#crumb').textContent(),'Home');
+  await page.locator('#assistant').click();
+  const prompt=page.locator('#assistant-prompt');
+  await prompt.fill('Draft for editing');
+  await checkTextClipboard(page,prompt);
+  console.log('Notes, Forms, slide titles and the Scout composer passed native text clipboard and history checks.');
   console.log('Lightweight Docs applied and cleared four text formats, reversed and repeated the edit. Sheets copied and pasted through the browser clipboard and retained the new cell after reopening.');
 }
 (async()=>{

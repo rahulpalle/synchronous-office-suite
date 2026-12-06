@@ -111,6 +111,9 @@ function buildNoteEditor(file, surface) {
   tools.append(ribbonGroup('Insert',ribbonTool('Link workspace file','link',chooseLink,true), ribbonTool('Checklist item', 'form', () => addItem({ text:'' }, true), true),
     ribbonTool('Bullet', 'bullets', () => insertText(input, '• ')), ribbonTool('Date', 'calendar', () => insertText(input, new Date().toLocaleDateString()))),
     ribbonGroup('Appearance', color));
+  if(file.meetingArchiveKey)tools.append(ribbonGroup('Meeting',ribbonTool('Download meeting archive','export',async()=>{
+    try{await downloadMeetingArchive(file);}catch(error){workspaceAlert(error.message);}
+  },true)));
   surface.append(tools, canvas);
   return { content: () => input.value, metadata: () => ({ ...file.note, color: color.value, sketch:readSketch(),fileIds:[...links],
     labels: [...new Set(label.value.split(',').map(s => s.trim()).filter(Boolean))],

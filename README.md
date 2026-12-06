@@ -25,6 +25,20 @@ SYNCHRONOUS_PORT=8083 npm start
 
 Local workspace files and history are tied to the browser profile and address, including the port. Use **Workspace settings → Download backup** before clearing browser data or moving to another profile, computer, or address.
 
+## Use the sidebar assistant
+
+Open the assistant in the upper right. Choose a folder or project in the workspace selector, or attach a file with **+**. Each completed action includes a link to its result. Built-in commands work without an API key.
+
+- `Create a project called Launch with tasks Review budget, Schedule kickoff and Send invitations`
+- `Add task "Approve budget" to "Launch" assigned to "Mina" due 2026-12-15`
+- `Create note "Decisions": "Review the timeline", then move "Decisions" to "Launch"`
+- `Schedule a meeting "Design review" tomorrow at 2 pm to 3 pm`
+- `Turn this sheet into a presentation with charts`
+
+Scheduling adds a workspace calendar entry. An email request creates an editable draft. Open **+ → Task examples** for more commands.
+
+In **Settings → Assistant**, choose the model, set the default for workspace context, and enable or disable changes. A connected model can read files in the selected scope, draft content, and run workspace actions. Connecting a personal OpenAI model tests tool calling before saving the connection. **Settings → Connections** manages Google and Microsoft integrations. Signed-in users can change their password under **General**.
+
 ## Run tests
 
 From the repository root, install Playwright's Chromium browser and run the suite.

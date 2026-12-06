@@ -20,6 +20,17 @@ dialog.workspace-dialog::backdrop{background:#0009}
 .lookup-dialog label{display:block;margin-top:9px}
 .lookup-dialog input,.lookup-dialog select{box-sizing:border-box;display:block;width:100%;margin-top:3px;border:1px solid var(--dialog-edge);border-radius:5px;background:#111;color:var(--dialog-ink);padding:7px 9px;font:inherit}
 .lookup-dialog [role=status]:not(:empty){margin-top:10px}
+.workspace-dialog.function-library{width:min(420px,calc(100% - 24px));box-sizing:border-box;max-height:calc(100dvh - 24px);overflow:auto}
+.function-library h2{margin:0 0 12px;font-size:17px}
+.function-library input,.function-library select{box-sizing:border-box;width:100%;font:inherit;background:#101010;color:var(--dialog-ink);border:1px solid #383838;border-radius:6px}
+.function-library input{margin:0;padding:8px 10px}
+.function-library :focus-visible{outline:1px solid #888;outline-offset:1px}
+.function-library .function-count{margin:10px 0 5px;color:#aaa;font-size:12px}
+.function-library select{display:block;padding:3px;height:min(210px,32dvh)}
+.function-library option{padding:4px 7px;border-radius:3px}
+.function-library option:checked{background:#38383b;color:#fff}
+.function-library .function-description{margin-top:10px;min-height:2.9em;color:#c4c4c4}
+.function-library button:disabled{opacity:.45}
 
 #sheet-equation h2{font-size:18px;margin:0 0 14px}
 #sheet-equation .math-templates{justify-content:flex-start;flex-wrap:wrap;margin:10px 0}

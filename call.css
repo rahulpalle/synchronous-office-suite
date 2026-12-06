@@ -13,6 +13,16 @@ button,summary {cursor:pointer}button:hover {background:#232323}button:focus-vis
 .tile video {width:100%;height:100%;position:absolute;inset:0;object-fit:contain;z-index:1}.tile video:not(.on){opacity:0}
 .initial {display:grid;place-items:center;border-radius:50%;background:#343434;font-size:clamp(18px,3vw,40px);width:2.6em;height:2.6em}
 .badge {position:absolute;z-index:2;bottom:8px;left:8px;background:#0e0e0ed9;border-radius:6px;padding:3px 8px}
+.tile-indicators{position:absolute;z-index:2;inset:8px 8px auto auto;display:flex;align-items:center;gap:5px}
+.tile-indicators span{display:grid;place-items:center;width:29px;height:29px;border-radius:7px;background:#141414e8;color:#f4f4f5}
+.tile-indicators svg{width:17px;height:17px}
+.tile-indicators [data-indicator=hand]{width:38px;height:38px;background:#3b2b11;color:#ffce73;order:-1}
+.tile-indicators [data-indicator=hand] svg{width:23px;height:23px}
+@media(prefers-reduced-motion:no-preference){
+  .tile-indicators [data-indicator=hand]:not([hidden]){animation:raise-hand 170ms ease-out}
+  @keyframes raise-hand{from{opacity:0;transform:translateY(8px)}}
+}
+#media-controls button[aria-pressed=true] .device-slash{display:none}
 aside {width:min(300px,40%);border-left:1px solid #292929;padding:12px;overflow-wrap:anywhere}#messages {padding-left:1.2em;max-height:50vh;overflow:auto}
 footer {justify-content:center}footer button {height:42px;min-width:44px;display:inline-grid;place-items:center}svg {width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #devices label {display:inline-grid;margin:.6rem}#status {min-height:1.4em;color:#aaa;margin:0}[hidden]{display:none!important}
@@ -20,3 +30,31 @@ footer {justify-content:center}footer button {height:42px;min-width:44px;display
 #record-indicator{background:#74393d;color:#fff;border-radius:14px;padding:3px 10px;font-size:.8rem}
 #people li button{margin-left:6px;font-size:.76rem;padding:2px 6px}
 #downloads {display:flex;justify-content:center;gap:8px}#downloads:empty{display:none}#downloads a{color:#eee;text-decoration:underline}
+.meeting-video{display:flex;flex:1;flex-direction:column;min-width:0;justify-content:center}
+.room-indicators,#downloads,.meeting-panel-heading,.meeting-panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.meeting-panel-heading{justify-content:space-between;margin-bottom:10px}
+.meeting-panel-heading button{border:0;background:transparent;font-size:1.3rem;line-height:1}
+.meeting-log{list-style:none;max-height:46dvh;overflow:auto;padding:0;scrollbar-width:thin}
+.meeting-log li{padding:7px 0;border-bottom:1px solid #262626;white-space:pre-wrap}
+.meeting-log strong,.meeting-log time{display:inline-block;margin-inline-end:8px;font-size:.8rem}
+.meeting-log time,.meeting-hint{color:#aaa;font-size:.82rem}
+.meeting-check{display:flex;align-items:center;gap:4px}
+#message,#notes-text{width:100%;min-width:0}
+#write,#notes-form{display:grid;gap:8px}
+#write button,#notes-form button{justify-self:start}
+#notes-text{font:inherit;color:inherit;background:#141414;border:1px solid #414141;border-radius:8px;padding:8px;resize:vertical}
+#notes-latest{white-space:pre-wrap;max-height:35dvh;overflow:auto}
+#asset-upload{display:grid;gap:8px}
+#asset-upload input{width:100%;min-width:0}
+#asset-upload button{justify-self:start}
+#asset-upload p{margin:0}
+#asset-list{list-style:none;padding:0;max-height:44dvh;overflow:auto}
+#asset-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:9px 0;border-bottom:1px solid #262626}
+#asset-list small{grid-area:2/1;color:#aaa}
+#asset-list button{grid-area:1/2/span 2;align-self:center}
+#live-caption{align-self:center;max-width:min(85%,720px);padding:8px 14px;margin:8px 0 0;border-radius:8px;background:#191919;text-align:center}
+#transcript-indicator{color:#ddd;background:#272727;border-radius:14px;padding:3px 10px;font-size:.8rem}
+#chat-button[data-unread]::after{content:"";position:absolute;inset:5px 5px auto auto;width:7px;height:7px;border-radius:50%;background:#a5caff}
+#chat-button{position:relative}
+#downloads:not(:has(> :not([hidden]))){display:none}
+button:disabled{opacity:.55;cursor:default}

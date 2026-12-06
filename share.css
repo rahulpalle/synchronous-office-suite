@@ -4,3 +4,23 @@
 .note-autosave{display:inline-flex;align-items:center;gap:.5rem;font-size:.875rem;cursor:pointer}
 .note-autosave input{appearance:none;width:26px;height:15px;margin:0;border:1px solid #777;border-radius:10px;background:radial-gradient(circle at 6px center,#aaa 4px,transparent 4.5px) #141414;cursor:pointer}
 .note-autosave input:checked{border-color:#c4c4c4;background:radial-gradient(circle at 18px center,#101010 4px,transparent 4.5px) #d5d5d5}
+
+.form-navigation{display:flex;align-items:center;gap:8px;margin:12px 0}.form-navigation strong{margin-right:auto;font-size:13px;color:#bbb}.form-navigation[hidden],.response-question[hidden]{display:none}
+
+.shared-report-cards{display:grid;gap:12px;margin-top:14px}
+.shared-report-cards article{background:#080808;border:1px solid #303030;border-radius:8px;padding:14px;min-width:0}
+.shared-report-cards h2{font-size:16px;margin:0 0 10px}.shared-report-cards strong{font-size:28px}
+.shared-report-cards details{overflow:auto;font-size:13px;margin-top:8px}
+.shared-report-cards table{width:100%;border-collapse:collapse}.shared-report-cards td,.shared-report-cards th{text-align:left;padding:5px;border-bottom:1px solid #292929}
+.shared-report-cards td button{font:inherit;padding:2px 4px;background:transparent;text-decoration:underline}.shared-plot{height:240px}
+nav[aria-label="Report pages"]{display:flex;gap:6px;flex-wrap:wrap}
+nav[aria-label="Report pages"] button[aria-pressed=true]{background:#393939;color:#fff}
+
+.form-grid-scroll{max-width:100%;overflow-x:auto;margin-block:8px}
+.form-grid-scroll table{border-collapse:collapse;width:100%;font-size:14px}
+.form-grid-scroll th,.form-grid-scroll td{padding:6px 10px;border-bottom:1px solid #303030;text-align:center}
+.form-grid-scroll th[scope=row]{text-align:left;font-weight:500}
+.form-grid-scroll input:is([type=radio],[type=checkbox]){display:inline-block;width:auto;margin:0;accent-color:#ddd}
+.form-scale{display:flex;flex-wrap:wrap;gap:8px;margin-block:8px}
+.form-scale label{display:flex;align-items:center;gap:5px}
+#file-loading{color:#aaa;text-align:center;font-size:14px}

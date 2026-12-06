@@ -1,8 +1,3 @@
-.sidebar .assistant-history{display:grid;gap:1px;margin:1px 0 6px calc(var(--sidebar-inset) + var(--sidebar-icon-size) / 2);padding-left:10px;border-left:1px solid #333;max-height:210px;overflow-y:auto;scrollbar-width:thin}
-.sidebar .assistant-history button{display:block;min-height:26px;padding:4px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
-.sidebar .assistant-history button[aria-current=true]{color:#fff;background:#202020}
-.sidebar-collapsed .assistant-history{display:none}
-#assistant-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .report-editor{max-width:none;min-width:0;padding:0;background:#000}
 .report-ribbon{align-items:center;min-height:44px;padding:5px 12px}
 .report-tools,.report-mini-actions,.report-slicer,.report-data-footer,.report-page-tabs,.report-meta{display:flex;align-items:center;gap:6px}
@@ -42,9 +37,13 @@
 #editor-body .report-inspector :is(select,input){width:100%;min-width:0}
 .report-mini-actions{flex-wrap:wrap;border-bottom:1px solid #292929;padding:2px 0 12px;margin:0 0 14px}
 .report-mini-actions button{background:transparent;border:0}
-.report-fields{display:grid;gap:3px}
-.report-field-tag{display:flex;align-items:center;gap:9px;overflow-wrap:anywhere;cursor:grab;font-size:13px}
+.report-fields{display:grid;gap:3px;max-height:145px;overflow:auto;scrollbar-width:thin;margin-bottom:12px;padding:5px;background:#141414;border-radius:7px}
+.report-field-tag{display:flex;align-items:center;gap:9px;overflow-wrap:anywhere;cursor:grab;font-size:13px;padding:3px 4px;border-radius:4px}
+.report-field-tag:hover{background:#242424}
 .report-field-tag b{font-size:11px;color:#a6a6a6;text-align:center;width:23px;flex:none}
+.report-card header[draggable]{cursor:grab}
+#editor-body .report-inspector .report-field-shelf{padding:6px 8px;border:1px dashed #464646;border-radius:7px;background:#121212}
+#editor-body .report-inspector .report-field-shelf.report-drop-target,.report-card.report-drop-target{outline:2px solid #8ab4ff;outline-offset:-2px;background:#192436}
 .report-start{min-height:330px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px}
 .report-start>svg{width:30px;height:30px;margin-bottom:4px}
 .report-start h2,.report-start p{margin:0}
@@ -68,6 +67,8 @@
 .report-dialog h3{margin:20px 0 8px}
 .report-dialog label{display:grid;gap:4px;margin-bottom:12px;color:#bbb;font-size:13px}
 .report-dialog :is(input,select){width:100%;min-width:0}
+.report-dialog>button+button{margin-inline-start:8px}
+.report-feed-form button{margin-bottom:8px}
 .report-source-fields{display:grid;gap:8px}
 .report-status{margin:8px 0 0;color:#ccc;font-size:13px}
 .report-dialog header button{border:0;background:none}

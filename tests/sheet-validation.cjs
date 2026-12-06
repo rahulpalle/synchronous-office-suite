@@ -18,7 +18,7 @@ async function check(page){
   const fill=(name,value)=>dialog.getByLabel(name,{exact:true}).fill(value);
   async function savedRule(){
     await btn(page,'Save').click();
-    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
     return page.evaluate(async()=>{
       const pkg=await readOfficeArchive(await savedOfficeBlob(files.find(f=>f.name==='Weekly metrics')));
       const text=await(await pkg.read('xl/worksheets/sheet1.xml',4000000)).text();

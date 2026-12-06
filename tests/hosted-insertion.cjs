@@ -76,6 +76,8 @@ async function verifyHostedInsertion(page) {
         const id=(await (await betaRequest('/beta/office/open',{method:'POST',body:JSON.stringify({local:file.id})})).json()).id;
         const zip=await readOfficeArchive(await (await betaRequest('/beta/office/'+id+'/file')).blob());
         const xml=new DOMParser().parseFromString(await (await zip.read(part,4000000)).text(),'application/xml');
+        if(part==='word/document.xml' && !xml.documentElement.textContent.includes('List objectives'))
+          throw Error('Inserting the table removed the original paragraph.');
         return [...xml.getElementsByTagNameNS('*',tableName)].map(table=>
           [...table.getElementsByTagNameNS('*',rowName)].map(row=>row.getElementsByTagNameNS('*',cellName).length));
       },{part,tableName,rowName,cellName});

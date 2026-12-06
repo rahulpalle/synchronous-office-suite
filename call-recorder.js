@@ -49,12 +49,13 @@ async function captureMeeting(tiles,audioTracks,onStop) {
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => {
       cleanup();
-      if (chunks.length) {
-        const url = URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
+      const blob=chunks.length?new Blob(chunks,{type:recorder.mimeType}):null;
+      if (blob) {
+        const url = URL.createObjectURL(blob);
         const a = document.createElement('a'); a.href=url; a.download='Meeting ' + new Date().toISOString().replace(/[:.]/g,'-') +
           (recorder.mimeType.includes('mp4') ? '.mp4' : '.webm');a.textContent = 'Download recording'; document.getElementById('downloads').append(a);
       }
-      onStop(chunks.length > 0);
+      onStop(blob);
     };
     recorder.start(1000);paint();
     return recorder;

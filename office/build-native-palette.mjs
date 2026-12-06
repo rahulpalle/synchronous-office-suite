@@ -4,6 +4,7 @@
 // binds these role offsets to this exact function in the pinned distribution.
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
+import { includeCalcAddins } from './build-calc-addins.mjs';
 
 export function buildNativePalette(source) {
   const wasm = brotliDecompressSync(source);
@@ -80,5 +81,5 @@ export function buildNativePalette(source) {
       comments.writeUInt32LE(0xcacaca, 96 + author * 4);
     }
   }
-  return brotliCompressSync(wasm, {params:{[constants.BROTLI_PARAM_QUALITY]:5}});
+  return brotliCompressSync(includeCalcAddins(wasm), {params:{[constants.BROTLI_PARAM_QUALITY]:5}});
 }

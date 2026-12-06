@@ -51,11 +51,11 @@ async function check(page,url) {
   async function savedCells(){
     const save=page.getByRole('button',{name:'Save',exact:true});
     await save.click();
-    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
     return page.evaluate(async title=>{
       const zip=await readOfficeArchive(await savedOfficeBlob(files.find(f=>f.name===title)));
       const doc=new DOMParser().parseFromString(await (await zip.read('xl/worksheets/sheet1.xml',4000000)).text(),'application/xml');
-      return Object.fromEntries(Array.from({length:14},(_,i)=>'M'+(4+i)).map(ref=>{
+      return Object.fromEntries(Array.from({length:15},(_,i)=>'M'+(3+i)).map(ref=>{
         const c=doc.querySelector('c[r="'+ref+'"]');
         return [ref,[c?.querySelector('f')?.textContent,c?.querySelector('v')?.textContent]];
       }));
@@ -66,10 +66,26 @@ async function check(page,url) {
   for(const [a,expr] of cases)await enter(a,expr);
   await select('M6');await frame.locator('#qtcanvas').focus();
   await page.keyboard.type('=XLOOKUP("Orders",A2:A4,C2:C4)',{delay:12});await page.keyboard.press('Enter');
-  await select('M17');await frame.getByRole('tab',{name:'Formulas',exact:true}).click();
-  const lookup=frame.getByRole('button',{name:'XLOOKUP',exact:true}),dialog=page.getByRole('dialog',{name:'Insert XLOOKUP'});
-  await lookup.click();await dialog.getByRole('button',{name:'Cancel'}).click();
-  await lookup.click();
+  await select('M3');await frame.getByRole('tab',{name:'Formulas',exact:true}).click();
+  const library=frame.getByRole('button',{name:'Function library',exact:true});
+  const picker=frame.getByRole('dialog',{name:'Function library'});
+  const search=picker.getByRole('searchbox'),list=picker.getByRole('listbox'),insert=picker.getByRole('button',{name:'Insert function'});
+  await library.click();await picker.waitFor();
+  assert.ok(await list.getByRole('option').count()>=508);
+  await search.fill('no_such_function');assert.equal(await insert.isEnabled(),false);
+  await search.fill('round');assert.equal(await list.inputValue(),'ROUND');
+  await picker.locator('.function-description').filter({hasText:/round/i}).waitFor();
+  await search.press('Enter');
+  await page.waitForFunction(()=>document.querySelector('.office-frame').contentDocument.activeElement.value==='=ROUND()');
+  await page.keyboard.type('1.236,2');await input.press('Enter');
+  await select('M17');
+  const lookup=async()=>{
+    await frame.getByRole('button',{name:'Browse functions'}).click();
+    await search.fill('xlookup');await insert.click();
+  };
+  const dialog=page.getByRole('dialog',{name:'Insert XLOOKUP'});
+  await lookup();await dialog.getByRole('button',{name:'Cancel'}).click();
+  await lookup();
   await dialog.getByLabel('Lookup value or cell').fill('R*');
   await dialog.getByLabel('Lookup range').fill('A2:A4');await dialog.getByLabel('Return range').fill('C2:C3');
   await dialog.getByRole('button',{name:'Insert',exact:true}).click();
@@ -78,6 +94,7 @@ async function check(page,url) {
   await dialog.getByLabel('Match',{exact:true}).selectOption('2');await dialog.getByLabel('Search order').selectOption('-1');
   await dialog.getByRole('button',{name:'Insert',exact:true}).click();await dialog.waitFor({state:'hidden'});
   let cells=await savedCells();
+  assert.deepEqual(cells.M3,['ROUND(1.236,2)','1.24']);
   assert.deepEqual(cells.M4,['_xlfn.'+formula.slice(1),'45100']);
   assert.deepEqual(cells.M5,['_xlfn.'+missing.slice(1),'#N/A']);
   assert.deepEqual(cells.M6,['_xlfn.XLOOKUP("Orders",A2:A4,C2:C4)','349']);

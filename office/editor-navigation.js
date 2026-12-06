@@ -5,10 +5,33 @@ function mountEditorNavigation(moduleName,port) {
   const strip=doc('sheet-strip'),rail=doc('page-strip'),fx=doc('formula-strip');
   address.disabled=formula.disabled=true;
   fx.hidden=strip.hidden=!sheet;rail.hidden=!pages;
+  function showFormulaBar(){
+    fx.hidden=false;
+    document.querySelector('#commands [aria-controls="formula-strip"]')?.setAttribute('aria-pressed','true');
+  }
   let state,timer,feedbackTimer,revision=0,renderedRevision=-1;
   let addressSequence=0,pendingAddress;
   const previewURLs=new Map();
   const showLayer=moduleName==='sdraw' && mountDrawingLayerDialog(port,message=>handle({kind:'view-feedback',message}));
+  if(moduleName==='simpress')rail.addEventListener('keydown',event=>{
+    const thumbnail=event.target.closest('button[data-page]');
+    if(!thumbnail || event.isComposing)return;
+    const index=Number(thumbnail.dataset.page);
+    if(!event.metaKey && !event.ctrlKey && !event.altKey && ['ArrowUp','ArrowDown','Home','End'].includes(event.key)){
+      const next=event.key==='Home'?0:event.key==='End'?rail.childElementCount-1:
+        index+(event.key==='ArrowUp'?-1:1);
+      const target=rail.children[Math.max(0,Math.min(rail.childElementCount-1,next))];
+      event.preventDefault();target.focus();target.click();
+      return;
+    }
+    if(event.ctrlKey===event.metaKey || event.altKey)return;
+    const key=event.key.toLowerCase();
+    const action=!event.shiftKey && {c:'copy-slide',v:'paste-slide'}[key];
+    const history=key==='z'?(event.shiftKey?'Redo':'Undo'):!event.shiftKey && key==='y'?'Redo':'';
+    if(!action && !history)return;
+    event.preventDefault();
+    port.postMessage(action?{kind:action,index}:{kind:'edit-shortcut',command:history,focusSlide:true});
+  });
   function request() {
     if (timer!==undefined) return;
     timer=setTimeout(()=>{
@@ -23,6 +46,7 @@ function mountEditorNavigation(moduleName,port) {
     port.postMessage({kind:'select-cell',address:address.value.trim(),addressRequest:pendingAddress});canvas.focus();
   }
   let editedFormula=false,editTarget,pick,previousRef,returnToCell=false,pickSequence=0;
+  let editFromGrid=false;
   formula.onfocus=()=>{if(!editedFormula)editTarget=state;};
   formula.oninput=()=>{
     if(!editedFormula) notify({kind:'formula-edit',active:true});
@@ -74,12 +98,18 @@ function mountEditorNavigation(moduleName,port) {
       if(input===formula && (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s'){
         e.preventDefault();commitFormula();canvas.focus();notify({kind:'save-request'});return;
       }
-      if (e.key!=='Enter')return;
+      if (input===formula && editFromGrid && (e.key==='Enter' || e.key==='Tab') && !e.isComposing) {
+        e.preventDefault();commitFormula();canvas.focus();
+        const command=e.key==='Tab' ? (e.shiftKey?'GoLeft':'GoRight') : (e.shiftKey?'GoUp':'GoDown');
+        port.postMessage({kind:'edit-shortcut',command});
+        return;
+      }
+      if (e.key!=='Enter' || e.isComposing)return;
       e.preventDefault();
       if (input===address) selectCell(); else {commitFormula();canvas.focus();}
     };
   }
-  formula.onblur=()=>{if(!pick)commitFormula();};
+  formula.onblur=()=>{if(!pick){editFromGrid=false;commitFormula();}};
   const sheetTabs=document.createElement('div');
   async function renameWorksheet(name){
     if(!state?.canAddSheet || !name)return;
@@ -88,17 +118,53 @@ function mountEditorNavigation(moduleName,port) {
     if(value!==null && value!==name)port.postMessage({kind:'rename-sheet',sheet:name,name:value});
     canvas.focus();
   }
-  async function insertLookup(){
-    if(!state?.address || pendingAddress)return;
-    const {sheet,address}=state;
-    commitFormula();await finishCellEdit();
-    const value=await parent.chooseLookupFormula();
-    if(value!==null)port.postMessage({kind:'cell-entry',sheet,address,value});
-    canvas.focus();
+  function readFunctions(name){
+    return new Promise((resolve,reject)=>{
+      const receive=({data})=>{
+        if(data.kind!=='sheet-functions' || data.name!==name)return;
+        port.removeEventListener('message',receive);
+        if(data.error)reject(Error(data.error));
+        else resolve(data.result);
+      };
+      port.addEventListener('message',receive);
+      port.postMessage({kind:'sheet-functions',name});
+    });
+  }
+  let functionNames, libraryOpen=false;
+  async function openFunctions(){
+    if(!state?.address || pendingAddress || libraryOpen)return;
+    libraryOpen=true;
+    const target=state;
+    try{
+      commitFormula();await finishCellEdit();
+      functionNames ??= await readFunctions();
+      const name=await chooseSheetFunction(functionNames,readFunctions,{
+        DDE:'Requires a desktop application that supplies DDE data.',
+        WEBSERVICE:'This editor cannot retrieve live web data with WEBSERVICE.',
+        ODDFPRICE:'Odd first coupon pricing is unavailable in this editor.',
+        ODDFYIELD:'Odd first coupon yield is unavailable in this editor.'
+      });
+      if(!name){canvas.focus();return;}
+      if(name==='XLOOKUP'){
+        const value=await parent.chooseLookupFormula();
+        if(value!==null)port.postMessage({kind:'cell-entry',sheet:target.sheet,address:target.address,value});
+        canvas.focus();
+        return;
+      }
+      showFormulaBar();
+      formula.focus();
+      editTarget=target;
+      formula.value='='+name+'()';
+      formula.setSelectionRange(formula.value.length-1,formula.value.length-1);
+      formula.dispatchEvent(new Event('input',{bubbles:true}));
+    }catch(error){
+      handle({kind:'view-feedback',message:error.message});
+    }finally{libraryOpen=false;}
   }
   sheetTabs.className='sheet-names';
   const addSheet=document.createElement('button');
   if(sheet){
+    doc('browse-functions').onclick=openFunctions;
     addSheet.type='button';
     addSheet.className='add-worksheet';
     addSheet.title='Add worksheet';
@@ -183,23 +249,32 @@ function mountEditorNavigation(moduleName,port) {
         if (!tab) {
           tab=document.createElement('button');tab.type='button';tab.dataset.page=i;
           tab.setAttribute('aria-label',(moduleName==='simpress'?'Slide ':'Page ')+(i+1));
+          if(moduleName==='simpress')tab.setAttribute('aria-keyshortcuts','Meta+C Control+C Meta+V Control+V');
           const number=document.createElement('span');number.textContent=String(i+1);
           const preview=document.createElement('span');preview.className='page-thumbnail';
           const thumb=document.createElement('img');thumb.alt='';thumb.draggable=false;
           thumb.onload=()=>preview.style.setProperty('--page-ratio',thumb.naturalWidth/thumb.naturalHeight);
           preview.append(thumb);tab.append(number,preview);
-          tab.onclick=()=>{port.postMessage({kind:'select-page',index:i});canvas.focus();};rail.append(tab);
+          tab.onclick=()=>{
+            port.postMessage({kind:'select-page',index:i});
+            if(moduleName==='simpress')tab.focus({preventScroll:true});else canvas.focus();
+          };rail.append(tab);
         }
         observer.observe(tab);
       }
     }
     Array.from(rail.children).forEach((tab,i)=>{if(i===next.index)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');});
+    if(next.focusSlide)rail.children[next.index]?.focus();
     if(next.index!==state?.index)rail.children[next.index]?.scrollIntoView({block:'nearest'});
   }
   function handle(data) {
+    if(data.kind==='edit-selected-cell'){
+      port.postMessage({kind:'navigation-state',editCell:true});
+      return;
+    }
     if(data.kind==='layer-result' && showLayer){showLayer(data);return;}
     if(data.kind==='rename-sheet-prompt'){return renameWorksheet(state?.sheet);}
-    if(data.kind==='insert-lookup'){return insertLookup();}
+    if(data.kind==='browse-functions'){return openFunctions();}
     if(data.kind==='view-feedback') {
       const feedback=doc('editor-feedback');
       clearTimeout(feedbackTimer);
@@ -220,6 +295,12 @@ function mountEditorNavigation(moduleName,port) {
     if(sheet)renderSheets(data);
     if(pages)renderPages(data);
     state=data;
+    if(sheet && data.editCell && !formula.disabled && document.activeElement===canvas) {
+      editFromGrid=true;
+      showFormulaBar();
+      formula.focus();
+      formula.setSelectionRange(formula.value.length,formula.value.length);
+    }
   }
   if(sheet||pages){canvas.addEventListener('pointerup',request);canvas.addEventListener('keyup',request);request();}
   window.dispatchEvent(new Event('resize'));

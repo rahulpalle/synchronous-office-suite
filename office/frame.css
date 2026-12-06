@@ -13,7 +13,10 @@ button,input,select{font:inherit;color:inherit}
 #commands:not(:empty){min-height:39px;border-top:1px solid #202020}
 #commands button,#commands select{height:var(--editor-tool-size);font-size:var(--editor-tool-font)}
 #commands button{min-width:var(--editor-tool-size);display:inline-flex;justify-content:center;gap:5px;align-items:center;padding:3px 6px;border-radius:5px}
-#commands img{width:var(--editor-icon-size);height:var(--editor-icon-size);object-fit:contain;filter:grayscale(1) invert(1);opacity:.92}
+#commands button{color:#b3b3b3}
+#commands button:is(:hover,:focus-visible,[aria-pressed=true]){color:#e4e4e4}
+#commands img{width:var(--editor-icon-size);height:var(--editor-icon-size);object-fit:contain;filter:grayscale(1) invert(1);opacity:.76}
+#commands button:is(:hover,:focus-visible,[aria-pressed=true]) img{opacity:.95}
 #commands svg,#tabs svg{width:var(--editor-icon-size);height:var(--editor-icon-size);fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 #commands select{padding:3px 5px;max-width:12em}
 #commands button:hover,#tabs button:hover,#commands button[aria-pressed=true]{background:var(--editor-tool-hover)}
@@ -57,7 +60,9 @@ button,input,select{font:inherit;color:inherit}
 #commands .color-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 #formula-strip{display:flex;align-items:center;gap:7px;min-height:34px;padding:3px 12px;border-bottom:1px solid var(--line);background:#000}
 #formula-strip input{height:var(--editor-tool-size);border:0;background:#111;border-radius:4px;padding:4px 7px;min-width:0}
-#cell-address{width:86px}#cell-expression{flex:1}#formula-strip label{color:#aaa;font-style:italic}
+#cell-address{width:86px}#cell-expression{flex:1}
+#browse-functions{background:transparent;border:0;border-radius:4px;color:var(--muted);font-style:italic;cursor:pointer;padding:4px 6px}
+#browse-functions:hover{color:var(--text);background:var(--editor-tool-hover)}
 #sheet-strip{display:flex;align-items:center;gap:5px;padding:4px 10px;flex:none;overflow-x:auto;background:#000;border-top:1px solid var(--line)}
 #sheet-strip button{flex:none;min-height:var(--editor-tool-size);padding:4px 10px;background:#000;border:0;border-radius:4px;color:var(--muted);cursor:pointer}
 #sheet-strip button[aria-pressed=true]{background:#202020;color:#fff}

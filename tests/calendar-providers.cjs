@@ -45,7 +45,7 @@ const {chromium} = require('playwright');
     await page.clock.setFixedTime(new Date('2026-12-03T16:00:00Z'));
     const errors = []; page.on('pageerror',e => errors.push(e.message));
     await page.route('https://**/*',route => route.abort());
-    await page.route(/\/api\/(?:calendars\/[^/]+|onenote)\/connect$/,async route => {
+    await page.route(/\/api\/(?:calendars\/[^/]+|onenote)\/connect(?:\?return=settings)?$/,async route => {
       const initial = await route.fetch({maxRedirects:0});
       const target = new URL(initial.headers().location), params = target.searchParams;
       const p = target.host === 'accounts.google.com' ? 'google' : 'microsoft';
@@ -105,6 +105,14 @@ const {chromium} = require('playwright');
     await btn(page,'Actions for OneNote fixture').click(); await btn(page,'Copy to OneNote').click();
     await btn(dialog,'Create OneNote page').click();
     await dialog.getByText('Page created in OneNote.').waitFor();
+    await btn(dialog,'Close').click();
+    await btn(page,'Workspace settings').click();
+    const settings=page.locator('#settings-dialog');
+    await settings.getByRole('tab',{name:'Connections'}).click();
+    await btn(settings,'Disconnect Google Calendar').click();
+    await btn(settings,'Connect Google Calendar').click();
+    await btn(settings,'Disconnect Google Calendar').waitFor();
+    assert.equal(await settings.getByRole('tab',{name:'Connections'}).getAttribute('aria-selected'),'true');
     assert.deepEqual(errors,[]);
     console.log('Google and Outlook OAuth PKCE, calendar overlay, online meetings, event create/edit/delete and conditional updates and OneNote text/checklist copying passed with simulated providers.');
   } finally { if(browser)await browser.close();server.closeAllConnections();server.close(); }

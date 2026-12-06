@@ -129,6 +129,12 @@ function exportFormat(file) {
 }
 
 async function exportFile(file, useOriginal = false) {
+  if(file.responseSourceForm){
+    try{
+      const blob=await buildResponseWorkbook(await linkedFormRows(file));
+      return downloadFile(file.name+'.xlsx',blob.type,blob);
+    }catch(error){return workspaceAlert(error.message);}
+  }
   if (file.officeBlob) return downloadSavedOfficeFile(file);
   const format = !useOriginal && nativeExport[file.type];
   if (format) {
@@ -320,6 +326,7 @@ function documentEditor(file, form) {
   }
   search.oninput = () => { matchIndex = 0; findMatch(); };
   search.onkeydown = event => {
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();findBar.hidden=true;focusSelection();return;}
     if (event.key !== 'Enter') return;
     event.preventDefault();
     findMatch(event.shiftKey ? -1 : 1);
@@ -330,6 +337,39 @@ function documentEditor(file, form) {
     findBar.hidden = !findBar.hidden;
     if (!findBar.hidden) search.focus();
   }, 'find');
+  let plainPaste;
+  page.addEventListener('blur',()=>{plainPaste=undefined;});
+  page.addEventListener('pointerdown',()=>{plainPaste=undefined;});
+  page.addEventListener('keydown',event=>{
+    if(!['Shift','Meta','Control','Alt'].includes(event.key))plainPaste=undefined;
+    if(event.ctrlKey===event.metaKey || event.altKey || event.isComposing)return;
+    const key=event.key.toLowerCase();
+    if(key==='v' && event.shiftKey){
+      // Prefer the browser paste event. Some platforms only deliver the shortcut.
+      const request=plainPaste={applied:false};
+      setTimeout(async()=>{
+        if(plainPaste!==request)return;
+        let blocked=false;
+        try{
+          const value=await navigator.clipboard.readText();
+          if(plainPaste===request && document.activeElement===page){
+            request.applied=true;
+            if(value)command('insertText',value);
+          }
+        }catch{blocked=true;}
+        setTimeout(()=>{
+          if(plainPaste!==request)return;
+          plainPaste=undefined;
+          if(blocked)summary.textContent='Allow clipboard access or use Paste and Match Style in the browser’s Edit menu.';
+        },250);
+      },60);
+    } else if(key==='f' && !event.shiftKey){
+      event.preventDefault();findBar.hidden=false;search.focus();search.select();
+    } else if(key==='z' || (!event.shiftKey && ['y','b','i','u'].includes(key))){
+      event.preventDefault();
+      command(key==='z' ? (event.shiftKey?'redo':'undo') : {y:'redo',b:'bold',i:'italic',u:'underline'}[key]);
+    }
+  });
   tool('Undo', () => command('undo'), 'undo');
   tool('Redo', () => command('redo'), 'redo');
   tool('Print document', () => window.print(), 'print');
@@ -418,7 +458,17 @@ function documentEditor(file, form) {
   page.addEventListener('input', refreshOutline);
   page.addEventListener('paste', event => {
     event.preventDefault();
-    command('insertText', event.clipboardData.getData('text/plain'));
+    const text=event.clipboardData?.getData('text/plain');
+    if(plainPaste){
+      const applied=plainPaste.applied;
+      plainPaste=undefined;
+      if(!applied && text)command('insertText',text);
+      return;
+    }
+    const html=event.clipboardData?.getData('text/html');
+    const safe=html && documentContent({content:{html}}).innerHTML;
+    if(safe)command('insertHTML',safe);
+    else if(text)command('insertText',text);
   });
   page.addEventListener('drop', event => event.preventDefault());
   const writingArea = element('div', '', 'document-layout document-outline-hidden');
@@ -458,6 +508,9 @@ function drawingSvg(strokes) {
 function drawingEditor(file, form) {
   const strokes = structuredClone(file.content || []);
   const surface = element('div');
+  surface.tabIndex=0;
+  surface.setAttribute('role','group');
+  surface.setAttribute('aria-label','Drawing canvas');
   const toolbar = element('div','','app-ribbon');
   let pointer, start;
   let mode = 'Pen';
@@ -467,6 +520,13 @@ function drawingEditor(file, form) {
   const tools = new Map();
   const undoButton = ribbonTool('Undo drawing','undo',() => { redo.push(strokes.pop()); draw(); changed(); });
   const redoButton = ribbonTool('Redo drawing','redo',() => { strokes.push(redo.pop()); draw(); changed(); });
+  surface.onkeydown=event=>{
+    if(event.ctrlKey===event.metaKey || event.altKey || event.isComposing || pointer!==undefined)return;
+    const key=event.key.toLowerCase();
+    if(key!=='z' && (key!=='y' || event.shiftKey))return;
+    event.preventDefault();
+    (key==='y' || event.shiftKey ? redoButton : undoButton).click();
+  };
   for (const [label,glyph] of [['Pen','drawing'],['Line','line'],['Rectangle','rectangle'],['Ellipse','ellipse']]) {
     tools.set(label,ribbonTool(label,glyph,() => { mode = label; draw(); }));
   }
@@ -488,6 +548,7 @@ function drawingEditor(file, form) {
   }
   surface.onpointerdown = event => {
     if (pointer !== undefined || event.button !== 0) return;
+    surface.focus({preventScroll:true});
     pointer = event.pointerId;
     start = point(event);
     surface.setPointerCapture(pointer);
@@ -660,12 +721,15 @@ function editRecord(record, occurrence = null) {
     meetingLink.oninput = () => meetingLink.setCustomValidity('');
     if (location.protocol !== 'file:') {
       const addRoom = button('Add Synchronous meeting', async () => {
+        addRoom.disabled=true;
         try {
-          const config = await fetch('/api/meeting-settings').then(r => r.json());
-          meetingOrigin = config.origin || location.origin;
-          meetingLink.value = newMeetingLink(); meetingLink.setCustomValidity('');
+          const link=await createSynchronousRoom();
+          if(!dialog.open || !form.isConnected)return;
+          meetingLink.value = link; meetingLink.setCustomValidity('');
           meetingLink.focus();
-        } catch { meetingLink.setCustomValidity('Meeting service unavailable.'); meetingLink.reportValidity(); }
+        } catch (error) {
+          if(dialog.open && form.isConnected){meetingLink.setCustomValidity(error.message);meetingLink.reportValidity();}
+        } finally {addRoom.disabled=false;}
       });
       form.append(addRoom);
     }
@@ -755,7 +819,7 @@ function editRecord(record, occurrence = null) {
   if (record.id && !email) actions.append(button('Download calendar invite', () => exportCalendarEvent(occurrence?.record || record)));
   if (record.url && safeMeetingUrl(record.url)) {
     const join = element('a', 'Join meeting', 'join-meeting');
-    join.href = record.url;
+    join.href = organizerMeetingLink(record);
     join.target = '_blank';
     join.rel = 'noopener noreferrer';
     actions.append(join);
@@ -768,13 +832,35 @@ function editRecord(record, occurrence = null) {
   }));
   if (record.type === 'meeting' && record.id) {
     actions.append(button('Open meeting notes', () => openMeetingNote(record,title.value.trim() || record.title,body.value)));
+    const archivePicker=element('input');
+    archivePicker.type='file';archivePicker.accept='.zip,application/zip';archivePicker.hidden=true;
+    const importArchive=button('Import meeting archive',()=>archivePicker.click());
+    archivePicker.onchange=async()=>{
+      const blob=archivePicker.files[0];
+      if(!blob || importArchive.disabled)return;
+      importArchive.disabled=true;
+      try{
+        const note=await saveMeetingArchive(occurrence?.record || record,blob);
+        if(dialog.open && form.isConnected){dialog.close();openWorkspaceFile(note);}
+      }catch(error){workspaceAlert(error.message);}
+      finally{archivePicker.value='';importArchive.disabled=false;}
+    };
+    actions.append(importArchive,archivePicker);
+    const archives=files.filter(file=>!file.trash && file.meetingId===(occurrence?.record.id || record.id) && file.meetingArchiveKey);
+    for(const archive of archives){
+      const open=button(archives.length===1?'Open saved meeting archive':archive.name,()=>{dialog.close();openWorkspaceFile(archive);});
+      actions.append(open);
+    }
+    showAutomaticMeetingArchives(occurrence?.record || record,form);
     actions.append(button('Draft follow-up', () => {
       editRecord({ type: 'draft', title: 'Follow-up · ' + title.value, recipient: (record.guests || []).join(', '), body: 'Thanks for meeting.\n\n' + body.value });
     }));
   }
   form.append(actions);
-  form.onsubmit = event => {
+  let creatingRoom=false;
+  form.onsubmit = async event => {
     event.preventDefault();
+    if(creatingRoom)return;
     if (!email && !title.value.trim()) return title.focus();
     if (end?.value && new Date(end.value) <= new Date(extra.value)) {
       end.setCustomValidity('Enter an end time after the start.');
@@ -785,6 +871,23 @@ function editRecord(record, occurrence = null) {
       meetingLink.setCustomValidity('Enter an HTTPS meeting link.');
       meetingLink.reportValidity();
       return;
+    }
+    if(record.type==='meeting' && !record.id && !meetingLink.value.trim() && location.protocol!=='file:'){
+      creatingRoom=true;
+      const submit=event.submitter;
+      if(submit)submit.disabled=true;
+      try{
+        const link=await createSynchronousRoom();
+        if(!dialog.open || !form.isConnected)return;
+        if(!meetingLink.value.trim())meetingLink.value=link;
+      }catch(error){
+        if(dialog.open && form.isConnected)workspaceAlert(error.message || 'Meeting service unavailable.');
+        return;
+      }finally{
+        creatingRoom=false;
+        if(submit)submit.disabled=false;
+      }
+      if(!form.reportValidity() || !safeMeetingUrl(meetingLink.value))return;
     }
     const saved = { ...record, id: record.id ?? crypto.randomUUID(), title: title.value.trim(), body: body.value };
     if (email) saved.recipient = extra.value;
@@ -797,10 +900,20 @@ function editRecord(record, occurrence = null) {
     }
     if (meetingLink) {
       saved.url = meetingLink.value.trim();
+      if(saved.url!==record.url)delete saved.meetingArchiveAccess;
       saved.guests = [...new Set(guests.value.split(',').map(v => v.trim()).filter(Boolean))];
       saved.availability = availability.value;
       saved.reminder = reminder.value === '' ? null : Number(reminder.value);
       if (saved.url) saved.type = 'meeting';
+    }
+    if(!occurrence && saved.type==='meeting' && meetingRoomId(saved.url) && !saved.meetingArchiveAccess){
+      creatingRoom=true;
+      const submit=event.submitter;
+      if(submit)submit.disabled=true;
+      try{await reserveScheduledRoom(saved);}
+      catch(error){if(dialog.open && form.isConnected)workspaceAlert(error.message);return;}
+      finally{creatingRoom=false;if(submit)submit.disabled=false;}
+      if(!dialog.open || !form.isConnected)return;
     }
     const changed = occurrence ? occurrenceChange(occurrence.record, occurrence.key, saved) : saved;
     persist(record.id ? workspaceRecords.map(item => item.id === record.id ? changed : item) : [...workspaceRecords, changed]);

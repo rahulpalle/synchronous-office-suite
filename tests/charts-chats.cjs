@@ -74,21 +74,62 @@ async function verify(page,url,width) {
   await btn('Saved workbook').click();await label('Worksheet').selectOption('Orders');await btn('Use worksheet').click();
   await label('Visual type').selectOption('kpi');
   assert.equal(await page.locator('.report-kpi strong').textContent(),'18,145');
-  await btn('Refresh worksheet').click();await btn('Save',editor).click();await btn('Back to files').click();
-  await nav('Chats');await btn('New assistant chat').click();
+  await page.evaluate(async()=>{
+    const file=files.find(item=>item.name==='Saved workbook');
+    const lib=await chartLibrary('workbook');
+    const book=lib.read(await (await savedOfficeBlob(file)).arrayBuffer(),{type:'array'});
+    book.Sheets.Orders.B2.v=2;
+    delete book.Sheets.Orders.B2.w;
+    const key=crypto.randomUUID();
+    await writeOfficeRevision(key,new Blob([lib.write(book,{type:'array',bookType:'xlsx'})]));
+    save(files.map(item=>item.id===file.id?{...file,officeBlob:key}:item));
+  });
+  await btn('Data',editor).click();
+  await page.getByText('Worksheet changed · refresh available',{exact:true}).waitFor();
+  await btn('Refresh worksheet').click();
+  await page.getByText('Worksheet snapshot up to date',{exact:true}).waitFor();
+  await btn('Report',editor).click();
+  assert.equal(await page.locator('.report-kpi strong').textContent(),'18,146');
+  await btn('Save',editor).click();await btn('Back to files').click();
+  await nav('Chats');await btn('New Scout chat').click();
   const prompt=page.locator('#assistant-prompt');
   await prompt.fill('Summarize my first thread');await prompt.press('Enter');
   await page.locator('.assistant-assistant').waitFor();
-  await btn('New assistant conversation').click();
+  await btn('New Scout conversation').click();
   await prompt.fill('List my second thread');await prompt.press('Enter');
   await page.locator('.assistant-assistant').waitFor();
   if(page.url().startsWith('http') && await page.evaluate(()=>Boolean(window.betaAccount)))await page.evaluate(()=>betaFlush());
   await page.reload();await nav('Chats');await btn('Summarize my first thread',page.locator('#files')).click();
   assert.match(await page.locator('#assistant-thread').textContent(),/Summarize my first thread/);
   assert.doesNotMatch(await page.locator('#assistant-thread').textContent(),/List my second thread/);
-  await btn('Close assistant').click();
-  if (width<720) await page.locator('#sidebar-toggle').click();
-  await btn('Resume List my second thread',page.locator('#nav')).click();
+  await btn('Close Scout').click();
+  assert.equal(await page.locator('#nav [data-thread]').count(),0);
+  await page.locator('#assistant').click();
+  const sidebar=page.getByRole('complementary',{name:'Scout sidebar',exact:true});
+  const historyToggle=btn('Conversation history',sidebar);
+  const findChat=btn('Search chats',sidebar);
+  const library=page.locator('#assistant-library');
+  await findChat.click();
+  const searchChats=label('Search conversations');
+  assert.ok(await searchChats.evaluate(input=>input===document.activeElement));
+  const [drawer,panel,find,toggle,add]=await Promise.all(
+    [sidebar,page.locator('#assistant-panel'),findChat,historyToggle,btn('New Scout conversation')].map(control=>control.boundingBox())
+  );
+  assert.ok(Math.abs(drawer.y-panel.y)<1 && Math.abs(drawer.height-panel.height)<1);
+  assert.ok(find.x+find.width<=toggle.x && toggle.x-find.x-find.width<=6 && Math.abs(find.y-toggle.y)<1);
+  assert.ok(drawer.x+drawer.width<=add.x);
+  await searchChats.press('Escape');
+  assert.equal(await library.isVisible(),false);
+  assert.ok(await historyToggle.evaluate(button=>button===document.activeElement));
+  await historyToggle.click();
+  const recent=library.getByRole('region',{name:'Recents',exact:true});
+  const starred=library.getByRole('region',{name:'Starred',exact:true});
+  await btn('Actions for List my second thread',recent).click();
+  await btn('Add to Starred',page.locator('#file-menu')).click();
+  await btn('Resume List my second thread',starred).waitFor();
+  await findChat.click();
+  await searchChats.fill('second');
+  await btn('Resume List my second thread',page.locator('#assistant-library')).click();
   assert.match(await page.locator('#assistant-thread').textContent(),/List my second thread/);
   assert.deepEqual(await page.evaluate(async()=>{
     const {manifest}=await inspectArchive(await makeWorkspaceBackup());
@@ -109,19 +150,137 @@ async function verifyPendingReply(browser,url) {
     });
     await page.goto(url);
     await page.locator('#assistant').click();
+    await page.locator('#assistant-model-trigger').click();
     await page.locator('#assistant-model').selectOption('test-model');
+    await page.locator('#assistant-model-trigger').click();
     await page.locator('#assistant-prompt').fill('Delayed first reply');
     await page.locator('#assistant-send').click();await received;
     await page.locator('#assistant-new').click();
+    await page.locator('#assistant-model-trigger').click();
     await page.locator('#assistant-model').selectOption('local');
+    await page.locator('#assistant-model-trigger').click();
     await page.locator('#assistant-prompt').fill('Summarize the second conversation');
     await page.locator('#assistant-send').click();
     release();
     await page.waitForFunction(()=>files.find(f=>f.name==='Delayed first reply').content.length===2);
     assert.doesNotMatch(await page.locator('#assistant-thread').innerText(),/Reply for the first/);
-    await page.locator('#nav').getByRole('button',{name:'Resume Delayed first reply'}).click();
+    await page.locator('#assistant-history-toggle').click();
+    await page.locator('#assistant-library').getByRole('button',{name:'Resume Delayed first reply'}).click();
     assert.match(await page.locator('#assistant-thread').innerText(),/Reply for the first conversation/);
   }finally{await page.close();}
+}
+
+async function verifyLiveFeed(browser,origin) {
+  const page=await browser.newPage();
+  let amount=12,unavailable=false;
+  try{
+    await page.route(origin+'/report-fixture',route=>route.fulfill({
+      status:unavailable?503:200,json:amount===null?[]:[{Category:'Sales',Amount:amount}]
+    }));
+    await page.goto(origin);
+    const press=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
+    const cell=value=>page.getByRole('cell',{name:String(value),exact:true});
+    await press('Charts',page.locator('#nav'));
+    await press('New chart');
+    await press('Choose data');
+    const source=page.getByRole('dialog',{name:'Data source'});
+    await source.getByLabel('Live feed URL').fill(origin+'/report-fixture');
+    await source.getByLabel('Feed format').selectOption('json');
+    await press('Connect live feed',source);
+    await press('Data');
+    await cell(12).waitFor();
+    await page.clock.install();
+    await press('Automatic refresh');
+    const settings=page.getByRole('dialog',{name:'Automatic refresh'});
+    await settings.getByLabel('Refresh interval').selectOption('30');
+    await press('Apply refresh interval',settings);
+    const status=page.locator('.report-refresh-status');
+    await status.getByText(/Last refreshed/).waitFor();
+    amount=33;
+    await page.clock.fastForward(31000);
+    await cell(33).waitFor();
+    unavailable=true;
+    await page.clock.fastForward(31000);
+    await status.getByText(/Refresh failed.*503/).waitFor();
+    await cell(33).waitFor();
+    unavailable=false;amount=null;
+    await page.clock.fastForward(31000);
+    await page.getByText('0 rows',{exact:true}).waitFor();
+    amount=44;
+    await page.clock.fastForward(31000);
+    await cell(44).waitFor();
+    await press('Automatic refresh');
+    await press('Disconnect and keep snapshot',settings);
+    await cell(44).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Refresh live feed',exact:true}).count(),0);
+  }finally{await page.close();}
+}
+
+async function verifyChartGallery(page,url,width) {
+  await page.goto(url);
+  await page.evaluate(()=>{
+    const report=Object.assign(newChartReport(),chartDataset([
+      ['Region','Month','Sales','Cost'],
+      ['North','Jan','10','4'],['North','Feb','20','8'],['East','Jan','15','6'],
+      ['South','Jan','30','12'],['South','Feb','50','20'],['West','Feb','45','18']
+    ]));
+    report.pages[0].visuals.push(newReportVisual(report));
+    save([...files,create('Chart','Visualization gallery',report)]);
+    navigate('Charts');
+  });
+  await page.getByRole('button',{name:'Visualization gallery',exact:true}).click();
+  const type=page.getByLabel('Visual type',{exact:true}), plot=page.locator('.report-card.is-selected .report-plot');
+  const cases={stackBar:'bar',percentStack:'bar',step:'line',stackArea:'line',waterfall:'custom',pareto:'bar',solidPie:'pie',rose:'pie',
+    funnel:'funnel',treemap:'treemap',sunburst:'sunburst',sankey:'sankey',dot:'scatter',heatmap:'heatmap',histogram:'bar',boxplot:'boxplot',
+    radar:'radar',gauge:'gauge'};
+  assert.equal(await type.locator('optgroup').count(),4);
+  for(const [kind,renderedType] of Object.entries(cases)){
+    await type.selectOption(kind);
+    await plot.locator('svg').waitFor({timeout:6000});
+    const series=await plot.evaluate(el=>window.echarts.getInstanceByDom(el).getOption().series[0]);
+    assert.equal(series.type,renderedType,kind);
+    assert.ok(series.data.length,kind+' has data');
+    if(kind==='histogram')assert.equal(series.data.reduce((sum,point)=>sum+point.value,0),6);
+    if(kind==='boxplot')assert.deepEqual(series.data[0].value,[10,12.5,15,17.5,20]);
+  }
+  await type.selectOption('column');
+  if(width>720){
+    const cost=page.locator('.report-field-tag').filter({hasText:'Cost'});
+    await cost.dragTo(page.locator('[data-binding=y]'));
+    assert.equal(await page.getByLabel('Value',{exact:true}).inputValue(),'Cost');
+    await page.getByRole('button',{name:'Add visual',exact:true}).click();
+    const cards=page.locator('.report-card');
+    const ids=await cards.evaluateAll(items=>items.map(item=>item.dataset.visual));
+    await cards.first().locator('header').dragTo(cards.last().locator('header'));
+    assert.deepEqual(await cards.evaluateAll(items=>items.map(item=>item.dataset.visual)),[ids[1],ids[0]]);
+    const inserted=await page.evaluate(async()=>{
+      const report=activeEditor.readFile().content;
+      const kinds=['stackBar','percentStack','stackArea','solidPie','histogram','boxplot'];
+      const figures=kinds.map(kind=>{
+        const visual=newReportVisual(report,kind);
+        return reportOfficeVisual(visual,chartGroups(report,visual,report.rows));
+      });
+      const doc=create('Doc','Chart gallery export','');
+      const bytes=await insertOfficeVisuals(doc,figures,nativeExport.Doc[3](doc));
+      const archive=await readOfficeArchive(bytes);
+      const part=async name=>(await archive.read(name,2*1024*1024)).text();
+      const charts=await Promise.all(archive.names.filter(name=>/^word\/charts\/chart.*\.xml$/.test(name)).map(part));
+      return {charts,doc:await part('word/document.xml')};
+    });
+    assert.equal(inserted.charts.length,5);
+    assert.ok(inserted.charts.some(xml=>xml.includes('<c:barDir val="bar"/><c:grouping val="stacked"/>')));
+    assert.ok(inserted.charts.some(xml=>xml.includes('<c:grouping val="percentStacked"/>')));
+    assert.ok(inserted.charts.some(xml=>xml.includes('<c:areaChart><c:grouping val="stacked"/>')));
+    assert.ok(inserted.charts.some(xml=>xml.includes('<c:pieChart>')));
+    assert.ok(inserted.charts.some(xml=>xml.includes('<c:gapWidth val="0"/>')));
+    assert.match(inserted.doc,/Lower quartile/);
+  }
+  await type.selectOption('boxplot');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByRole('button',{name:'Back to files',exact:true}).click();
+  await page.getByRole('button',{name:'Visualization gallery',exact:true}).click();
+  assert.ok(await page.evaluate(()=>validChartReport(activeEditor.readFile().content)));
+  assert.ok(await page.locator('.report-card small').getByText('Box plot',{exact:true}).count());
 }
 
 async function verifyAccount(browser) {
@@ -151,6 +310,7 @@ async function verifyAccount(browser) {
     await author.getByRole('switch',{name:'Autosave'}).click();
     await author.getByRole('textbox',{name:'Content',exact:true}).fill('Unsaved before sign-out');
     await author.locator('#settings').click();
+    await author.getByRole('tab',{name:'Account'}).click();
     const signOut=author.getByRole('button',{name:'Sign out',exact:true});
     await signOut.click();
     await author.getByRole('dialog',{name:'Discard unsaved changes?'}).getByRole('button',{name:'Cancel'}).click();
@@ -162,11 +322,15 @@ async function verifyAccount(browser) {
     await reopened.getByRole('button',{name:'Sales analysis',exact:true}).click();
     assert.equal(await reopened.getByRole('switch',{name:'Autosave'}).getAttribute('aria-checked'),'false');
     assert.equal(await reopened.locator('.report-kpi strong').textContent(),'80');
-    assert.equal(await reopened.locator('.assistant-history button').count(),2);
+    await reopened.locator('#assistant').click();await reopened.locator('#assistant-history-toggle').click();
+    assert.equal(await reopened.locator('#assistant-history-list section[aria-label="Recents"] [data-thread]').count(),2);
+    assert.equal(await reopened.locator('#assistant-history-list section[aria-label="Starred"] [data-thread]').count(),1);
     await reopened.close();
     const separate=await sign('other-chart-owner@example.test');
     assert.equal(await separate.evaluate(()=>autosaveEnabled()),true);
-    assert.equal(await separate.locator('.assistant-history button').count(),0);
+    await separate.locator('#assistant').click();await separate.locator('#assistant-history-toggle').click();
+    assert.equal(await separate.locator('#assistant-history-list [data-thread]').count(),0);
+    await separate.locator('#assistant-close').click();
     await separate.locator('#nav').getByRole('button',{name:'Charts',exact:true}).click();
     assert.equal(await separate.locator('#files tr').count(),0);
     await separate.close();
@@ -182,9 +346,11 @@ async function main(){
     for (const width of [1440,390]) {
       const page=await browser.newPage({viewport:{width,height:900}});
       await verify(page,'http://127.0.0.1:'+server.address().port,width);
+      await verifyChartGallery(page,'http://127.0.0.1:'+server.address().port,width);
       await page.close();console.log('Charts and assistant conversations passed at '+width+'px.');
     }
     await verifyPendingReply(browser,'http://127.0.0.1:'+server.address().port);
+    await verifyLiveFeed(browser,'http://127.0.0.1:'+server.address().port);
     await verifyAccount(browser);
     console.log('Delayed assistant replies, fresh signed-in sessions and account isolation passed.');
   }finally{await browser?.close();server.closeAllConnections();server.close();}

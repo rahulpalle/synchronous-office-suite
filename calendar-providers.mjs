@@ -71,7 +71,8 @@ export function createCalendarProviders({env = process.env, upstream = fetch, wo
     const appPath = pathname.startsWith('/api/accounts/');
     const [, , , segment, subaction] = pathname.split('/');
     const provider = notePath ? 'onenote' : segment, action = notePath ? segment : subaction;
-    if (appPath ? !Object.hasOwn(connectedApps,provider) : !notePath && !['google','microsoft','status'].includes(provider))
+    const listAccounts=pathname==='/api/accounts/status' && req.method==='GET';
+    if (appPath ? !listAccounts && !Object.hasOwn(connectedApps,provider) : !notePath && !['google','microsoft','status'].includes(provider))
       return json(404,{error:'Unknown account.'});
     const origin = workspaceOrigin || 'http://' + req.headers.host;
     const input = new URL(req.url,origin);
@@ -89,17 +90,21 @@ export function createCalendarProviders({env = process.env, upstream = fetch, wo
       const entry=load(key);
       return {configured:Boolean(credentials[key].client_id && credentials[key].client_secret),connected:Boolean(entry && (entry.expires>clock || entry.refresh))};
     };
+    if (listAccounts) return json(200,Object.fromEntries(Object.keys(catalogs).map(key=>[key,status(key)])));
     if ((appPath || notePath) && action === 'status') return json(200,status(provider));
     if (provider === 'status') return json(200,Object.fromEntries(['google','microsoft'].map(key => [key,status(key)])));
     if (!Object.hasOwn(catalogs,provider) || (!session && (!persistent || action==='callback'))) return json(401,{error:'Connect the account first.'});
     const service = catalogs[provider], config = credentials[provider];
+    if (req.method !== 'GET' && (req.headers.origin !== origin || req.headers['x-workspace-calendar'] !== '1'))
+      return json(403,{error:'Open the calendar in Synchronous.'});
+    if (action === 'disconnect' && req.method === 'POST') {forget(provider);return json(200,{ok:true});}
     if (!config.client_id || !config.client_secret) return json(503,{error:service.name + ' credentials are not configured on this server.'});
     const redirect_uri = origin + (notePath ? '/api/onenote' : (appPath ? '/api/accounts/' : '/api/calendars/') + provider) + '/callback';
     const returnPath = appPath ? '/#account-' + provider : notePath ? '/#notes-account' : '/#calendar-connected';
     const redirect = url => {res.writeHead(302,{Location:url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();};
     if (action === 'connect' && req.method === 'GET') {
       const state = nonce(), verifier = nonce();
-      session.pending[provider] = {state,verifier,expires:clock + 600000};
+      session.pending[provider] = {state,verifier,expires:clock + 600000,settings:input.searchParams.get('return')==='settings'};
       const target = new URL(service.auth);
       target.search = new URLSearchParams({client_id:config.client_id,response_type:'code',scope:service.scope,redirect_uri,state,
         code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'select_account'});
@@ -114,18 +119,14 @@ export function createCalendarProviders({env = process.env, upstream = fetch, wo
         const pending = session.pending[provider];
         if (!pending || pending.expires < clock || input.searchParams.get('state') !== pending.state) return json(400,{error:'Authorization expired. Reconnect from the workspace.'});
         delete session.pending[provider];
-        if (!input.searchParams.get('code')) return redirect(appPath || notePath ? returnPath : '/#calendar-auth-cancelled');
+        if (!input.searchParams.get('code')) return redirect(pending.settings?'/#settings-connections':appPath || notePath ? returnPath : '/#calendar-auth-cancelled');
         const result = await upstream(service.token,{method:'POST',body:new URLSearchParams({...config,grant_type:'authorization_code',
           redirect_uri,code:input.searchParams.get('code'),code_verifier:pending.verifier}),signal:AbortSignal.timeout(15000)});
         const auth = await result.json();
         if (!result.ok || !auth.access_token) return json(401,{error:'Authorization failed. Check the OAuth registration and callback address.'});
         store(provider,{token:auth.access_token,refresh:persistent?auth.refresh_token:undefined,expires:clock + Number(auth.expires_in || 3600)*1000});
-        return redirect(returnPath);
+        return redirect(pending.settings?'/#settings-connections':returnPath);
       }
-      // Mutations from the workspace require both its session and a same-origin request.
-      if (req.method !== 'GET' && (req.headers.origin !== origin || req.headers['x-workspace-calendar'] !== '1'))
-        return json(403,{error:'Open the calendar in Synchronous.'});
-      if (action === 'disconnect' && req.method === 'POST') {forget(provider);return json(200,{ok:true});}
       let account=load(provider);
       if(persistent && account?.refresh && account.expires<=clock+30000){
         const key=req.workspaceAccount+'/'+provider;

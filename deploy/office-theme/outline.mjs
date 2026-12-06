@@ -46,4 +46,70 @@ function routeSheetEquation(event) {
   event.preventDefault();event.stopImmediatePropagation();
   app.map.fire('postMessage',{msgId:'UI_WorkspaceSheetEquation',args:{}});
 }
-writeFileSync(output,themed.replace(hiddenCommand,'') + '\ndocument.addEventListener("click",'+routeSheetEquation.toString()+',true);\n');
+
+// Writer can restore an embedded equation as its selected object on reopen.
+// Its OLE shell accepts the table picker but discards the insertion command.
+function insertWorkspaceTable(command, closePicker) {
+  const editor = app.map;
+  if (editor.getDocType() !== 'text' || !['Frame','OLE'].includes(editor.context?.context)) {
+    app.socket.sendMessage(command);
+    closePicker();
+    return;
+  }
+  closePicker();
+  const notice = document.createElement('div');
+  notice.className = 'workspace-table-placement';
+  notice.setAttribute('role','status');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = _('Cancel');
+  notice.append(document.createTextNode(_('Click in the document text to place the table.')),cancel);
+  document.body.append(notice);
+  function clear() {
+    notice.remove();
+    app.events.off('contextchange', place);
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('pointerdown', onPointer, true);
+  }
+  function place() {
+    if (!['Text','Table'].includes(editor.context?.context)) return;
+    clear();
+    app.socket.sendMessage(command);
+  }
+  function onKey(event) {
+    if (event.key === 'Escape') clear();
+  }
+  function onPointer(event) {
+    if (!event.target.closest('#document-container')) clear();
+  }
+  cancel.onclick = clear;
+  app.events.on('contextchange',place);
+  document.addEventListener('keydown',onKey,true);
+  document.addEventListener('pointerdown',onPointer,true);
+  const cursor = app.file.textCursor?.rectangle;
+  if (cursor?.height > 0) {
+    app.socket.sendMessage('selecttext type=reset x='+cursor.x1+' y='+Math.round((cursor.y1+cursor.y2)/2));
+  }
+}
+const tablePicker = /('uno \.uno:InsertTable \{[^;]{1,240};)app\.socket\.sendMessage\((\w+)\),(\w+)\(\)/g;
+if ([...themed.matchAll(tablePicker)].length !== 1) throw Error('Review the native table picker before building.');
+themed = themed.replace(tablePicker,(match,prefix,command,close) =>
+  prefix + '('+insertWorkspaceTable.toString()+')('+command+','+close+')');
+
+function compactOffice(event) {
+  const editor = window.app?.map;
+  if (event.source !== window.parent || event.origin !== editor?.wopi?.PostMessageOrigin) return;
+  let message;
+  try { message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
+  if (message?.MessageId !== 'Workspace_CompactEditor' || !matchMedia('(max-width: 700px)').matches) return;
+  if (editor.isPresentationOrDrawing()) editor.navigator?.closePanel();
+  // The core can still be constructing the Property deck at Document_Loaded.
+  // Send the close on the same queue even if the deck has not yet appeared.
+  if (editor.sidebar) {
+    app.socket.sendMessage('uno .uno:SidebarHide');
+    editor.sidebar.closeSidebar();
+  }
+}
+writeFileSync(output,themed.replace(hiddenCommand,'') +
+  '\ndocument.addEventListener("click",'+routeSheetEquation.toString()+',true);' +
+  '\nwindow.addEventListener("message",'+compactOffice.toString()+');\n');

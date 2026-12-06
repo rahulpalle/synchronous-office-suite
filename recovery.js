@@ -40,6 +40,7 @@ function validateArchive(manifest) {
     if(!Object.hasOwn(types,f.type) || !str(f.name) || !Number.isFinite(f.updated)) return false;
     const v=f.content;
     if(f.officeBlob && (!id(f.officeBlob) || officeExtensions[f.officeExtension]!==f.type)) return false;
+    if(f.meetingArchiveKey && (f.type!=='Note' || !id(f.meetingArchiveKey) || !/^[a-f0-9]{64}$/.test(f.meetingArchiveDigest))) return false;
     if(f.officeOriginal && !id(f.officeOriginal.key)) return false;
     if(f.officeVersions && (!Array.isArray(f.officeVersions) || f.officeVersions.some(x=>!x || !id(x.key)))) return false;
     if(f.tasks && !records(f.tasks,t=>str(t.title) && projectStages.includes(t.status))) return false;
@@ -56,7 +57,8 @@ function validateArchive(manifest) {
     if(f.type==='Sheet') return rows(v) || Array.isArray(v?.worksheets) && v.worksheets.length && v.worksheets.every(sheet=>sheet && str(sheet.name) && rows(sheet.rows));
     if(f.type==='Chart') return validChartReport(v);
     if(f.type==='Drawing') return v==='' || strokes(v);
-    if(f.type==='Form') return v && Array.isArray(v.questions) && v.questions.every(str) && (!v.fields || records(v.fields,q=>str(q.label) && str(q.type) && Array.isArray(q.options) && q.options.every(str))) &&
+    if(f.type==='Form') return v && Array.isArray(v.questions) && v.questions.every(str) && (!v.fields || records(v.fields,q=>str(q.label) && str(q.type) && Array.isArray(q.options) && q.options.every(str) &&
+      (!isFormGrid(q.type) || q.rows?.length>0 && q.rows.length<=50 && records(q.rows,row=>str(row.label))))) &&
       (!v.responses || Array.isArray(v.responses) && v.responses.every(r=>r && Number.isFinite(r.at) && Array.isArray(r.answers) && r.answers.every(a=>a && str(a.question) && (str(a.answer) || Array.isArray(a.answer) && a.answer.every(str)))));
     return false;
   }));
@@ -96,7 +98,12 @@ async function restoreArchive({manifest:m,blocks}) {
   const restored=m.files.map(f=>{
     const out={...f,id:ids.get(f.id),parent:ids.get(f.parent) || root};
     if(f.type==='Chat') {
-      const remap=m=>({...m,links:m.links.map(l=>({...l,id:ids.get(l.id) || l.id}))});
+      const remap=m=>({
+        ...m,
+        ...(m.scopeId?{scopeId:ids.get(m.scopeId) || m.scopeId}:{}),
+        ...(m.sources?{sources:m.sources.map(s=>s.fileId?{...s,fileId:ids.get(s.fileId) || s.fileId}:s)}:{}),
+        links:m.links.map(link=>({...link,id:(link.record?appointments:ids).get(link.id) || link.id}))
+      });
       out.content=f.content.map(m=>typeof m==='string'?m:remap(m));
       if(f.chatDraft) out.chatDraft=remap(f.chatDraft);
     }
@@ -104,9 +111,11 @@ async function restoreArchive({manifest:m,blocks}) {
     if(f.source) out.source={...f.source,id:ids.get(f.source.id) || f.source.id};
     if(f.note?.fileIds) out.note={...f.note,fileIds:f.note.fileIds.map(id=>ids.get(id)).filter(Boolean)};
     if(f.meetingId) out.meetingId=appointments.get(f.meetingId) || f.meetingId;
+    if(f.responseSourceForm)out.responseSourceForm=ids.get(f.responseSourceForm) || f.responseSourceForm;
     if(f.tasks) out.tasks=f.tasks.map(t=>({...t,fileId:ids.get(t.fileId) || null}));
     if(f.trash) out.trash={...f.trash,root:ids.get(f.trash.root) || out.id};
     if(f.officeBlob) out.officeBlob=blocks.get(f.officeBlob).key;
+    if(f.meetingArchiveKey) out.meetingArchiveKey=blocks.get(f.meetingArchiveKey).key;
     if(f.officeOriginal) out.officeOriginal=version(f.officeOriginal);
     if(f.officeVersions) out.officeVersions=f.officeVersions.map(version);
     return out;

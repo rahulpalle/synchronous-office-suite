@@ -1,3 +1,4 @@
+import questions from './form-questions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,28 +10,77 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 function fail(status, message) { throw Object.assign(new Error(message), {status}); }
 function demand(value, message) { if (!value) fail(400, message); }
 const string = (value,max) => typeof value === 'string' && value.length <= max;
-const kinds = ['text','paragraph','number','date','email','radio','checkbox','select'];
+const kinds = ['text','paragraph','number','date','time','email','radio','checkbox','select','scale','radio-grid','checkbox-grid'];
 const choice = type => ['radio','checkbox','select'].includes(type);
 const uuidList = list => new Set(list.map(item => item.id)).size === list.length;
+const acceptingChanges = state => state.accepting!==false && (state.closesAt==null || state.closesAt>Date.now());
 function validateNote(note) {
   demand(note && string(note.body,60000) && Array.isArray(note.items) && note.items.length <= 250 &&
     note.items.every(i => i && string(i.id,128) && i.id && string(i.text,1000) && typeof i.done === 'boolean') && uuidList(note.items),'Invalid note or checklist.');
   return {body:note.body,items:note.items.map(({id,text,done}) => ({id,text,done}))};
 }
+function advanceSharedNote(state,note) {
+  const history=state.noteHistory || [];
+  state.noteHistory=[...history.slice(-9),{revision:state.revision,at:state.noteUpdatedAt ?? null,note:state.note}];
+  state.note=note;
+  state.noteUpdatedAt=Date.now();
+  state.revision++;
+}
 function snapshot(data) {
   demand(data && types.has(data.type) && string(data.name,512) && data.name.trim(),'A saved file with a title is required.');
   const clean = {type:data.type,name:data.name};
+  if(data.type==='Chart' && data.dashboard) {
+    demand(Array.isArray(data.dashboard) && data.dashboard.length<=100 && Buffer.byteLength(JSON.stringify(data.dashboard))<=3*1024*1024,'Filter the dashboard to under 3 MB before publishing.');
+    clean.dashboard=data.dashboard.map(page=>{
+      demand(string(page.name,1000) && Array.isArray(page.visuals) && page.visuals.length<=100,'Invalid report page.');
+      return {name:page.name,visuals:page.visuals.map(v=>{
+        demand(['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','waterfall','pareto','pie','solidPie','rose',
+          'funnel','treemap','sunburst','sankey','scatter','dot','heatmap','histogram','boxplot','radar','gauge','table','kpi'].includes(v.kind) &&
+          [v.title,v.x,v.y,v.series].every(s=>string(s,2000)) && ['Studio','Mono','Ocean','Ember'].includes(v.palette) &&
+          ['Number','Integer','Percent','USD','EUR'].includes(v.format) && Array.isArray(v.points) && v.points.length<=10000 &&
+          (v.target==null || v.kind==='gauge' && Number.isFinite(v.target) && v.target>0),'Invalid report visual.');
+        const readPoint=pt=>{
+          demand(pt && string(pt.x,16000) && string(pt.series,16000) && (pt.value===null || Number.isFinite(pt.value)),'Invalid chart point.');
+          const point={x:pt.x,series:pt.series,value:pt.value};
+          if(v.kind==='boxplot'){
+            demand(Array.isArray(pt.box) && pt.box.length===5 && pt.box.every((n,i)=>Number.isFinite(n) && (!i || n>=pt.box[i-1])),'Invalid box plot values.');
+            point.box=pt.box;
+          }
+          return point;
+        };
+        const visual={title:v.title,kind:v.kind,x:v.x,y:v.y,series:v.series,palette:v.palette,format:v.format,points:v.points.map(readPoint)};
+        if(v.target!=null)visual.target=v.target;
+        if(v.kind==='kpi' && v.breakdown){
+          demand(Array.isArray(v.breakdown) && v.breakdown.length<=10000,'Invalid KPI breakdown.');
+          visual.breakdown=v.breakdown.map(readPoint);
+        }
+        return visual;
+      })};
+    });
+  }
   if (data.type === 'Note') clean.note = validateNote(data.note);
   if (data.type === 'Form') {
     demand(string(data.description,12000) && Array.isArray(data.fields) && data.fields.length && data.fields.length <= 100,'Add between 1 and 100 questions.');
     clean.description = data.description;
     clean.fields = data.fields.map(q => {
       demand(q && string(q.id,128) && q.id && string(q.label,2000) && q.label.trim() && kinds.includes(q.type),'Invalid question.');
-      const options = choice(q.type) ? q.options : [];
-      demand(Array.isArray(options) && options.length <= 150 && (!choice(q.type) || options.length) &&
+      const usesOptions=choice(q.type) || questions.isFormGrid(q.type) || q.type==='scale';
+      const options = usesOptions ? q.options : [];
+      demand(Array.isArray(options) && options.length <= 150 && (!usesOptions || options.length) &&
         options.every(v => string(v,500) && v.trim()) && new Set(options).size === options.length,'Each choice question needs distinct options.');
-      return {id:q.id,label:q.label,type:q.type,required:Boolean(q.required),options};
+      if(q.type==='scale')demand(['0','1'].includes(options[0]) && Number(options.at(-1))>=2 && Number(options.at(-1))<=10 && options.every((v,i)=>v===String(i+Number(options[0]))),'Choose a scale between 0 and 10.');
+      if(questions.isFormGrid(q.type))demand(Array.isArray(q.rows) && q.rows.length>=1 && q.rows.length<=50 && q.rows.every(row=>row && string(row.id,128) && row.id && string(row.label,500) && row.label.trim()) && uuidList(q.rows),'Name each grid row.');
+      if(q.grade)demand(choice(q.type) && Number.isInteger(q.grade.points) && q.grade.points>=1 && q.grade.points<=1000 &&
+        Array.isArray(q.grade.correct) && q.grade.correct.length>0 && q.grade.correct.every(v=>options.includes(v)) &&
+        new Set(q.grade.correct).size===q.grade.correct.length && (q.type==='checkbox' || q.grade.correct.length===1),'Choose a valid answer key.');
+      demand(!q.section || string(q.section,500),'Section names must be under 500 characters.');
+      return {id:q.id,label:q.label,type:q.type,required:Boolean(q.required),options,
+        ...(questions.isFormGrid(q.type)?{rows:q.rows.map(({id,label})=>({id,label}))}:{}),
+        ...(q.grade?{grade:{correct:q.grade.correct,points:q.grade.points}}:{}),...(q.section?{section:q.section}:{}),...(q.showIf?{showIf:{id:q.showIf.id,value:q.showIf.value}}:{})};
     });
+    for (const [index,q] of clean.fields.entries()) {
+      if(q.showIf)demand(clean.fields.slice(0,index).some(prev=>prev.id===q.showIf.id && ['select','radio'].includes(prev.type) && prev.options.includes(q.showIf.value)),'Choose an earlier question and a valid answer for this branch.');
+    }
     demand(uuidList(clean.fields),'Question IDs must be unique.');
   }
   if (fileFormats[data.type]) {
@@ -50,12 +100,19 @@ function snapshot(data) {
 }
 function responseAnswers(fields, values) {
   demand(Array.isArray(values) && values.length === fields.length,'Answer the current form questions.');
-  return fields.map((f,i) => {
+  const visible=questions.formVisibility(fields,values);
+  return fields.flatMap((f,i) => {
+    if(!visible[i])return [];
     const v = values[i];
+    if(questions.isFormGrid(f.type)){
+      demand(questions.validGridAnswer(f,v),'Select valid answers in each grid row.');
+      return questions.formAnswerEntries(f,v);
+    }
     if (f.type === 'checkbox') demand(Array.isArray(v) && v.length <= f.options.length && v.every(a => f.options.includes(a)) && new Set(v).size === v.length,'Invalid checkbox selection.');
     else {
       demand(string(v,8000),'Answer is too long.');
-      if (v && choice(f.type)) demand(f.options.includes(v),'Invalid choice.');
+      if (v && (choice(f.type) || f.type==='scale')) demand(f.options.includes(v),'Invalid choice.');
+      if (v && f.type==='time')demand(/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v),'Enter a valid time.');
       if (v && f.type === 'email') demand(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),'Enter a valid email.');
       if (v && f.type === 'number') demand(Number.isFinite(Number(v)) && v.trim(),'Enter a number.');
       if (v && f.type === 'date') {
@@ -118,9 +175,13 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
       res.end(JSON.stringify(data));
     };
     try {
-      if (path === '/shared/' || path === '/shared/view.js' || path === '/shared/view.css' || path === '/shared/questions.js' || path === '/shared/activity.js' || path === '/shared/font.ttf') {
-        if (req.method !== 'GET') fail(405,'Use GET.');
-        const asset = {'/shared/':['share.html','text/html'], '/shared/view.js':['share-view.js','text/javascript'], '/shared/view.css':['share.css','text/css'], '/shared/questions.js':['form-questions.js','text/javascript'], '/shared/activity.js':['share-activity.js','text/javascript'], '/shared/font.ttf':['vendor/fonts/instrument-sans.ttf','font/ttf']}[path];
+      const assets={'/shared/':['share.html','text/html'],'/shared/view.js':['share-view.js','text/javascript'],
+        '/shared/view.css':['share.css','text/css'],'/shared/questions.js':['form-questions.js','text/javascript'],
+        '/shared/activity.js':['share-activity.js','text/javascript'],'/shared/font.ttf':['vendor/fonts/instrument-sans.ttf','font/ttf'],
+        '/shared/chart-data.js':['chart-data.js','text/javascript'],'/shared/plot.js':['vendor/charts/echarts-6.0.0.min.js','text/javascript']};
+      if (Object.hasOwn(assets,path)) {
+        if(req.method!=='GET')fail(405,'Use GET.');
+        const asset=assets[path];
         const body = await readFile(new URL(asset[0],import.meta.url));
         res.writeHead(200,{'Content-Type':asset[1],'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});
         return res.end(body);
@@ -166,7 +227,7 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
         });
         return send(201,{url:(origin || 'http://'+req.headers.host)+'/shared/#'+id});
       }
-      const body = req.method === 'POST' ? await json(req,256*1024) : null;
+      const body = req.method === 'POST' ? await json(req,owner?3*1024*1024+64:256*1024) : null;
       await serialized(id,async () => {
         const state = JSON.parse(await readFile(join(dir,'state.json')));
         if (viewOnly && state.reader!==auth) fail(404,'This share is unavailable.');
@@ -179,24 +240,57 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
           return send(200,{revoked:true});
         }
         if (owner && req.method === 'POST') {
-          demand(typeof body?.accepting === 'boolean','Choose whether this link accepts changes.');
-          state.accepting=body.accepting;
+          if(body && Object.hasOwn(body,'form')){
+            const savedItem=JSON.parse(await readFile(join(dir,'item.json')));
+            demand(savedItem.type==='Form' && body.form && typeof body.form==='object','Choose an updated form.');
+            const updated=snapshot({...savedItem,fields:body.form.fields,description:body.form.description});
+            updated.schemaRevision=(savedItem.schemaRevision || 1)+1;
+            await atomic(join(dir,'item.json'),updated);
+            return send(200,{published:true,schemaRevision:updated.schemaRevision});
+          }else if(body && Object.hasOwn(body,'dashboard')){
+            const savedItem=JSON.parse(await readFile(join(dir,'item.json')));
+            demand(savedItem.type==='Chart' && Array.isArray(body.dashboard),'Choose an updated chart report.');
+            const updated=snapshot({...savedItem,dashboard:body.dashboard});
+            await atomic(join(dir,'item.json'),updated);
+            return send(200,{published:true});
+          }else if(body && Object.hasOwn(body,'restoreNoteRevision')){
+            demand(state.note && Number.isSafeInteger(body.restoreNoteRevision),'Choose a saved note revision.');
+            if(body.baseRevision!==state.revision)fail(409,'The shared note changed. Refresh before restoring a revision.');
+            const target=state.noteHistory?.find(entry=>entry.revision===body.restoreNoteRevision);
+            if(!target)fail(404,'That note revision is unavailable.');
+            advanceSharedNote(state,target.note);
+          }else if(body && Object.hasOwn(body,'closesAt')){
+            const savedItem=JSON.parse(await readFile(join(dir,'item.json')));
+            demand(savedItem.type==='Form' && (body.closesAt===null ||
+              Number.isSafeInteger(body.closesAt) && body.closesAt>Date.now() && body.closesAt<=8640000000000000),
+            'Choose a future closing date for this form.');
+            state.closesAt=body.closesAt;
+          }else{
+            demand(typeof body?.accepting === 'boolean','Choose whether this link accepts changes.');
+            state.accepting=body.accepting;
+          }
           await atomic(join(dir,'state.json'),state);
           notifyViewers(id);
-          return send(200,{accepting:state.accepting});
+          return send(200,{accepting:acceptingChanges(state)});
         }
         if (path === '/shared/activity' && req.method === 'GET') {
-          const version=state.messages.length+'-'+Number(state.accepting!==false);
+          const version=state.messages.length+'-'+Number(acceptingChanges(state))+'-'+state.revision;
           if(req.headers['x-activity-version']===version) return waitForActivity(id,res,version,send);
-          return send(200,{version,messages:state.messages,accepting:!viewOnly && state.accepting!==false,readOnly:viewOnly});
+          return send(200,{version,messages:state.messages,revision:state.revision,accepting:!viewOnly && acceptingChanges(state),readOnly:viewOnly});
         }
         const item = JSON.parse(await readFile(join(dir,'item.json')));
         if (req.method === 'GET' && (owner || path === '/shared/item')) {
-          const result = {item,note:state.note,revision:state.revision,messages:state.messages,accepting:!viewOnly && state.accepting!==false,readOnly:viewOnly};
+          const result = {item,note:state.note,revision:state.revision,messages:state.messages,accepting:!viewOnly && acceptingChanges(state),readOnly:viewOnly};
+          if(item.type==='Form'){
+            result.closesAt=state.closesAt ?? null;
+            result.schemaRevision=item.schemaRevision || 1;
+          }
+          if (!owner && item.type==='Form')result.item={...item,fields:item.fields.map(({grade,...field})=>field)};
           if (!owner && item.type==='Note') delete result.item.note;
           if (owner) {
             const base=(origin || 'http://'+req.headers.host)+'/shared/#';
-            Object.assign(result,{responses:state.responses,url:base+id,viewUrl:state.reader?base+state.reader:null});
+            Object.assign(result,{responses:state.responses,paused:state.accepting===false,url:base+id,viewUrl:state.reader?base+state.reader:null});
+            if(item.type==='Note')result.noteHistory=(state.noteHistory || []).map(({revision,at})=>({revision,at}));
           }
           return send(200,result);
         }
@@ -206,18 +300,25 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
           return res.end(bytes);
         }
         if (!body || req.method !== 'POST') fail(404,'Action not available.');
-        if (state.accepting===false) fail(403,'The owner has closed submissions on this link.');
         if (path === '/shared/note' && item.type === 'Note') {
+          if (!acceptingChanges(state)) fail(403,'The owner has closed submissions on this link.');
           if (body.revision !== state.revision) fail(409,'Another editor saved first. Your draft is still here. Refresh the shared version before saving again.');
-          state.note = validateNote(body.note); state.revision++;
+          advanceSharedNote(state,validateNote(body.note));
         } else if ((path === '/shared/answers' && item.type === 'Form') || (path === '/shared/messages' && item.type !== 'Form')) {
           demand(uuid.test(body.id),'Invalid submission.');
           const responses = item.type === 'Form';
           const list = responses ? state.responses : state.messages;
           if (list.some(entry => entry.id === body.id)) return send(200,{received:true});
+          if (!acceptingChanges(state)) fail(403,'The owner has closed submissions on this link.');
           if (list.length >= 500) fail(409,'This link has reached its submission limit.');
           const entry = {id:body.id,at:Date.now()};
-          if (responses) entry.answers = responseAnswers(item.fields,body.values);
+          if (responses) {
+            if((body.schemaRevision ?? 1)!==(item.schemaRevision || 1)){
+              fail(409,'This form was updated. Reload it to answer the latest questions.');
+            }
+            entry.answers=responseAnswers(item.fields,body.values);
+            const score=questions.formScore(item.fields,entry.answers);if(score)entry.score=score;
+          }
           else {
             demand(string(body.name,100) && body.name.trim() && string(body.text,4000) && body.text.trim(),'Enter your name and a message.');
             Object.assign(entry,{name:body.name.trim(),text:body.text.trim()});
@@ -231,7 +332,7 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
           if (Buffer.byteLength(JSON.stringify(state)) > 6*1024*1024) fail(413,'This link has reached its storage limit.');
         } else fail(404,'Action not available.');
         await atomic(join(dir,'state.json'),state);
-        if(path==='/shared/messages')notifyViewers(id);
+        if(path==='/shared/messages' || path==='/shared/note')notifyViewers(id);
         send(200,{received:true,revision:state.revision});
       });
     } catch (e) {

@@ -1,12 +1,60 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Meeting · Synchronous</title><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="workspace-dialog.css"><script src="workspace-dialog.js" defer></script>
-<script src="call-recorder.js" defer></script><script src="call.js" defer></script></head>
+<script src="zip-store.js" defer></script><script src="call-recorder.js" defer></script><script src="call.js" defer></script></head>
 <body><main>
-<header><span>Synchronous</span><span id="record-indicator" hidden role="status">Recording</span><button id="invite">Copy invite link</button></header>
+<header><span>Synchronous</span><div class="room-indicators"><span id="record-indicator" hidden role="status">Recording</span><span id="transcript-indicator" hidden role="status">Transcription enabled</span></div><button id="invite">Copy invite link</button></header>
 <section id="lobby"><div id="preview" class="tile"><video id="local-video" muted autoplay playsinline></video><span class="initial">You</span></div>
-<form id="join"><h1>Join meeting</h1><label>Your name<input id="name" maxlength="80" autocomplete="given-name" required></label><button class="primary">Join now</button></form></section>
-<section id="stage" hidden><div id="tiles"></div><aside id="side" hidden><h2 id="side-title"></h2><ul id="people"></ul><div id="chat" hidden><ol id="messages" aria-live="polite"></ol><form id="write"><label>Message<input id="message" maxlength="4000" autocomplete="off"></label><button>Send</button></form></div></aside></section>
+<form id="join"><h1>Join meeting</h1><label>Your name<input id="name" maxlength="80" autocomplete="given-name" required></label><button class="primary">Join now</button><button type="button" id="cancel-wait" hidden>Cancel request</button></form></section>
+<section id="stage" hidden>
+  <div class="meeting-video"><div id="tiles"></div><p id="live-caption" role="status" hidden></p></div>
+  <aside id="side" aria-labelledby="side-title" hidden>
+    <div class="meeting-panel-heading"><h2 id="side-title"></h2><button id="close-panel" type="button" aria-label="Close meeting sidebar">×</button></div>
+    <div id="waiting-list" hidden></div><ul id="people"></ul>
+    <button type="button" id="end-meeting" hidden>End meeting for everyone</button>
+    <div id="chat" hidden>
+      <ol id="messages" class="meeting-log" aria-label="Chat messages" role="log"></ol>
+      <form id="write"><label>Message<input id="message" maxlength="4000" autocomplete="off" required></label><button>Send</button></form>
+    </div>
+    <div id="transcript" hidden>
+      <div class="meeting-panel-actions">
+        <button id="transcription-host" type="button" hidden>Enable transcription</button>
+        <button id="transcription-share" type="button" aria-pressed="false">Share my captions</button>
+        <label class="meeting-check"><input id="show-live-captions" type="checkbox" checked> Show live captions</label>
+      </div>
+      <p id="transcription-hint" class="meeting-hint">Share your own captions using your browser’s speech recognition. Your browser may send audio to its speech service. Everyone in the room can see and download shared captions.</p>
+      <p id="transcription-feedback" class="meeting-hint" role="status"></p>
+      <ol id="transcript-lines" class="meeting-log" aria-label="Meeting transcript"></ol>
+    </div>
+    <div id="notes" hidden>
+      <p class="meeting-hint">Everyone in the meeting can edit these notes. Download a copy before leaving.</p>
+      <form id="notes-form">
+        <label>Shared meeting notes<textarea id="notes-text" rows="9" maxlength="12000"></textarea></label>
+        <button type="submit" id="notes-save" disabled>Save notes</button>
+      </form>
+      <p id="notes-status" class="meeting-hint" role="status"></p>
+      <details id="notes-conflict" hidden>
+        <summary>View the latest saved notes</summary>
+        <p id="notes-latest"></p>
+        <button id="notes-use-latest" type="button">Replace my draft with latest notes</button>
+      </details>
+    </div>
+    <div id="assets" hidden>
+      <form id="asset-upload">
+        <label>Meeting document<input id="asset-file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.txt,.csv,.md" required></label>
+        <p class="meeting-hint">Up to 8 MB per file. Everyone in this meeting can download documents while the room is active.</p>
+        <button type="submit">Upload document</button>
+        <p id="asset-status" class="meeting-hint" role="status"></p>
+      </form>
+      <ul id="asset-list" aria-label="Meeting assets"></ul>
+    </div>
+  </aside>
+</section>
 <footer><div id="media-controls"></div><div id="room-controls" hidden></div></footer>
 <details id="devices"><summary>Device settings</summary><label>Camera<select id="cameras"><option value="">System default</option></select></label><label>Microphone<select id="mics"><option value="">System default</option></select></label></details>
-<div id="downloads"></div>
+<div id="downloads">
+  <button type="button" id="export-meeting" hidden>Download meeting archive</button>
+  <button type="button" id="export-chat" hidden>Download chat</button>
+  <button type="button" id="export-transcript" hidden>Download transcript</button>
+  <button type="button" id="export-notes" hidden>Download notes</button>
+</div>
 <p id="status" role="status"></p></main></body></html>

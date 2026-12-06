@@ -1,0 +1,420 @@
+# Function names | expression (@ stands for each name) | expected number, Boolean, quoted text, or typed error.
+# A2:A6 contains 1..5, B2:B6 contains twice those values, C2:C6 alternates x/y.
+# sheet-function-inputs.xlsx contains the source values, criteria in E1:E2 and O1:O2,
+# a matrix in P2:Q3 and the Totals pivot table in U3:V6. Column H holds the tests.
+ABS | @(-7) | 7
+ACOS | @(0) | 1.5707963267948966
+ACOSH | @(1) | 0
+ACOT | @(1) | 0.7853981633974483
+ACOTH | @(2) | 0.5493061443340549
+ASIN | @(1) | 1.5707963267948966
+ASINH | @(1) | 0.881373587019543
+ATAN | @(1) | 0.7853981633974483
+ATAN2 | @(1,1) | 0.7853981633974483
+ATANH | @(0.5) | 0.5493061443340549
+COS | @(PI()) | -1
+COSH | @(0) | 1
+COT | @(PI()/4) | 1
+COTH | @(1) | 1.3130352855
+CSC | @(PI()/2) | 1
+CSCH | @(1) | 0.8509181282
+SEC | @(0) | 1
+SECH | @(0) | 1
+SIN | @(PI()/2) | 1
+SINH | @(1) | 1.1752011936
+TAN | @(PI()/4) | 1
+TANH | @(1) | 0.76159415596
+DEGREES | @(PI()/2) | 90
+RADIANS | @(90) | 1.5707963267948966
+PI | @() | 3.141592653589793
+PHI | @(0) | 0.3989422804
+EXP | @(1) | 2.71828182846
+LN | @(EXP(2)) | 2
+LOG | @(81,3) | 4
+LOG10 | @(1000) | 3
+POWER | @(2,8) | 256
+SQRT | @(81) | 9
+SQRTPI | @(1) | 1.7724538509
+SIGN | @(-4) | -1
+INT | @(-2.3) | -3
+TRUNC | @(-2.34,1) | -2.3
+MOD | @(17,5) | 2
+QUOTIENT | @(17,5) | 3
+ROUND | @(1.236,2) | 1.24
+ROUNDDOWN | @(1.239,2) | 1.23
+ROUNDUP | @(1.231,2) | 1.24
+ROUNDSIG | @(1234,2) | 1200
+CEILING CEILING.MATH CEILING.PRECISE CEILING.XCL ISO.CEILING | @(5,2) | 6
+FLOOR FLOOR.MATH FLOOR.PRECISE FLOOR.XCL | @(5,2) | 4
+MROUND | @(11,3) | 12
+EVEN | @(3) | 4
+ODD | @(4) | 5
+FACT | @(5) | 120
+FACTDOUBLE | @(7) | 105
+COMBIN | @(5,2) | 10
+COMBINA | @(3,2) | 6
+PERMUT | @(5,2) | 20
+PERMUTATIONA | @(3,2) | 9
+MULTINOMIAL | @(2,3) | 10
+GCD GCD_EXCEL2003 | @(12,18) | 6
+LCM LCM_EXCEL2003 | @(6,8) | 24
+RAWSUBTRACT | @(10,3,2) | 5
+SERIESSUM | @(2,0,1,A2:A4) | 17
+RAND RAND.NV | @() | random-unit
+RANDBETWEEN RANDBETWEEN.NV | @(7,7) | 7
+ARABIC | @("XIV") | 14
+ROMAN | @(14) | "XIV"
+BASE | @(31,16,3) | "01F"
+DECIMAL | @("1F",16) | 31
+BIN2DEC | @("1010") | 10
+BIN2HEX | @("1010") | "A"
+BIN2OCT | @("1010") | "12"
+DEC2BIN | @(10) | "1010"
+DEC2HEX | @(10) | "A"
+DEC2OCT | @(10) | "12"
+HEX2BIN | @("A") | "1010"
+HEX2DEC | @("A") | 10
+HEX2OCT | @("A") | "12"
+OCT2BIN | @("12") | "1010"
+OCT2DEC | @("12") | 10
+OCT2HEX | @("12") | "A"
+BITAND | @(6,3) | 2
+BITOR | @(6,3) | 7
+BITXOR | @(6,3) | 5
+BITLSHIFT | @(3,2) | 12
+BITRSHIFT | @(12,2) | 3
+DELTA | @(3,3) | 1
+GESTEP | @(4,3) | 1
+ERF ERF.PRECISE | @(1) | 0.84270079295
+ERFC ERFC.PRECISE | @(1) | 0.15729920705
+BESSELI | @(1,0) | 1.26606587775
+BESSELJ | @(1,0) | 0.76519768656
+BESSELK | @(1,0) | 0.42102443824
+BESSELY | @(1,0) | 0.08825696422
+CONVERT | @(1,"km","m") | 1000
+COMPLEX | @(3,4) | "3+4i"
+IMABS | @("3+4i") | 5
+IMAGINARY | @("3+4i") | 4
+IMREAL | @("3+4i") | 3
+IMARGUMENT | @("i") | 1.57079632679
+IMCONJUGATE | @("3+4i") | "3-4i"
+IMCOS IMCOSH IMSEC IMSECH IMEXP | IMREAL(@("0")) | 1
+IMSIN IMSINH IMTAN | IMREAL(@("0")) | 0
+IMCOT | IMREAL(@(PI()/4)) | 1
+IMCSC | IMREAL(@(PI()/2)) | 1
+IMCSCH | IMREAL(@("1")) | 0.8509181282
+IMDIV | IMREAL(@("4+2i","2")) | 2
+IMLN | IMREAL(@("1")) | 0
+IMLOG10 | IMREAL(@("100")) | 2
+IMLOG2 | IMREAL(@("8")) | 3
+IMPOWER | IMREAL(@("i",2)) | -1
+IMPRODUCT | @("1+i","1-i") | "2"
+IMSQRT | IMAGINARY(@("-4")) | 2
+IMSUB | @("3+4i","1+2i") | "2+2i"
+IMSUM | @("3+4i","1+2i") | "4+6i"
+
+# Logic, inspection, strings and lookup
+AND | @(TRUE(),FALSE()) | false
+OR XOR | @(TRUE(),FALSE()) | true
+NOT | @(FALSE()) | true
+TRUE | @() | true
+FALSE | @() | false
+IF | @(A2=1,"yes","no") | "yes"
+IFS | @(FALSE(),3,TRUE(),7) | 7
+IFERROR | @(1/0,8) | 8
+IFNA | @(NA(),9) | 9
+SWITCH | @(2,1,"one",2,"two","other") | "two"
+NA | @() | #N/A
+ERROR.TYPE | @(NA()) | 7
+ERRORTYPE | @(NA()) | 32767
+ISBLANK | @(F5) | true
+ISERR | @(1/0) | true
+ISERROR ISNA | @(NA()) | true
+ISEVEN | @(4) | true
+ISEVEN_ADD | @(4) | logical-one
+ISODD | @(3) | true
+ISODD_ADD | @(3) | logical-one
+ISFORMULA | @(F2) | true
+ISLOGICAL | @(TRUE()) | true
+ISNONTEXT ISNUMBER | @(3) | true
+ISREF | @(A2) | true
+ISTEXT | @("a") | true
+TYPE | @("a") | 2
+N | @(TRUE()) | 1
+T | @("abc") | "abc"
+FORMULA | @(F2) | "=A2+B2"
+CELL | @("col",B2) | 2
+INFO | @("recalc") | nonempty-text
+ADDRESS | @(2,3) | "$C$2"
+AREAS | @(A2:B6) | 1
+CHOOSE | @(2,"a","b","c") | "b"
+COLUMN | @(C5) | 3
+COLUMNS | @(A2:C5) | 3
+ROW | @(C5) | 5
+ROWS | @(A2:C5) | 4
+INDEX | @(A2:B6,3,2) | 6
+INDIRECT | @("B4") | 6
+OFFSET | @(A2,2,1) | 6
+LOOKUP | @(3,A2:A6,B2:B6) | 6
+MATCH | @(4,A2:A6,0) | 4
+VLOOKUP | @(3,A2:B6,2,0) | 6
+HLOOKUP | @("twice",A1:C6,4,0) | 6
+XLOOKUP | @(4,A2:A6,B2:B6) | 8
+SHEET | @(A1) | 1
+SHEETS | @() | 1
+HYPERLINK | @("https://example.com","Example") | "Example"
+ASC | @("ＡＢ") | "AB"
+JIS | @("AB") | "ＡＢ"
+CHAR UNICHAR | @(65) | "A"
+CODE UNICODE | @("A") | 65
+CLEAN | @("a"&CHAR(10)&"b") | "ab"
+CONCAT CONCATENATE | @("ab","cd") | "abcd"
+EXACT | @("a","A") | false
+FIND FINDB | @("bc","abcd") | 2
+SEARCH SEARCHB | @("BC","abcd") | 2
+FIXED | @(12.345,2,TRUE()) | "12.35"
+LEFT LEFTB | @("abcd",2) | "ab"
+LEN LENB | @("abcd") | 4
+LOWER | @("AbC") | "abc"
+MID MIDB | @("abcd",2,2) | "bc"
+NUMBERVALUE | @("1.234,5",",",".") | 1234.5
+PROPER | @("hello world") | "Hello World"
+REGEX | @("abc123","[0-9]+") | "123"
+REPLACE REPLACEB | @("abcd",2,2,"XX") | "aXXd"
+REPT | @("ab",3) | "ababab"
+RIGHT RIGHTB | @("abcd",2) | "cd"
+ROT13 | @("Abc") | "Nop"
+SUBSTITUTE | @("abcabc","b","X",2) | "abcaXc"
+TEXT | @(3.5,"0.00") | "3.50"
+TEXTJOIN | @("-",TRUE(),"a","","b") | "a-b"
+TRIM | @("  a   b  ") | "a b"
+UPPER | @("Abc") | "ABC"
+VALUE | @("123.5") | 123.5
+ENCODEURL | @("a b") | "a%20b"
+FILTERXML | @("<r><v>ok</v></r>","/r/v") | "ok"
+COLOR | @(255,0,0) | 16711680
+BAHTTEXT | @(1) | "หนึ่งบาทถ้วน"
+
+# Aggregation and statistical identities
+SUBTOTAL | @(9,A2:A6) | 15
+SUM | @(A2:A6) | 15
+AVERAGE AVERAGEA MEDIAN | @(A2:A6) | 3
+AVEDEV | @(A2:A6) | 1.2
+COUNT COUNTA | @(A2:A6) | 5
+COUNTBLANK | @(F3:F5) | 3
+COUNTIF | @(C2:C6,"x") | 3
+COUNTIFS | @(C2:C6,"x",A2:A6,">1") | 2
+MIN MINA | @(A2:A6) | 1
+MAX MAXA | @(A2:A6) | 5
+SUMIF | @(C2:C6,"x",B2:B6) | 18
+SUMIFS | @(B2:B6,C2:C6,"x",A2:A6,">1") | 16
+AVERAGEIF | @(C2:C6,"x",B2:B6) | 6
+AVERAGEIFS | @(B2:B6,C2:C6,"x",A2:A6,">1") | 8
+MINIFS | @(B2:B6,C2:C6,"y") | 4
+MAXIFS | @(B2:B6,C2:C6,"y") | 8
+PRODUCT | @(A2:A6) | 120
+SUMPRODUCT | @(A2:A6,B2:B6) | 110
+SUMSQ | @(A2:A6) | 55
+SUMX2MY2 | @(B2:B6,A2:A6) | 165
+SUMX2PY2 | @(B2:B6,A2:A6) | 275
+SUMXMY2 | @(B2:B6,A2:A6) | 55
+AGGREGATE | @(9,0,A2:A6) | 15
+LARGE | @(A2:A6,2) | 4
+SMALL | @(A2:A6,2) | 2
+PERCENTILE PERCENTILE.INC PERCENTILE.EXC | @(A2:A6,0.5) | 3
+PERCENTRANK PERCENTRANK.INC PERCENTRANK.EXC | @(A2:A6,3) | 0.5
+QUARTILE QUARTILE.INC QUARTILE.EXC | @(A2:A6,2) | 3
+RANK RANK.AVG RANK.EQ | @(4,A2:A6,0) | 2
+MODE MODE.MULT MODE.SNGL | @(1,3,3,4) | 3
+DEVSQ | @(A2:A6) | 10
+STDEV STDEV.S STDEVA | @(A2:A6) | 1.58113883008
+STDEVP STDEV.P STDEVPA | @(A2:A6) | 1.41421356237
+VAR VAR.S VARA | @(A2:A6) | 2.5
+VARP VAR.P VARPA | @(A2:A6) | 2
+GEOMEAN | @(1,4,16) | 4
+HARMEAN | @(1,2,4) | 1.71428571429
+TRIMMEAN | @(A2:A6,0.4) | 3
+SKEW SKEWP | @(A2:A6) | 0
+KURT | @(A2:A6) | -1.2
+CORREL PEARSON RSQ | @(B2:B6,A2:A6) | 1
+COVAR COVARIANCE.P | @(B2:B6,A2:A6) | 4
+COVARIANCE.S | @(B2:B6,A2:A6) | 5
+SLOPE LINEST | @(B2:B6,A2:A6) | 2
+INTERCEPT STEYX | @(B2:B6,A2:A6) | 0
+FORECAST FORECAST.LINEAR | @(6,B2:B6,A2:A6) | 12
+TREND | @(B2:B6,A2:A6,6) | 12
+GROWTH | @(M2:M6,A2:A6,6) | 64
+LOGEST | @(M2:M6,A2:A6) | 2
+FISHER | @(0.5) | 0.549306144334
+FISHERINV | @(0) | 0
+STANDARDIZE | @(7,3,2) | 2
+FREQUENCY | INDEX(@(A2:A6,A3:A4),1) | 2
+MDETERM | @(P2:Q3) | -2
+MINVERSE | INDEX(@(P2:Q3),1,1) | -2
+MMULT | INDEX(@(P2:Q3,P2:Q3),2,2) | 22
+MUNIT | INDEX(@(3),2,2) | 1
+TRANSPOSE | INDEX(@(P2:Q3),1,2) | 3
+
+# Calendar (Excel's 1900 date system), time and database functions
+DATE | @(2024,2,29) | 45351
+DATEVALUE | @("2024-02-29") | 45351
+DATEDIF | @(DATE(2020,2,2),DATE(2024,2,1),"y") | 3
+DAY | @(DATE(2024,2,29)) | 29
+DAYS | @(DATE(2024,3,1),DATE(2024,2,28)) | 2
+DAYS360 | @(DATE(2024,1,1),DATE(2024,7,1)) | 180
+DAYSINMONTH | @(DATE(2024,2,2)) | 29
+DAYSINYEAR | @(DATE(2024,2,2)) | 366
+EASTERSUNDAY | @(2024) | 45382
+EDATE EOMONTH | @(DATE(2024,1,31),1) | 45351
+HOUR | @(TIME(13,45,56)) | 13
+MINUTE | @(TIME(13,45,56)) | 45
+SECOND | @(TIME(13,45,56)) | 56
+ISLEAPYEAR | @(DATE(2024,2,2)) | 1
+ISOWEEKNUM | @(DATE(2021,1,1)) | 53
+MONTH | @(DATE(2024,2,29)) | 2
+MONTHS | @(DATE(2024,1,1),DATE(2024,3,1),0) | 2
+NETWORKDAYS NETWORKDAYS_EXCEL2003 NETWORKDAYS.INTL | @(DATE(2024,1,1),DATE(2024,1,7)) | 5
+NOW | @() | current-minute
+TODAY | @() | current-date
+TIME | @(12,30,0) | 0.520833333333333
+TIMEVALUE | @("12:30:00") | 0.520833333333333
+WEEKDAY | @(DATE(2024,1,1),2) | 1
+WEEKNUM WEEKNUM_OOO WEEKNUM_EXCEL2003 | @(DATE(2024,1,9),2) | 2
+WEEKS | @(DATE(2024,1,1),DATE(2024,1,15),0) | 2
+WEEKSINYEAR | @(DATE(2020,6,1)) | 53
+WORKDAY WORKDAY.INTL | @(DATE(2024,1,5),1) | 45299
+YEAR | @(DATE(2024,2,29)) | 2024
+YEARFRAC | @(DATE(2024,1,1),DATE(2024,7,1),0) | 0.5
+YEARS | @(DATE(2020,1,1),DATE(2024,1,1),0) | 4
+DAVERAGE | @(A1:C6,"twice",E1:E2) | 6
+DCOUNT DCOUNTA | @(A1:C6,"twice",E1:E2) | 3
+DGET | @(A1:C6,"twice",O1:O2) | 6
+DMAX | @(A1:C6,"twice",E1:E2) | 10
+DMIN | @(A1:C6,"twice",E1:E2) | 2
+DPRODUCT | @(A1:C6,"twice",E1:E2) | 120
+DSTDEV | @(A1:C6,"twice",E1:E2) | 4
+DSTDEVP | @(A1:C6,"twice",E1:E2) | 3.26598632371
+DSUM | @(A1:C6,"twice",E1:E2) | 18
+DVAR | @(A1:C6,"twice",E1:E2) | 16
+DVARP | @(A1:C6,"twice",E1:E2) | 10.6666666666667
+
+# Probability distributions and linear forecasts
+B | @(4,0.5,2) | 0.375
+BETA.DIST | @(0.25,1,1,TRUE()) | 0.25
+BETADIST | @(0.25,1,1) | 0.25
+BETA.INV BETAINV | @(0.25,1,1) | 0.25
+BINOM.DIST BINOMDIST | @(2,4,0.5,FALSE()) | 0.375
+BINOM.INV CRITBINOM | @(4,0.5,0.5) | 2
+CHIDIST CHISQ.DIST.RT | @(2,2) | 0.36787944117
+CHISQ.DIST CHISQDIST | @(2,2,TRUE()) | 0.63212055883
+CHIINV CHISQ.INV.RT CHISQ.INV CHISQINV | @(0.5,2) | 1.38629436112
+CHISQ.TEST CHITEST | @(P2:Q3,P2:Q3) | 1
+CONFIDENCE CONFIDENCE.NORM | @(0.05,1,4) | 0.97998199227
+CONFIDENCE.T | @(0.05,1,4) | 1.59122315264
+EXPON.DIST EXPONDIST | @(1,1,TRUE()) | 0.63212055883
+F.DIST | @(1,5,5,TRUE()) | 0.5
+FDIST F.DIST.RT | @(1,5,5) | 0.5
+FINV F.INV F.INV.RT | @(0.5,5,5) | 1
+FTEST F.TEST | @(A2:A6,A2:A6) | 1
+GAMMA | @(5) | 24
+GAMMA.DIST GAMMADIST | @(1,1,1,TRUE()) | 0.63212055883
+GAMMA.INV GAMMAINV | @(0.5,1,1) | 0.69314718056
+GAMMALN GAMMALN.PRECISE | @(5) | 3.17805383035
+GAUSS | @(1) | 0.34134474607
+HYPGEOM.DIST | @(1,2,2,4,FALSE()) | 0.66666666667
+HYPGEOMDIST | @(1,2,2,4) | 0.66666666667
+LOGINV LOGNORM.INV | @(0.5,0,1) | 1
+LOGNORMDIST | @(1,0,1) | 0.5
+LOGNORM.DIST | @(1,0,1,TRUE()) | 0.5
+NEGBINOM.DIST | @(1,1,0.5,FALSE()) | 0.25
+NEGBINOMDIST | @(1,1,0.5) | 0.25
+NORM.DIST NORMDIST | @(0,0,1,TRUE()) | 0.5
+NORM.INV NORMINV | @(0.5,3,2) | 3
+NORM.S.DIST | @(0,TRUE()) | 0.5
+NORMSDIST | @(0) | 0.5
+NORM.S.INV NORMSINV | @(0.5) | 0
+POISSON POISSON.DIST | @(0,1,FALSE()) | 0.36787944117
+PROB | @(A2:A6,N2:N6,2,4) | 0.6
+T.DIST | @(0,5,TRUE()) | 0.5
+T.DIST.2T | @(0,5) | 1
+T.DIST.RT | @(0,5) | 0.5
+TDIST | @(1,1,2) | 0.5
+T.INV | @(0.75,1) | 1
+TINV T.INV.2T | @(0.5,1) | 1
+TTEST T.TEST | @(A2:A6,A2:A6,2,2) | 1
+WEIBULL WEIBULL.DIST | @(1,1,1,TRUE()) | 0.63212055883
+ZTEST Z.TEST | @(A2:A6,3,2) | 0.5
+FORECAST.ETS.ADD FORECAST.ETS.MULT | @(6,B2:B6,A2:A6,0) | 12
+FORECAST.ETS.PI.ADD FORECAST.ETS.PI.MULT | @(6,B2:B6,A2:A6,0.95,0) | 0
+FORECAST.ETS.SEASONALITY | @(B2:B6,A2:A6) | 1
+FORECAST.ETS.STAT.ADD FORECAST.ETS.STAT.MULT | @(B2:B6,A2:A6,8,0) | 1
+FOURIER | INDEX(@(P2:P3,1),1,1) | 4
+
+# Financial functions. Endpoints K1:K2 are -100 and 110, one year apart in L1:L2.
+ACCRINT | @(DATE(2023,1,1),DATE(2023,7,1),DATE(2023,7,1),0.1,1000,2,0) | 50
+ACCRINTM | @(DATE(2023,1,1),DATE(2023,7,1),0.1,1000,0) | 50
+AMORDEGRC | @(2000,DATE(2020,2,1),DATE(2020,12,31),10,4,0.1,0) | 163
+AMORLINC | @(1000,DATE(2023,1,1),DATE(2024,1,1),0,0,0.1,3) | 100
+COUPDAYBS | @(DATE(2023,4,1),DATE(2024,1,1),2,0) | 90
+COUPDAYS | @(DATE(2023,4,1),DATE(2024,1,1),2,0) | 180
+COUPDAYSNC | @(DATE(2023,4,1),DATE(2024,1,1),2,0) | 90
+COUPNCD | @(DATE(2023,4,1),DATE(2024,1,1),2,0) | 45108
+COUPNUM | @(DATE(2023,4,1),DATE(2024,1,1),2,0) | 2
+COUPPCD | @(DATE(2023,4,1),DATE(2024,1,1),2,0) | 44927
+CUMIPMT CUMIPMT_ADD | @(0.1,1,100,1,1,0) | -10
+CUMPRINC CUMPRINC_ADD | @(0.1,1,100,1,1,0) | -100
+DB | @(1000,100,1,1) | 900
+DDB | @(1000,100,5,1) | 400
+DISC | @(DATE(2023,1,1),DATE(2024,1,1),90,100,3) | 0.1
+DOLLAR | @(12.3,2) | "$12.30"
+DOLLARDE | @(1.02,16) | 1.125
+DOLLARFR | @(1.125,16) | 1.02
+DURATION | @(DATE(2023,1,1),DATE(2024,1,1),0,0.1,1,3) | 1
+MDURATION | @(DATE(2023,1,1),DATE(2024,1,1),0,0.1,1,3) | 0.90909090909
+EFFECTIVE EFFECT_ADD | @(0.1,2) | 0.1025
+EUROCONVERT | @(100,"EUR","DEM",TRUE()) | 195.583
+CONVERT_OOO | @(100,"EUR","DEM") | 195.583
+FV | @(0.1,2,0,-100) | 121
+FVSCHEDULE | @(100,N2:N3) | 144
+INTRATE | @(DATE(2023,1,1),DATE(2024,1,1),100,110,3) | 0.1
+IPMT | @(0.1,1,1,100) | -10
+IRR | @(K1:K2) | 0.1
+ISPMT | @(0.1,1,2,100) | -5
+MIRR | @(K1:K2,0.05,0.05) | 0.1
+NOMINAL NOMINAL_ADD | @(0.1025,2) | 0.1
+NPER | @(0.1,0,-100,121) | 2
+NPV | @(0.1,110) | 100
+PDURATION | @(0.1,100,121) | 2
+PMT | @(0.1,1,100) | -110
+PPMT | @(0.1,1,1,100) | -100
+PRICE | @(DATE(2023,1,1),DATE(2025,1,1),0.05,0.05,100,1,0) | 100
+PRICEDISC | @(DATE(2023,1,1),DATE(2024,1,1),0.1,100,3) | 90
+PRICEMAT | @(DATE(2023,1,1),DATE(2024,1,1),DATE(2023,1,1),0.05,0.05,3) | 100
+PV | @(0.1,2,0,-121) | 100
+RATE | @(2,0,-100,121) | 0.1
+RECEIVED | @(DATE(2023,1,1),DATE(2024,1,1),90,0.1,3) | 100
+RRI | @(2,100,121) | 0.1
+SLN | @(1000,100,5) | 180
+SYD | @(1000,100,5,1) | 300
+TBILLPRICE | @(DATE(2023,1,1),DATE(2023,6,30),0.1) | 95
+TBILLEQ | @(DATE(2023,1,1),DATE(2023,6,30),0.1) | 0.106725146199
+TBILLYIELD | @(DATE(2023,1,1),DATE(2023,6,30),95) | 0.105263157895
+VDB | @(1000,100,5,0,1) | 400
+XIRR | @(K1:K2,L1:L2) | 0.1
+XNPV | @(0.1,K1:K2,L1:L2) | 0
+YIELD | @(DATE(2023,1,1),DATE(2025,1,1),0.05,100,100,1,0) | 0.05
+YIELDDISC | @(DATE(2023,1,1),DATE(2024,1,1),90,100,3) | 0.111111111111
+YIELDMAT | @(DATE(2023,1,1),DATE(2024,1,1),DATE(2023,1,1),0.05,100,3) | 0.05
+ODDFPRICE | @(DATE(2023,7,1),DATE(2025,1,1),DATE(2023,1,1),DATE(2024,1,1),0.05,0.05,100,1,0) | 99.96950765959599
+ODDFYIELD | @(DATE(2023,7,1),DATE(2025,1,1),DATE(2023,1,1),DATE(2024,1,1),0.05,99.96950765959599,100,1,0) | 0.05
+ODDLPRICE | ROUND(@(DATE(1999,2,7),DATE(1999,6,15),DATE(1998,10,15),0.0375,0.0405,100,2,0),5) | 99.87829
+ODDLYIELD | ROUND(@(DATE(1999,4,20),DATE(1999,6,15),DATE(1998,10,15),0.0375,99.875,100,2,0),6) | 0.044873
+OPT_PROB_HIT | @(100,0.2,0,1,0,90) | 1
+OPT_PROB_INMONEY | @(100,0.2,0.02,1,0,100) | 0.5
+OPT_TOUCH | @(100,0.2,0,0,1,0,90,"d","i","c") | 1
+OPT_BARRIER | @(100,0.2,0,0,1,100,0,90,0,"c","o","c") | 0
+CURRENT | 4+@() | 8
+STYLE | 7+@("Default") | 7
+GETPIVOTDATA | @("Sum - twice",U4) | 30
+DDE | @("synchronous-test","offline","value") | external-dde
+WEBSERVICE | @("{{LOCAL_ORIGIN}}/formula-test/value") | external-http

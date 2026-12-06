@@ -3,8 +3,8 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {createMeetingService,meetingNetwork} from './meeting-service.mjs';
 const origin = new URL(process.env.SYNCHRONOUS_MEETING_ORIGIN || 'http://127.0.0.1:8081').origin;
-const handle = createMeetingService(meetingNetwork());
-const assets = new Map([['/workspace-dialog.js','text/javascript'],['/workspace-dialog.css','text/css'],['/vendor/fonts/instrument-sans.ttf','font/ttf'],['/call.html','text/html'],['/call.css','text/css'],['/call.js','text/javascript'],['/call-recorder.js','text/javascript']]);
+const handle = createMeetingService({...meetingNetwork(),archiveDirectory:process.env.SYNCHRONOUS_MEETING_ARCHIVE_DIR || '.synchronous-data/meeting-archives'});
+const assets = new Map([['/workspace-dialog.js','text/javascript'],['/workspace-dialog.css','text/css'],['/vendor/fonts/instrument-sans.ttf','font/ttf'],['/call.html','text/html'],['/call.css','text/css'],['/call.js','text/javascript'],['/call-recorder.js','text/javascript'],['/zip-store.js','text/javascript']]);
 createServer(async (req,res) => {
   const pathname = req.url.split('?')[0];
   if (req.headers.origin && req.headers.origin !== origin) {res.writeHead(403);res.end();return;}

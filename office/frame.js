@@ -98,11 +98,13 @@ function identifyOfficeCopies(){
         'text/plain':new Blob([text],{type:'text/plain'}),
         'text/html':new Blob([span.outerHTML],{type:'text/html'})
       };
+      let workspaceDrawing;
       if(/\.(pptx?|odp|odg)$/i.test(documentName)){
         const {png,drawing}=await copiedDrawingFormats(token);
         if(officeClipboardToken!==token)return;
+        workspaceDrawing=drawing;
         if(png)formats['image/png']=new Blob([png],{type:'image/png'});
-        if(drawing){
+        if(drawing && (typeof ClipboardItem.supports!=='function' || ClipboardItem.supports(webDrawingFormat))){
           try {
             await systemClipboard.write([new ClipboardItem({...formats,[webDrawingFormat]:new Blob([drawing],{type:drawingMime})})]);
             return;
@@ -113,6 +115,7 @@ function identifyOfficeCopies(){
         }
       }
       await systemClipboard.write([new ClipboardItem(formats)]);
+      if(workspaceDrawing && officeClipboardToken===token)parent.rememberOfficeDrawing?.(token,workspaceDrawing);
     }catch(error){
       if(officeClipboardToken===token)officeClipboardToken=undefined;
       if(!text)throw error;
@@ -172,7 +175,8 @@ function sendClipboardContent(parts,plainOnly=false) {
   if(plainOnly)parts=parts.filter(part=>part.type==='text/plain');
   const htmlPart=parts.find(part=>part.type==='text/html');
   const drawing=/\.(pptx?|odp|odg)$/i.test(documentName);
-  const internal=officeClipboardToken && htmlPart?.data.includes('data-synchronous-office-copy="'+officeClipboardToken+'"');
+  const marker=htmlPart?.data.match(/data-synchronous-office-copy="([a-f0-9-]{36})"/)?.[1];
+  const internal=officeClipboardToken && marker===officeClipboardToken;
   if (internal && !plainOnly && /\.(pptx?|odp|odg)$/i.test(documentName)) {
     canvas.focus();
     officeThread.postMessage({kind:'paste-native-drawing'});
@@ -181,8 +185,10 @@ function sendClipboardContent(parts,plainOnly=false) {
   // The marker represents our private native selection. When another document
   // receives the copy, import the editable drawing, PNG or text instead of the marker.
   const vector=drawing && parts.find(part=>part.type===webDrawingFormat);
+  const tabDrawing=drawing && !vector && marker && parent.copiedOfficeDrawing?.(marker);
   const picture=parts.find(part=>part.type==='image/png');
   if(vector)parts=[vector];
+  else if(tabDrawing)parts=[{type:webDrawingFormat,data:tabDrawing}];
   else if(picture && htmlPart?.data.includes('data-synchronous-office-copy="'))parts=[picture];
   else if(internal){
     parts=parts.filter(part=>part!==htmlPart && (part.type!=='text/plain' || part.data.length));
@@ -203,6 +209,10 @@ function sendClipboardContent(parts,plainOnly=false) {
   officeThread.postMessage({kind:'paste-content',parts,importId,preferNative:!drawing && !plainOnly && (!officeClipboardToken || !!internal)});
 }
 let pasteShortcut;
+function drawingCopyInProgress(){
+  if(pendingClipboardWrite && officeClipboardToken && /\.(pptx?|odp|odg)$/i.test(documentName))
+    return {write:pendingClipboardWrite,token:officeClipboardToken};
+}
 function claimShortcut(request){
   if(request!==pasteShortcut || request.handled)return false;
   request.handled=true;
@@ -211,6 +221,19 @@ function claimShortcut(request){
 }
 async function pasteFromBrowser(shortcut){
   try {
+    // A quick cut/paste can arrive while WebKit is still publishing the PNG.
+    // Wait for that copy and paste its editable object directly into this file.
+    const drawing=!shortcut?.plainOnly && (shortcut?.drawingCopy || drawingCopyInProgress());
+    if(drawing) {
+      await drawing.write;
+      if(drawing.token===officeClipboardToken){
+        if(!shortcut || claimShortcut(shortcut)){
+          canvas.focus();
+          officeThread.postMessage({kind:'paste-native-drawing'});
+        }
+        return;
+      }
+    }
     await pendingClipboardWrite;
     const parts=[];
     if(navigator.clipboard?.read){
@@ -233,12 +256,12 @@ async function pasteFromBrowser(shortcut){
     canvas.focus();
   }
 }
-const workspacePaste=()=>/\.(docx?|odt|rtf|xlsx?|ods|pptx?|odp|odg)$/i.test(documentName || '') && !canvas.getAttribute('aria-label')?.endsWith(' dialog');
+const hasActiveDocument=()=>/\.(docx?|odt|rtf|xlsx?|ods|pptx?|odp|odg)$/i.test(documentName || '') && !canvas.getAttribute('aria-label')?.endsWith(' dialog');
 canvas.addEventListener('paste',async event=>{
-  if(!workspacePaste() || !event.clipboardData)return;
+  if(!hasActiveDocument() || !event.clipboardData)return;
   event.preventDefault();event.stopImmediatePropagation();
   const shortcut=pasteShortcut;
-  if(pendingClipboardWrite){pasteFromBrowser(shortcut);return;}
+  if(pendingClipboardWrite || shortcut?.drawingCopy){pasteFromBrowser(shortcut);return;}
   const data=event.clipboardData;
   const parts=['text/html','text/plain'].filter(type=>data.types.includes(type)).map(type=>({type,data:data.getData(type)}));
   const image=Array.from(data.files).find(file=>file.type==='image/png');
@@ -295,38 +318,61 @@ var Module = {
     }
   }],
   uno_scripts: [asset('vendor/zeta.js'), asset('editor-theme.js'), asset('choice-dialog.js'), asset('../office-package.js'), asset('thread.js')],
-  locateFile: path => asset('runtime/' + (path === 'soffice.wasm' ? 'soffice.dark.wasm?v=c44e8fd1ca08' : path)),
+  locateFile: path => asset('runtime/' + (path === 'soffice.wasm' ? 'soffice.dark.wasm?v=e4537614c521' : path)),
   onAbort: () => notify({ kind: 'error', message: 'The office engine stopped. Reopen the file to try again.' })
 };
 canvas.addEventListener('contextmenu', event => event.preventDefault());
+const editingShortcuts = new Map(Object.entries({
+  a:'SelectAll', b:'Bold', c:'Copy', i:'Italic', u:'Underline', x:'Cut',
+  y:'Redo', z:'Undo', 'shift+z':'Redo', f:'SearchDialog'
+}));
 canvas.addEventListener('keydown', event => {
+  if(event.isComposing)return;
+  const modifier=event.ctrlKey !== event.metaKey && !event.altKey;
+  const key=event.key.toLowerCase();
   // Prefer the trusted paste event. Some browser/engine combinations deliver only the key.
-  if((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase()==='v' && workspacePaste()){
+  if(modifier && key==='v' && hasActiveDocument()){
     event.stopImmediatePropagation();
-    const shortcut=pasteShortcut={plainOnly:event.shiftKey,handled:false};
+    const shortcut=pasteShortcut={plainOnly:event.shiftKey,handled:false,drawingCopy:drawingCopyInProgress()};
     setTimeout(()=>{if(pasteShortcut===shortcut && !shortcut.handled)pasteFromBrowser(shortcut);},60);
     return;
   }
   event.preventDefault();
-  if((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==='a' && /\.(docx?|odt|rtf|odg|odp|pptx?)$/i.test(documentName || '') && !canvas.getAttribute('aria-label')?.endsWith(' dialog')) {
+  // Writer's canvas has its own text cursor for document and line navigation.
+  if(modifier && hasActiveDocument() && /\.(docx?|odt|rtf)$/i.test(documentName)){
+    const boundary = {home:'start',end:'end'}[key] ||
+      (event.metaKey && {arrowup:'start',arrowdown:'end',arrowleft:'line-start',arrowright:'line-end'}[key]);
+    if(boundary){
+      event.stopImmediatePropagation();
+      officeThread?.postMessage({kind:'move-text-cursor',boundary,extend:event.shiftKey});
+      return;
+    }
+  }
+  const command=modifier && editingShortcuts.get((event.shiftKey?'shift+':'')+key);
+  if(command && officeThread && hasActiveDocument()){
     event.stopImmediatePropagation();
-    officeThread.postMessage({kind:'select-all'});
+    officeThread.postMessage({kind:'edit-shortcut',command});
     return;
   }
   if (documentName && /\.(ods|xlsx|xls)$/.test(documentName)) {
+    if (event.key==='F2' && !cellEditing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && hasActiveDocument()) {
+      event.stopImmediatePropagation();
+      updateNavigation?.({kind:'edit-selected-cell'});
+      return;
+    }
     if (['Enter','Tab','Escape'].includes(event.key)) setCellEditing(false);
-    else if (event.key === 'F2' || (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1)) setCellEditing(true);
+    else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) setCellEditing(true);
   }
   if (event.key === 'F5' && /\.(ppt|pptx|odp)$/.test(documentName || '')) {
     event.stopImmediatePropagation();
     startSlideShow(event.shiftKey);
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+  if (modifier && !event.shiftKey && key === 's' && hasActiveDocument()) {
     event.stopImmediatePropagation();
     notify({ kind: 'save-request' });
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
+  if (modifier && !event.shiftKey && key === 'p' && hasActiveDocument()) {
     event.stopImmediatePropagation();
     notify({kind:'file-action',action:'print'});
   }
@@ -373,6 +419,7 @@ async function boot() {
           pendingClipboardWrite.then(()=>notify(data));return;
         }
         if(data.kind==='clipboard-imported'){drawingImports.delete(data.id);return;}
+        if(data.kind==='sheet-functions')return; // Delivered to the requesting function picker.
         if(data.kind==='started'){
           if(!started){started=true;notify(data);}
           return;
@@ -437,7 +484,7 @@ window.addEventListener('message', function connect(event) {
   host = event.ports[0];
   host.onmessage = async ({ data }) => {
     try {
-      if (data.commit && (data.kind === 'save' || data.kind === 'convert')) {
+      if (data.commit && (data.kind === 'save' || data.kind === 'convert' || data.kind === 'chart-source')) {
         updateNavigation?.commitFormula();
         if(cellEditing) await finishCellEdit();
       }
@@ -450,8 +497,9 @@ window.addEventListener('message', function connect(event) {
       }
       if (data.kind === 'save') officeThread.postMessage(data);
       if (data.kind === 'check-edits') officeThread.postMessage(data);
-      if (data.kind === 'context' || data.kind === 'convert') officeThread.postMessage(data);
+      if (data.kind === 'context' || data.kind === 'convert' || data.kind === 'chart-source') officeThread.postMessage(data);
     } catch {
+      if(data.kind==='chart-source')return notify({kind:'chart-source',id:data.id,error:'Could not read the active worksheet.'});
       notify({ kind: 'error', message: 'The browser could not read the Office file.' });
     }
   };

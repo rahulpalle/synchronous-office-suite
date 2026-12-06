@@ -24,8 +24,10 @@ async function betaRequest(path,options) {
 const betaValues=new Map(Object.entries(betaAccount.values));
 const betaPending=new Map();
 let betaTask,betaTimer,betaStateTag,betaBlocked=false,betaEpoch=0,betaShared=[];
-function betaStatus(message){
-  const footer=document.querySelector('.sidebar-footer');if(footer){footer.textContent=message;footer.title=message;}
+function betaStatus(message=''){
+  const status=document.getElementById('workspace-sync-error');
+  if(status.textContent!==message)status.textContent=message;
+  status.hidden=!message;
 }
 function betaApply(data) {
   for(const k of new Set([...betaValues.keys(),...Object.keys(data)])){
@@ -41,7 +43,7 @@ function betaSet(key,after) {
   if(before===after)return;
   const pending=betaPending.get(key);betaPending.set(key,{key,before:pending?pending.before:before,after});
   if(after===null)betaValues.delete(key);else betaValues.set(key,after);
-  betaStatus('Saving to your account…');clearTimeout(betaTimer);
+  clearTimeout(betaTimer);
   betaTimer=setTimeout(()=>betaFlush().catch(()=>{}),150);
 }
 window.betaStore={getItem:key=>betaValues.get(key) ?? null,setItem:(key,v)=>betaSet(key,String(v)),removeItem:key=>betaSet(key,null)};
@@ -69,7 +71,7 @@ function betaFlush() {
       betaApply(data);
       betaStateTag=response.headers.get('ETag');
     }
-    betaStatus('Saved to your account');
+    betaStatus();
   })().catch(e=>{betaBlocked=e.status===409;betaStatus(e.message);throw e;}).finally(()=>{betaTask=null;});
   return betaTask;
 }
@@ -84,6 +86,7 @@ async function betaRefresh(){
   }
   const shared=await (await betaRequest('/beta/office/shared')).json();
   if(seq===betaEpoch && JSON.stringify(shared)!==JSON.stringify(betaShared)){betaShared=shared;render();}
+  if(seq===betaEpoch)betaStatus();
 }
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 window.addEventListener('beforeunload',e=>{if(betaPending.size && !document.body.hidden)e.preventDefault();});
@@ -111,17 +114,36 @@ function betaInviteEditors(id,saveBeforeRemoval) {
   refresh().catch(e=>status.textContent=e.message);
 }
 function mountHostedOffice(file,isNew,options) {
-  const {surface,form,actions,name,status,submit,download,trigger,csv,drawingSource}=options;
+  const {surface,form,actions,name,status,submit,download,insertChart,trigger,csv,drawingSource}=options;
   let contextTask,contextData={},contextVersion,saveWaiter,room,connectTimer,checking=false;
   let closed=false,docId=file.sharedDocument,loaded=false,changed=false;
   const frame=element('iframe','','office-frame');frame.title=file.type+' collaborative editor';frame.name='live-'+crypto.randomUUID();frame.allow='fullscreen; clipboard-read; clipboard-write';
   frame.dataset.opening = '';
   surface.className='office-surface';surface.append(frame);
-  const notice=element('div','Opening collaborative editor…','office-notice');notice.setAttribute('role','status');surface.append(notice);
-  actions.classList.add('native-file-actions');status.className='office-status';status.textContent='Opening…';submit.disabled=download.disabled=true;
+  const notice=element('div','','office-notice');notice.setAttribute('role','status');notice.hidden=true;surface.append(notice);
+  const pencil=file.type==='Drawing' ? ribbonTool('Pencil','drawing',()=>{
+    if(!loaded)return;
+    signal('Workspace_Pencil_Toggle');
+    frame.focus();
+  }) : null;
+  if(pencil){pencil.hidden=true;pencil.setAttribute('aria-pressed','false');actions.prepend(pencil);}
+  function setFileActionsDisabled(value){
+    submit.disabled=download.disabled=value;
+    if(insertChart)insertChart.disabled=value;
+    if(pencil)pencil.disabled=value;
+  }
+  actions.classList.add('native-file-actions');status.className='office-status';setFileActionsDisabled(true);
   actions.querySelector('[aria-label="Share saved version"]')?.remove();
   const invite=ribbonTool('Manage document editors','link',()=>betaInviteEditors(docId,saveEditor));invite.hidden=true;actions.prepend(invite);document.querySelector('.top-actions').before(actions);
   const signal=(MessageId,Values={})=>frame.contentWindow?.postMessage(JSON.stringify({MessageId,SendTime:Date.now(),Values}),betaAccount.editorOrigin);
+  let compact = false;
+  function updateEditorWidth() {
+    const next = frame.clientWidth > 0 && frame.clientWidth <= 700;
+    if (loaded && next && !compact) signal('Workspace_CompactEditor');
+    compact = loaded && next;
+  }
+  const widthObserver = new ResizeObserver(updateEditorWidth);
+  widthObserver.observe(frame);
   async function downloadLatest() {
     const bytes=await (await betaRequest('/beta/office/'+docId+'/file')).blob();
     downloadFile(name.value+'.'+(file.officeExtension || officeDefaults[file.type]),bytes.type,bytes);
@@ -137,8 +159,12 @@ function mountHostedOffice(file,isNew,options) {
     status.textContent='Saving to workspace…';
     // Finish the active cell edit on the same editor queue before requesting a save.
     if(file.type==='Sheet') signal('Send_UNO_Command',{Command:'.uno:AcceptFormula'});
-    signal('Action_Save',{Notify:true,DontSaveIfUnmodified:file.type!=='Sheet',ExtendedData:receipt});
+    if(pencil && !pencil.hidden)signal('Workspace_Pencil_Flush',{receipt});
+    else sendSave(receipt);
     return promise;
+  }
+  function sendSave(receipt){
+    signal('Action_Save',{Notify:true,DontSaveIfUnmodified:file.type!=='Sheet',ExtendedData:receipt});
   }
   async function confirmSave(waiter){
     // Collabora may acknowledge its own save before the WOPI upload reaches this server.
@@ -172,6 +198,16 @@ function mountHostedOffice(file,isNew,options) {
   function message(e) {
     if(e.source!==frame.contentWindow || e.origin!==betaAccount.editorOrigin)return;
     let m;try{m=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch{return;}
+    if(m?.MessageId==='UI_WorkspacePencil' && pencil && loaded){
+      pencil.hidden=false;pencil.setAttribute('aria-pressed',String(m.Values?.active===true));
+      if(m.Values?.error)status.textContent=m.Values.error;
+      return;
+    }
+    if(m?.MessageId==='UI_WorkspacePencilFlushed' && saveWaiter && m.Values?.receipt===saveWaiter.receipt){
+      if(m.Values.error){saveWaiter.finish(false);status.textContent=m.Values.error;}
+      else sendSave(m.Values.receipt);
+      return;
+    }
     if(m?.MessageId==='UI_WorkspaceSheetEquation' && loaded && !closed && file.type==='Sheet') {
       if ((file.officeExtension || 'xlsx')==='ods') signal('Send_UNO_Command',{Command:'.uno:InsertObjectStarMath'});
       else composeSheetEquation(bytes=>{
@@ -189,7 +225,10 @@ function mountHostedOffice(file,isNew,options) {
         if(!loaded && scheme && betaAccount.writerPageTheme){
           signal('Send_UNO_Command',{Command:'.uno:ChangeTheme',Args:{NewTheme:{type:'string',value:scheme}}});
         }
-        clearTimeout(connectTimer);loaded=true;delete frame.dataset.opening;notice.hidden=true;submit.disabled=download.disabled=false;status.textContent='Live document';
+        clearTimeout(connectTimer);loaded=true;delete frame.dataset.opening;notice.hidden=true;setFileActionsDisabled(false);status.textContent='Live document';
+        frame.inert=false;surface.removeAttribute('aria-busy');
+        updateEditorWidth();
+        if(pencil)signal('Workspace_Pencil_Query');
       }
     }else if(m?.MessageId==='Doc_ModifiedStatus'){changed=m.Values?.Modified===true || m.Values?.Modified==='true';status.textContent=changed?'Editing…':'Live document';}
     else if(m?.MessageId==='Action_Save_Resp'){
@@ -231,6 +270,7 @@ function mountHostedOffice(file,isNew,options) {
     settings.css_variables = '--color-background-document=#000000;--color-canvas=' +
       (s.type === 'Doc' ? '#101010;' : '#000000;');
     if (s.type === 'Doc') settings.ui_defaults += ';TextSidebar=false';
+    if (frame.clientWidth <= 700) settings.ui_defaults += ';SpreadsheetSidebar=false;PresentationSidebar=false;DrawingSidebar=false';
     for(const [k,v] of Object.entries(settings)){
       const input=element('input');input.type='hidden';input.name=k;input.value=v;launch.append(input);
     }
@@ -238,12 +278,16 @@ function mountHostedOffice(file,isNew,options) {
   }
   function connectionIssue(message){
     if(loaded || closed)return;
-    clearTimeout(connectTimer);notice.hidden=false;status.textContent='Could not open file';
+    clearTimeout(connectTimer);surface.removeAttribute('aria-busy');notice.hidden=false;status.textContent='Could not open file';
     notice.replaceChildren(element('span',message),button('Retry connection',connect));
   }
   function connect(){
+    compact=false;
     frame.dataset.opening = '';
-    clearTimeout(connectTimer);notice.hidden=false;notice.textContent='Opening collaborative editor…';status.textContent='Opening…';
+    frame.inert=true;
+    if(pencil){pencil.hidden=true;pencil.setAttribute('aria-pressed','false');}
+    clearTimeout(connectTimer);notice.textContent='Loading...';notice.hidden=false;status.textContent='';
+    surface.setAttribute('aria-busy','true');
     connectTimer=setTimeout(()=>connectionIssue('The editor has not connected. Check your connection and try again.'),60000);
     open().catch(error=>connectionIssue(error.message));
   }
@@ -255,12 +299,12 @@ function mountHostedOffice(file,isNew,options) {
       const info=await (await betaRequest('/beta/office/'+docId+'/info')).json();
       if(closed || info.room===room)return;
       loaded=false;changed=false;saveWaiter?.finish(false);contextData={};contextVersion=undefined;
-      submit.disabled=download.disabled=true;notice.hidden=false;notice.textContent='Reconnecting to the saved document…';
+      setFileActionsDisabled(true);
       connect();
     }catch(error){
       if(!closed && error.status===404){
         loaded=false;changed=false;saveWaiter?.finish(false);contextData={};
-        frame.remove();invite.hidden=true;submit.disabled=download.disabled=true;
+        frame.remove();invite.hidden=true;setFileActionsDisabled(true);
         notice.hidden=false;notice.textContent='Your access to this document has ended.';status.textContent='Access removed';
       }
     }finally{checking=false;}
@@ -270,8 +314,14 @@ function mountHostedOffice(file,isNew,options) {
     frame.inert=true;status.textContent='Saving to workspace…';
     return saveEditor().catch(error=>{frame.inert=false;status.textContent=error.message;throw error;});
   }
-  return {type:file.type,trigger,form,readFile:()=>({...current(),...contextData}),requestContext,saveBeforeLeave,isNew:()=>false,dirty:()=>changed || Boolean(saveWaiter),dispose(){
-    closed=true;clearTimeout(connectTimer);clearInterval(accessCheck);window.removeEventListener('message',message);
+  return {type:file.type,trigger,form,readFile:()=>({...current(),...contextData}),requestContext,saveBeforeLeave,
+    assistantBase(latest) {
+      if(!loaded || closed || file.sharedDocument || name.value.trim()!==latest.name)throw Error('Wait for the owned file to finish opening and saving its title.');
+      return latest;
+    },
+    acceptAssistantFile(updated){file=updated;name.value=updated.name;},
+    async saveForInsertion(){await saveEditor();const bytes=await (await betaRequest('/beta/office/'+docId+'/file')).blob();return {file:{...current(),name:name.value},bytes};},isNew:()=>false,dirty:()=>changed || Boolean(saveWaiter),dispose(){
+    closed=true;widthObserver.disconnect();clearTimeout(connectTimer);clearInterval(accessCheck);window.removeEventListener('message',message);
     saveWaiter?.finish(false);
     const address=new URL(location.href);if(address.searchParams.get('edit')===docId){address.searchParams.delete('edit');history.replaceState(null,'',address);}
     actions.remove();frame.remove();betaRefresh().catch(e=>betaStatus(e.message));
@@ -282,12 +332,37 @@ function betaLibraryFiles(kind) {
   return betaShared.filter(file => file.type === kind).map(file => ({ ...file, sharedDocument: file.id }));
 }
 document.addEventListener('DOMContentLoaded',async()=>{
-  const dialog=$('settings-dialog') || $('office-autosave-setting').closest('dialog');const row=element('div','','actions');
+  const signOutButton=$('settings-sign-out'),signOutStatus=$('settings-sign-out-status');
   async function signOut() {
-    try {await betaFlush();await betaRequest('/beta/logout',{method:'POST'});location.replace('/beta/login');}
-    catch(error){betaStatus(error.message);}
+    if(signOutButton.disabled)return;
+    signOutButton.disabled=true;
+    signOutStatus.textContent='Signing out…';
+    try {await betaFlush();await betaRequest('/beta/logout',{method:'POST',signal:AbortSignal.timeout(10000)});location.replace('/beta/login');}
+    catch(error){signOutStatus.textContent=error.message;signOutButton.disabled=false;}
   }
-  row.append(element('span',betaAccount.email),button('Sign out',()=>{if(closeEditor(signOut))signOut();}));dialog.append(row);
+  signOutButton.hidden=false;
+  signOutButton.onclick=()=>{if(closeEditor(signOut))signOut();};
+  const password=$('settings-password'),passwordForm=$('settings-password-form');
+  password.hidden=false;
+  $('settings-security-title').hidden=false;
+  const feedback=passwordForm.querySelector('[role=status]'),submit=passwordForm.querySelector('button');
+  const clearPassword=()=>{passwordForm.reset();feedback.textContent='';};
+  $('settings-dialog').addEventListener('close',clearPassword);
+  passwordForm.onsubmit=event=>{
+    event.preventDefault();
+    async function change(){
+      if(submit.disabled || !$('settings-dialog').open || !passwordForm.reportValidity())return;
+      const fields=Object.fromEntries(new FormData(passwordForm));
+      submit.disabled=true;feedback.textContent='Updating password…';
+      try {
+        await betaRequest('/beta/account/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
+        passwordForm.reset();feedback.textContent='Password updated. Other sessions have been signed out.';
+        loadSettingsSessions();
+      }catch(error){feedback.textContent=error.message;}
+      finally{submit.disabled=false;}
+    }
+    if(!activeEditor || !officeDefaults[activeEditor.type] || closeEditor(change))change();
+  };
   const open=new URLSearchParams(location.search).get('edit');
   try{
     await betaFlush();

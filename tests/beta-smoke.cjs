@@ -35,7 +35,33 @@ async function verifyWorkspace(browser, url, width, signIn) {
       if(expanded)assert.ok(Math.abs(layout.brand-layout.icon)<=1,'Wordmark and sidebar icons should share a left edge: '+[layout.brand,layout.icon]);
     }
     await checkSidebar(width>760);
-    await toggle.click();await checkSidebar(width<=760);await toggle.click();
+    // Sample the rail itself. A changing opacity alone still leaves the workspace jumping.
+    const railMotion = await toggle.evaluate(async toggle => {
+      const rail = document.querySelector('.sidebar');
+      const samples = [rail.getBoundingClientRect().width];
+      const mainLeft = document.querySelector('main').getBoundingClientRect().left;
+      toggle.click();
+      const start = performance.now();
+      while (performance.now() - start < 300) {
+        await new Promise(requestAnimationFrame);
+        samples.push(rail.getBoundingClientRect().width);
+      }
+      return {samples, shift:document.querySelector('main').getBoundingClientRect().left-mainLeft};
+    });
+    const first=railMotion.samples[0], last=railMotion.samples.at(-1);
+    assert.ok(railMotion.samples.some(n=>n>Math.min(first,last)+1 && n<Math.max(first,last)-1),'Sidebar slides between its two widths');
+    assert.equal(railMotion.shift===0,width<=760,'Only desktop shifts the workspace');
+    await checkSidebar(width<=760);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    if(width<=760) {
+      await page.keyboard.press('Escape');
+      assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      await toggle.click();
+      await page.locator('.sidebar-dismiss').click({position:{x:width-10,y:100}});
+    } else await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),String(width>760));
+    assert.equal(await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+    await page.emulateMedia({reducedMotion:'no-preference'});
     const pages = await page.locator('#nav button[data-view]').evaluateAll(nodes => nodes.map(node => node.title));
     for (const name of pages) {
       await navigate(name);
@@ -76,8 +102,10 @@ async function verifyWorkspace(browser, url, width, signIn) {
     await record.getByLabel('Start',{exact:true}).fill('2031-09-18T11:00');
     await record.getByLabel('Notes',{exact:true}).fill('Review the export.');
     await button('Save',record).click();
+    await record.waitFor({state:'hidden'});
     await navigate('Scheduled');
     await page.getByRole('button',{name:/Pilot review/}).click();
+    assert.match(await record.getByRole('link',{name:'Join meeting'}).getAttribute('href'),/\/call\.html#[a-f0-9-]{36}~[a-f0-9-]{36}$/i);
     await button('Draft follow-up',record).click();
     await record.getByLabel('To',{exact:true}).fill('pilot@example.test');
     await button('Save',record).click();
@@ -173,7 +201,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
     assert.equal(await editor.getByText('Answer this required question.',{exact:true}).isVisible(),false);
     await editor.getByLabel('Design',{exact:true}).check();
     await button(signIn?'Save response':'Save local response').click();
-    if(signIn)await page.waitForFunction(()=>document.querySelector('.sidebar-footer')?.textContent==='Saved to your account');
+    if(signIn)await page.evaluate(()=>betaFlush());
     await page.reload();
     await navigate('Forms');
     await button('Untitled form').click();
@@ -184,10 +212,14 @@ async function verifyWorkspace(browser, url, width, signIn) {
     const csv = page.waitForEvent('download');
     await button('Download responses as CSV').click();
     assert.match((await csv).suggestedFilename(),/responses\.csv$/);
-    await button('Workspace assistant').click();
-    await button('Summarize file').click();
-    await page.locator('#assistant-thread').getByText(/Untitled form/i).last().waitFor();
-    await button('Close assistant').click();
+    await button('Scout').click();
+    await page.locator('#assistant-document-context').click();
+    await page.getByRole('radio',{name:'Read this page only',exact:true}).check();
+    const prompt=page.locator('#assistant-prompt');
+    await prompt.fill('Summarize this file');
+    await prompt.press('Enter');
+    await page.locator('#assistant-thread .assistant-assistant').getByText(/Untitled form/i).waitFor();
+    await button('Close Scout').click();
     assert.deepEqual(errors, []);
     console.log(width + 'px passed for ' + pages.length + ' routes, file organization, meetings, drafts, chats, forms and assistant context');
   } finally {

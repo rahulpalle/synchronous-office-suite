@@ -51,10 +51,21 @@ export function createOfficeService(db,{editorOrigin,discoveryOrigin=editorOrigi
       db.prepare('INSERT OR IGNORE INTO documents(id,owner,local,ext,room) VALUES(?,?,?,?,?)').run(id,user.id,local,f.officeExtension,id);
       return send(res,200,{id:db.prepare('SELECT id FROM documents WHERE owner=? AND local=?').get(user.id,local).id});
     }
-    const match=/^\/beta\/office\/([a-f0-9-]{36})\/(session|editors|file|info)$/.exec(path);
+    const match=/^\/beta\/office\/([a-f0-9-]{36})\/(session|editors|file|info|insert-chart)$/.exec(path);
     requireValue(match,404,'Unknown document action.');
     const [,id,action]=match,doc=db.prepare('SELECT * FROM documents WHERE id=?').get(id);
     const f=mayEdit(db,doc,user.id) && findFile(db,doc);requireValue(f,404,'You do not have access to this document.');
+    if(action==='insert-chart' && method==='POST') {
+      requireValue(doc.owner===user.id && ['docx','pptx'].includes(doc.ext),403,'Only the owner can update this file from Charts.');
+      const bytes=await body(req,maxFile);
+      const saved=transaction(db,()=>{
+        const current=findFile(db,doc);
+        requireValue(current && current.officeBlob===req.headers['if-match'],409,'The file changed. Reopen the destination and try again.');
+        requireValue(!db.prepare('SELECT 1 FROM office_tokens WHERE doc=? AND expires>?').get(doc.id,Date.now()),423,'This file has an editing session. Insert into a copy to keep collaborating.');
+        newRevision(db,doc,current,bytes);return findFile(db,doc);
+      });
+      return send(res,200,saved);
+    }
     if(action==='info' && method==='GET'){
       const receipt=new URL(req.url,wopiOrigin).searchParams.get('save');
       const committed=receipt?Boolean(db.prepare('SELECT 1 FROM office_saves WHERE room=? AND receipt=?').get(doc.room,receipt)):undefined;

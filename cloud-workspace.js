@@ -192,7 +192,8 @@ function plainMail(message) {
 }
 async function readCloudMail(key,item,refresh) {
   const {dialog,body}=mailDialog(item.subject);
-  const status=element('p','Opening message…');status.setAttribute('role','status');body.append(status);
+  const status=element('p');status.setAttribute('role','status');body.append(status);
+  body.setAttribute('aria-busy','true');
   try {
     const message=await accountRequest(key,'message?id='+encodeURIComponent(item.id));
     if (!body.isConnected || !dialog.open) return;
@@ -233,6 +234,7 @@ async function readCloudMail(key,item,refresh) {
     const link=providerLink(message.web,'Open original');if(link)actions.append(link);
     body.append(actions);
   } catch(error) {status.textContent=error.message;}
+  finally {body.removeAttribute('aria-busy');}
 }
 function composeCloudMail(key,initial,refresh) {
   const {body}=mailDialog('Compose in '+cloudApps[key]);

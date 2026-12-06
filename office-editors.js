@@ -9,6 +9,10 @@ function columnName(index) {
 const cellPattern = /(?:(?:'((?:[^']|'')+)'|([A-Z_][\w.]*))!)?(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)/i;
 const wholeReference = new RegExp('^' + cellPattern.source + '$', 'i');
 const formulaString = /"(?:[^"]|"")*"/;
+const aggregateFunctions = {
+  SUM:'Add the numbers in a range.', AVERAGE:'Return the arithmetic mean of a set of numbers.',
+  COUNT:'Count the numeric values in a range.', MIN:'Return the smallest number.', MAX:'Return the largest number.'
+};
 const referencesOrText = new RegExp(formulaString.source + '|' + cellPattern.source,'gi');
 const formulaTokens = new RegExp(formulaString.source + '|' + cellPattern.source + '|#REF!|#N/A|[A-Z]+|\\d+(?:\\.\\d*)?|\\.\\d+|[()+*/,:-]|\\s+|.', 'gi');
 function spreadsheetError(value) { return typeof value==='string' && (/^#.*[!?]$/.test(value) || value==='#N/A'); }
@@ -193,7 +197,7 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
           expect(')');
           return value;
         }
-        if (['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'].includes(token)) return aggregate(token);
+        if (Object.hasOwn(aggregateFunctions,token)) return aggregate(token);
         if (token === 'XLOOKUP') return xlookup();
         if (token === 'NA'){expect('(');expect(')');throw '#N/A';}
         if (spreadsheetError(token)) throw token;
@@ -337,11 +341,18 @@ function transformReferences(formula, transform) {
   return formula.replace(referencesOrText, (...args) => args[0][0]==='"'?args[0]:transform(args));
 }
 
-function moveFormula(formula, rowOffset, columnOffset = 0) {
+function moveFormula(formula, rowOffset, columnOffset = 0, movedRange) {
   return transformReferences(formula, match => {
     const [,quoted,plain,lockColumn,letters,lockRow,digits] = match;
-    const column = [...letters.toUpperCase()].reduce((n,ch) => n*26 + ch.charCodeAt(0)-64,0) - 1 + (lockColumn ? 0 : columnOffset);
-    const row = Number(digits) + (lockRow ? 0 : rowOffset);
+    let column = [...letters.toUpperCase()].reduce((n,ch) => n*26 + ch.charCodeAt(0)-64,0) - 1;
+    let row = Number(digits);
+    if (movedRange) {
+      const sheet=referenceSheet(match);
+      if ((sheet && sheet!==movedRange.sheet) || column<movedRange.left || column>movedRange.right ||
+          row-1<movedRange.top || row-1>movedRange.bottom) return match[0];
+    }
+    if (movedRange || !lockColumn) column += columnOffset;
+    if (movedRange || !lockRow) row += rowOffset;
     if (row < 1 || column < 0 || row > 500 || column >= 50) return '#REF!';
     const prefix = quoted ? "'" + quoted + "'!" : plain ? plain + '!' : '';
     return prefix + lockColumn + columnName(column) + lockRow + row;
@@ -378,7 +389,11 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   const address = field('Cell or range', 'input', 'A1', formulaRow);
   const formula = field('Formula bar', 'input', '', formulaRow);
   formula.placeholder = 'Value or formula';
-  formulaRow.insertBefore(element('span', 'ƒx', 'formula-symbol'), formula.parentElement);
+  const browseFunctions=button('ƒx',openFunctions,'formula-symbol');
+  browseFunctions.title='Browse functions';
+  browseFunctions.setAttribute('aria-label',browseFunctions.title);
+  browseFunctions.setAttribute('aria-haspopup','dialog');
+  formulaRow.insertBefore(browseFunctions,formula.parentElement);
   const grid = element('div', '', 'editor-grid sheet-grid');
   const table = element('table');
   table.setAttribute('aria-label', 'Worksheet cells');
@@ -393,6 +408,7 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   let inputs = [];
   let computed;
   let editing = false;
+  let pendingCut;
   const cellName = ([r, c]) => columnName(c) + (r + 1);
   function bounds() {
     return [Math.min(anchor[0], selected[0]), Math.min(anchor[1], selected[1]),
@@ -465,7 +481,8 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
         input.classList.toggle('selected-range', r >= top && r <= bottom && c >= left && c <= right);
       }
     }
-    if (document.activeElement !== address) address.value = cellName(anchor) + (anchor === selected ? '' : ':' + cellName(selected));
+    if (document.activeElement !== address) address.value = cellName([top,left]) +
+      (top === bottom && left === right ? '' : ':' + cellName([bottom,right]));
     if (document.activeElement !== formula) formula.value = rows[selected[0]][selected[1]];
     syncControls();
     const values = computed.slice(top, bottom + 1).flatMap(row => row.slice(left, right + 1))
@@ -486,10 +503,79 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   function notifyChange() {
     host.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  function clearCells() {
+  function clearCells(clearStyles = false) {
     const [top, left, bottom, right] = bounds();
-    for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) rows[r][c] = '';
+    for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) {
+      rows[r][c] = '';
+      if (clearStyles) delete styles[cellName([r,c])];
+    }
     refresh();
+    notifyChange();
+  }
+  function writeSelectedCells(event) {
+    if (editing || !event.clipboardData) return;
+    const [top, left, bottom, right] = bounds();
+    const cut = event.type === 'cut';
+    pendingCut = cut ? crypto.randomUUID() : undefined;
+    const values = rows.slice(top,bottom+1).map(line => line.slice(left,right+1));
+    event.clipboardData.setData('application/x-synchronous-cells', JSON.stringify({
+      top,left,cut,cutId:pendingCut,sheet:sheetName,values,
+      formats:values.map((line,y) => line.map((_,x) => styles[cellName([top+y,left+x])] ?? null))
+    }));
+    event.clipboardData.setData('text/plain', computed.slice(top, bottom + 1)
+      .map(row => row.slice(left, right + 1).join('\t')).join('\n'));
+    event.preventDefault();
+    if (cut) clearCells(true);
+  }
+  function pasteCells(event) {
+    if (editing || !event.clipboardData?.types.includes('text/plain')) return;
+    const text = event.clipboardData.getData('text/plain');
+    event.preventDefault();
+    let pasted = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+    const internal = event.clipboardData.getData('application/x-synchronous-cells');
+    const [targetRow,targetCol] = bounds();
+    let formats;
+    let relocateDependentFormula;
+    if (internal) {
+      try {
+        const {top,left,values,cut,cutId,sheet,formats:sourceFormats} = JSON.parse(internal);
+        if (Number.isInteger(top) && Number.isInteger(left) && Array.isArray(values) && values.length &&
+            values.length <= maxRows && values.every(line => Array.isArray(line) && line.length <= maxColumns &&
+            line.every(value => typeof value === 'string'))) {
+          const moved = cut ? {top,left,bottom:top+values.length-1,right:left+values[0].length-1,sheet:String(sheet ?? '').toUpperCase()} : null;
+          const relocate=value=>value.startsWith('=') ? moveFormula(value,targetRow-top,targetCol-left,moved) : value;
+          pasted = values.map(line => line.map(relocate));
+          if (cut && cutId && cutId===pendingCut &&
+              values.every((line,y)=>line.every((_,x)=>rows[top+y]?.[left+x]===''))) {
+            relocateDependentFormula=relocate;
+          }
+          if (Array.isArray(sourceFormats)) formats=sourceFormats;
+        }
+      } catch { /* Other applications may only provide usable plain text. */ }
+    }
+    if (targetRow + pasted.length > maxRows || pasted.some(row => targetCol + row.length > maxColumns)) {
+      workspaceAlert('This workbook supports 500 rows and 50 columns.');
+      return;
+    }
+    const lastColumn = Math.max(...pasted.map(row => targetCol + row.length));
+    const resized = ensureSize(targetRow + pasted.length, lastColumn);
+    if (relocateDependentFormula) {
+      for (const row of rows) {
+        row.forEach((value,index)=>{if(value.startsWith('='))row[index]=relocateDependentFormula(value);});
+      }
+      pendingCut=undefined;
+    }
+    pasted.forEach((row, dy) => row.forEach((value, dx) => {
+      rows[targetRow + dy][targetCol + dx] = value;
+      const style = formats?.[dy]?.[dx];
+      const key = cellName([targetRow + dy,targetCol + dx]);
+      if (style === null) delete styles[key];
+      else if (style && typeof style === 'object' && !Array.isArray(style) &&
+          Object.values(style).every(value => ['boolean','string','number'].includes(typeof value))) styles[key] = style;
+    }));
+    if (resized) build();
+    else refresh();
+    selectCell(targetRow, targetCol);
     notifyChange();
   }
   async function autoSum(name = 'SUM') {
@@ -615,44 +701,8 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
             notifyChange();
           }
         };
-        input.oncopy = event => {
-          if (editing) return;
-          const [top, left, bottom, right] = bounds();
-          event.clipboardData.setData('application/x-synchronous-cells', JSON.stringify({
-            top,left,values:rows.slice(top,bottom+1).map(line => line.slice(left,right+1))
-          }));
-          event.clipboardData.setData('text/plain', computed.slice(top, bottom + 1)
-            .map(row => row.slice(left, right + 1).join('\t')).join('\n'));
-          event.preventDefault();
-        };
-        input.onpaste = event => {
-          const text = event.clipboardData.getData('text/plain');
-          if (editing && !/[\t\r\n]/.test(text)) return;
-          event.preventDefault();
-          let pasted = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
-          const internal = event.clipboardData.getData('application/x-synchronous-cells');
-          if (internal) {
-            try {
-              const {top,left,values} = JSON.parse(internal);
-              if (Number.isInteger(top) && Number.isInteger(left) && Array.isArray(values) && values.length &&
-                  values.length <= maxRows && values.every(line => Array.isArray(line) && line.length <= maxColumns &&
-                  line.every(value => typeof value === 'string'))) {
-                pasted = values.map(line => line.map(value => value.startsWith('=') ? moveFormula(value,r-top,c-left) : value));
-              }
-            } catch { /* Other applications may only provide usable plain text. */ }
-          }
-          const lastColumn = Math.max(...pasted.map(row => c + row.length));
-          if (r + pasted.length > maxRows || lastColumn > maxColumns) {
-            workspaceAlert('This workbook supports 500 rows and 50 columns.');
-            return;
-          }
-          const resized = ensureSize(r + pasted.length, lastColumn);
-          pasted.forEach((row, dy) => row.forEach((value, dx) => { rows[r + dy][c + dx] = value; }));
-          if (resized) build();
-          else refresh();
-          selectCell(r, c);
-          notifyChange();
-        };
+        input.oncopy = input.oncut = writeSelectedCells;
+        input.onpaste = pasteCells;
         cell.append(input);
         line.append(cell);
         return input;
@@ -724,10 +774,12 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   }
   function fillDown() {
     const [top, left, bottom, right] = bounds();
-    for (let r = top + 1; r <= bottom; r++) for (let c = left; c <= right; c++) {
-      const value = rows[top][c];
-      rows[r][c] = value.startsWith('=') ? moveFormula(value,r-top) : value;
-      const style = styles[cellName([top, c])];
+    const sourceRow = top===bottom ? top-1 : top;
+    if(sourceRow<0)return;
+    for (let r = sourceRow + 1; r <= bottom; r++) for (let c = left; c <= right; c++) {
+      const value = rows[sourceRow][c];
+      rows[r][c] = value.startsWith('=') ? moveFormula(value,r-sourceRow) : value;
+      const style = styles[cellName([sourceRow, c])];
       if (style) styles[cellName([r,c])] = {...style};
       else delete styles[cellName([r,c])];
     }
@@ -735,7 +787,7 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
     notifyChange();
   }
   const fill = ribbonTool('Fill down', 'down', fillDown);
-  states.push(() => { fill.disabled = bounds()[0] === bounds()[2]; });
+  states.push(() => { fill.disabled = bounds()[2] === 0; });
   const alignment = ['left','center','right'].map(align => {
     const control = ribbonTool('Align ' + align, align, () => applyStyle({align}));
     states.push(() => control.setAttribute('aria-pressed', String(activeStyle().align === align)));
@@ -745,11 +797,25 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   const redo = ribbonTool('Redo cell edit','redo',() => history(redoStack,undoStack,'after'));
   states.push(() => { undo.disabled = !undoStack.length; redo.disabled = !redoStack.length; });
   host.onkeydown = event => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !event.altKey &&
-        (grid.contains(event.target) || event.target === formula)) {
-      event.preventDefault();
-      (event.shiftKey ? redo : undo).click();
+    if (event.metaKey === event.ctrlKey || event.altKey || event.isComposing || !grid.contains(event.target)) return;
+    const key=event.key.toLowerCase();
+    if (key === 'z' || (!event.shiftKey && key === 'y')) {
+      (event.shiftKey || key === 'y' ? redo : undo).click();
+    } else if (editing || event.shiftKey) return;
+    else if (key === 'a') {
+      anchor = [rows.length-1,width-1];
+      selectCell(0,0,true);
+    } else if (['b','i','u'].includes(key)) {
+      const style = {b:'bold',i:'italic',u:'underline'}[key];
+      applyStyle({[style]:!activeStyle()[style]});
+    } else if (key === 'd') fillDown();
+    else if (key === 'f') {
+      dataTab.click();
+      search.focus();
+      search.select();
     }
+    else return;
+    event.preventDefault();
   };
   toolbar.classList.add('app-ribbon');
   toolbar.append(
@@ -764,7 +830,7 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
     ribbonGroup('Cells', ribbonTool('Append row','row',() => extendSheet('row')),
       ribbonTool('Append column','column',() => extendSheet('column'))),
     ribbonGroup('Editing', ribbonTool('AutoSum','sum',() => autoSum(),true), fill,
-      ribbonTool('Clear contents','trash',clearCells), ribbonTool('Clear formatting','clear',() => applyStyle(null)))
+      ribbonTool('Clear contents','trash',() => clearCells()), ribbonTool('Clear formatting','clear',() => applyStyle(null)))
   );
   function sortSelection(direction) {
     const [top,left,bottom,right] = bounds();
@@ -819,7 +885,26 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   toolbar.prepend(ribbonGroup('Clipboard',ribbonTool('Paste values','paste',pasteRange),
     ribbonTool('Cut values','cut',() => copyRange(true)),ribbonTool('Copy values','copy',() => copyRange(false))));
   const home = [...toolbar.children];
-  const functions = ribbonGroup('Insert below selection',...['SUM','AVERAGE','COUNT','MIN','MAX'].map(name =>
+  async function openFunctions(){
+    const [r,c]=selected;
+    const names=Object.keys(aggregateFunctions).concat('NA');
+    const name=await chooseSheetFunction(names,async key=>aggregateFunctions[key] || 'Return the #N/A error.');
+    if(!name || !host.isConnected)return;
+    if(name==='XLOOKUP'){
+      const value=await chooseLookupFormula();
+      if(value===null || !host.isConnected)return;
+      rows[r][c]=value;
+      refresh();notifyChange();inputs[r][c].focus();
+      return;
+    }
+    formula.focus();
+    formula.value='='+name+'()';
+    formula.setSelectionRange(formula.value.length-1,formula.value.length-1);
+    formula.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  const library=ribbonTool('Function library','find',openFunctions,true);
+  library.setAttribute('aria-haspopup','dialog');
+  const functions = ribbonGroup('Insert below selection',...Object.keys(aggregateFunctions).map(name =>
     ribbonTool(name,'sum',() => autoSum(name),true)));
   const toggleGrid = ribbonTool('Gridlines','grid',() => {
     const hidden = grid.classList.toggle('hide-gridlines');
@@ -851,17 +936,12 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
   if (fileActions) tabs.append(fileActions);
   const sections = {
     Home:home,
-    Formulas:[functions,ribbonGroup('Lookup',ribbonTool('XLOOKUP','find',async()=>{
-      const [r,c]=selected;
-      const value=await chooseLookupFormula();
-      if(value===null || !host.isConnected)return;
-      rows[r][c]=value;
-      refresh();notifyChange();inputs[r][c].focus();
-    },true))],
+    Formulas:[ribbonGroup('Functions',library),functions],
     Data:[ribbonGroup('Sort range by first column',ribbonTool('Ascending','down',() => sortSelection(1),true),
       ribbonTool('Descending','send',() => sortSelection(-1),true)),ribbonGroup('Find values',search,ribbonTool('Find next','find',findNext,true))],
     View:[ribbonGroup('Display',toggleGrid),ribbonGroup('Zoom',zoom)]
   };
+  let dataTab;
   for (const [label,groups] of Object.entries(sections)) {
     const tab = button(label,() => {
       toolbar.replaceChildren(...groups);
@@ -869,6 +949,7 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
     });
     tab.setAttribute('aria-pressed',String(label === 'Home'));
     tabs.append(tab);
+    if(label==='Data')dataTab=tab;
   }
   host.append(tabs, toolbar, formulaRow, grid, status);
   build();
@@ -890,12 +971,29 @@ const slideLayouts = {
   columns: 'Two columns'
 };
 
+let lightweightSlideClipboard;
 function slideEditor(file, host) {
   const slides = file.content.map(([title, body, layout = 'standard', right = '', style = {}]) => [title, body, layout, right, {...style}]);
   let selected = 0;
   const toolbar = element('div', '', 'slide-toolbar');
   const filmstrip = element('nav', '', 'slide-filmstrip');
   filmstrip.setAttribute('aria-label', 'Slides');
+  filmstrip.addEventListener('keydown',event=>{
+    const thumbnail=event.target.closest('button[data-slide]');
+    if(!thumbnail || event.isComposing || event.ctrlKey===event.metaKey || event.altKey || event.shiftKey)return;
+    const key=event.key.toLowerCase(), index=Number(thumbnail.dataset.slide);
+    if(key==='c'){
+      event.preventDefault();
+      lightweightSlideClipboard=structuredClone(slides[index]);
+    }else if(key==='v' && lightweightSlideClipboard){
+      event.preventDefault();
+      changeSlides(()=>{
+        slides.splice(index+1,0,structuredClone(lightweightSlideClipboard));
+        select(index+1);
+        filmstrip.children[index+1].focus();
+      });
+    }
+  });
   const stage = element('div', '', 'slide-stage');
   const workspace = element('div', '', 'slides-workspace');
   const title = field('Slide title', 'textarea', '', stage);
@@ -903,6 +1001,8 @@ function slideEditor(file, host) {
   const body = field('Slide body', 'textarea', '', bodyFields);
   const right = field('Right column', 'textarea', '', bodyFields);
   stage.append(bodyFields);
+  const logo=slideBrandLogo(file.slideBrand?.logo);
+  if(logo)stage.append(makeSlideLogo(logo));
   const layout = field('Layout', 'select', '', toolbar);
   for (const [value, label] of Object.entries(slideLayouts)) {
     const option = element('option', label);
@@ -922,13 +1022,19 @@ function slideEditor(file, host) {
   workspace.append(filmstrip, stage);
   function thumbnails() {
     filmstrip.replaceChildren(...slides.map(([heading, text, layout, rightText, style], index) => {
-      const item = button('', () => select(index), 'slide-thumbnail');
+      const item = button('', () => {
+        select(index);
+        filmstrip.children[index].focus();
+      }, 'slide-thumbnail');
+      item.dataset.slide=index;
       item.setAttribute('aria-label', 'Slide ' + (index + 1) + ', ' + (heading || 'Untitled'));
+      item.setAttribute('aria-keyshortcuts','Meta+C Control+C Meta+V Control+V');
       const preview = element('span', '', 'mini-slide');
       preview.dataset.layout = layout;
       applySlideStyle(preview,style);
       preview.append(element('strong', heading), element('small', text));
       if (layout === 'columns') preview.append(element('small', rightText));
+      if(logo)preview.append(makeSlideLogo(logo));
       item.append(element('small', String(index + 1)),preview);
       if (index === selected) item.setAttribute('aria-current', 'true');
       return item;
@@ -943,6 +1049,7 @@ function slideEditor(file, host) {
     stage.dataset.layout = layout.value;
     right.parentElement.hidden = layout.value !== 'columns';
     const style = slides[index][4] ?? {};
+    stage.style.backgroundColor=slideColor(style.background)?'#'+style.background:'';
     typography.value = style.font || 'Arial';
     align.value = style.align || 'Layout default';
     emphasis.setAttribute('aria-pressed',String(Boolean(style.bold)));
@@ -977,7 +1084,7 @@ function slideEditor(file, host) {
   toolbar.classList.add('app-ribbon');
   toolbar.append(
     ribbonGroup('Slides', slideAction('New slide','plus',() => {
-      slides.splice(selected + 1, 0, ['', '', 'standard', '']);
+      slides.splice(selected + 1, 0, ['', '', 'standard', '',{...slides[selected][4]}]);
       select(selected + 1);
       title.focus();
     },true), slideAction('Duplicate slide','copy',() => {
@@ -987,8 +1094,8 @@ function slideEditor(file, host) {
     ribbonGroup('Layout',layout.parentElement),
     ribbonGroup('Text',typography,emphasis,align),
     ribbonGroup('Arrange',earlier,later),
-    ribbonGroup('Slide show',ribbonTool('From beginning','play',() => presentSlides(slides,0),true),
-      ribbonTool('From current slide','slide',() => presentSlides(slides,selected),true))
+    ribbonGroup('Slide show',ribbonTool('From beginning','play',() => presentSlides(slides,0,logo),true),
+      ribbonTool('From current slide','slide',() => presentSlides(slides,selected,logo),true))
   );
   if (file.source) {
     const source = files.find(item => item.id === file.source.id);
@@ -1004,9 +1111,17 @@ function applySlideStyle(node,style = {}) {
   node.style.fontFamily = style.font || 'Arial';
   node.style.fontWeight = style.bold ? 'bold' : '';
   node.style.textAlign = style.align && style.align !== 'Layout default' ? style.align.toLowerCase() : '';
+  node.style.backgroundColor=slideColor(style.background)?'#'+style.background:'';
+  node.style.color=slideColor(style.color)?'#'+style.color:'';
 }
 
-function presentSlides(slides, selected) {
+function makeSlideLogo(logo){
+  const image=element('img','','slide-logo');
+  image.alt='';image.src=logo;
+  return image;
+}
+
+function presentSlides(slides, selected, logo) {
   const dialog = $('presentation');
   const canvas = $('presentation-slide');
   const controls = $('presentation-controls');
@@ -1020,6 +1135,7 @@ function presentSlides(slides, selected) {
     columns.append(element('p', body));
     if (layout === 'columns') columns.append(element('p', right));
     canvas.replaceChildren(element('h2', title), columns);
+    if(logo)canvas.append(makeSlideLogo(logo));
     applySlideStyle(canvas,style);
     count.textContent = (selected + 1) + ' / ' + slides.length;
     previous.disabled = selected === 0;

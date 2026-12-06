@@ -8,7 +8,10 @@ import {createShareService} from '../share-service.mjs';
 import mergeWorkspaceState from './merge.js';
 import {providerGrants} from './provider-grants.mjs';
 import {createOfficeService} from './office.mjs';
-import {authenticate,body,filesOf,hash,issueInvite,issueRecovery,openBetaDatabase,putBlob,readState,requireValue,send,token,transaction,writeState} from './database.mjs';
+import {createSmsSettings} from './sms-settings.mjs';
+import {createReportSources} from '../report-data-sources.mjs';
+import {createReportRefresh} from './report-refresh.mjs';
+import {accountFileSizes,accountFileStorage,assistantUsageSince,authenticate,body,changeAccountPassword,filesOf,hash,issueInvite,issueRecovery,openBetaDatabase,putBlob,readState,recordAssistantUsage,requireValue,send,token,transaction,writeState} from './database.mjs';
 
 const publicFile=new Map([['/beta/login',['login.html','text/html']],['/beta/login.js',['login.js','text/javascript']],['/beta/login.css',['login.css','text/css']],['/beta/client.js',['client.js','text/javascript']],['/beta/merge.js',['merge.js','text/javascript']],['/beta/sheet-equation.js',['sheet-equation.js','text/javascript']]]);
 function snapshot(db,user) {return Object.fromEntries(db.prepare('SELECT key,value FROM state WHERE account=?').all(user).map(row=>[row.key,row.value]));}
@@ -23,11 +26,30 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
   const allowedHost=(header,address)=>header===address.host || !address.port && header===address.hostname+(address.protocol==='https:'?':443':':80');
   const storageOrigin=new URL(wopiOrigin);
   const db=openBetaDatabase(directory),office=createOfficeService(db,{editorOrigin,discoveryOrigin,wopiOrigin,fetcher});
+  const billingCustomers = JSON.parse(env.SYNCHRONOUS_STRIPE_CUSTOMERS || '{}');
+  requireValue(billingCustomers && typeof billingCustomers==='object' && !Array.isArray(billingCustomers),400,'Stripe customer mappings must be a JSON object.');
   const shares=createShareService({directory:resolve(directory,'shares'),origin});
-  const base=createWorkspaceHandler({workspaceOrigin:origin,calendarOptions:{env,grants:providerGrants(db,env.SYNCHRONOUS_PROVIDER_KEY),upstream:fetcher},shareService:shares});
+  const grants=providerGrants(db,env.SYNCHRONOUS_PROVIDER_KEY);
+  const reportSources=createReportSources(env.SYNCHRONOUS_REPORT_SOURCES);
+  const scheduled=reportSources.hasSources?createReportRefresh(db,reportSources):null;
+  const base=createWorkspaceHandler({workspaceOrigin:origin,calendarOptions:{env,grants,upstream:fetcher},assistantGrants:grants,
+    meetingArchiveDirectory:resolve(directory,'meeting-archives'),
+    reportSources,scheduledReportSource:scheduled?.cached,
+    apiKey:env.OPENAI_API_KEY || '',models:(env.SYNCHRONOUS_MODELS || '').split(',').map(s=>s.trim()).filter(Boolean),
+    queryModel:fetcher,shareService:shares,
+    assistantUsage:{read:(account,since)=>assistantUsageSince(db,account,since),record:(account,row)=>recordAssistantUsage(db,account,row)}});
   const name=url.protocol==='https:'?'__Host-synchronous':'synchronous_test';
   const cookie=(value,age)=>name+'='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+age+(url.protocol==='https:'?'; Secure':'');
   const attempts=new Map();
+  function countAttempt(key,limit) {
+    const now=Date.now();
+    for(const [k,v] of attempts)if(v.until<=now)attempts.delete(k);
+    requireValue(attempts.size<10000,429,'The sign-in service is busy. Try again later.');
+    const entry=attempts.get(key) || {count:0,until:now+900000};
+    requireValue(entry.count<limit,429,'Too many sign-in attempts. Try again later.');
+    entry.count++;attempts.set(key,entry);
+  }
+  const sms=createSmsSettings(db,env,fetcher,countAttempt);
   const handler=async(req,res)=>{
     try {
       const uri=new URL(req.url,origin),path=uri.pathname,method=req.method;
@@ -47,12 +69,9 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         const forwarded=req.headers['x-synchronous-client-ip'];
         const ip=env.SYNCHRONOUS_TRUST_PROXY==='1' && typeof forwarded==='string' && isIP(forwarded)?forwarded:req.socket.remoteAddress || 'unknown';
         const now=Date.now();
-        for(const [key,a] of attempts)if(a.until<=now)attempts.delete(key);
-        requireValue(attempts.size<10000,429,'The sign-in service is busy. Try again later.');
         const form=Object.fromEntries(new URLSearchParams((await body(req,4096)).toString()));
         // Per-account and process limits also work behind a reverse proxy.
-        const keys=['all:'+ip,'email:'+String(form.email || '').toLowerCase()];
-        for(const [i,key] of keys.entries()){const a=attempts.get(key)||{count:0,until:now+900000};requireValue(a.count<(i?12:160),429,'Too many sign-in attempts. Try again later.');a.count++;attempts.set(key,a);}
+        countAttempt('all:'+ip,160);countAttempt('email:'+String(form.email || '').toLowerCase(),12);
         const id=await authenticate(db,form),key=token();
         db.prepare('DELETE FROM sessions WHERE expires<=?').run(now);
         db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(key),id,now+12*3600000);
@@ -77,13 +96,58 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         requireValue(redirect && method==='GET' || call || path==='/beta/session.js' && method==='GET',409,'This tab belongs to a different account. Reload to continue.');
       }
       req.workspaceAccount=person.id;
+      if(path==='/beta/sms' || path.startsWith('/beta/sms/'))return await sms.handle(req,res,path,person.id);
+      if(path==='/beta/account/sessions' && method==='GET'){
+        const {count}=db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE account=? AND expires>? AND key<>?').get(person.id,Date.now(),hash(key));
+        return send(res,200,{otherSessions:count});
+      }
+      if(path==='/beta/account/sessions' && method==='DELETE'){
+        transaction(db,()=>{
+          db.prepare('DELETE FROM sessions WHERE account=? AND key<>?').run(person.id,hash(key));
+          db.prepare('DELETE FROM office_tokens WHERE account=?').run(person.id);
+        });
+        return send(res,200,{otherSessions:0});
+      }
+      if(path==='/beta/billing' && ['GET','POST'].includes(method)){
+        const customer = Object.hasOwn(billingCustomers,person.email) ? billingCustomers[person.email] : '';
+        const configured = Boolean(env.SYNCHRONOUS_STRIPE_SECRET && typeof customer==='string' && /^cus_[A-Za-z0-9]+$/.test(customer));
+        if(method==='GET')return send(res,200,{configured});
+        requireValue(configured,503,'Billing has not been enabled for this account.');
+        countAttempt('billing:'+person.id,12);
+        let response;
+        try{
+          response=await fetcher('https://api.stripe.com/v1/billing_portal/sessions',{
+            method:'POST',headers:{Authorization:'Bearer '+env.SYNCHRONOUS_STRIPE_SECRET,'Content-Type':'application/x-www-form-urlencoded'},
+            body:new URLSearchParams({customer,return_url:origin+'/#settings-billing'}),
+            signal:AbortSignal.timeout(10000),redirect:'error'
+          });
+        }catch{throw Object.assign(Error('Could not reach the billing provider.'),{status:502});}
+        requireValue(response.ok,502,'The billing provider could not create a portal session.');
+        const {url:portal}=await response.json();
+        requireValue(typeof portal==='string' && portal.startsWith('https://billing.stripe.com/'),502,'The billing provider returned an invalid portal link.');
+        return send(res,200,{url:portal});
+      }
+      if(path==='/beta/account/password' && method==='POST') {
+        countAttempt('password:'+person.id,12);
+        const fields=JSON.parse(await body(req,4096));
+        await changeAccountPassword(db,person.id,hash(key),fields?.current,fields?.next);
+        await sms.notifyPasswordChange(person.id);
+        return send(res,200,{ok:true});
+      }
       if(path==='/beta/logout' && method==='POST') {
         db.prepare('DELETE FROM sessions WHERE key=?').run(hash(key));
-        return send(res,200,{ok:true},{'Set-Cookie':[cookie('',0),'sync_cal=; Path=/api; HttpOnly; SameSite=Lax; Max-Age=0'+(url.protocol==='https:'?'; Secure':'')]});
+        const secure=url.protocol==='https:'?'; Secure':'';
+        return send(res,200,{ok:true},{'Set-Cookie':[cookie('',0),'sync_cal=; Path=/api; HttpOnly; SameSite=Lax; Max-Age=0'+secure,
+          (secure?'__Secure-sync_ai':'sync_ai')+'=; Path=/api/assistant; HttpOnly; SameSite=Strict; Max-Age=0'+secure]});
       }
       if(path==='/beta/session.js' && method==='GET'){
         if(!readState(db,person.id,'synchronous.created'))writeState(db,person.id,'synchronous.created',String(Date.now()));
         res.setHeader('Cross-Origin-Resource-Policy','same-origin');res.setHeader('Content-Type','text/javascript');return res.end('window.betaAccount='+JSON.stringify({...person,values:snapshot(db,person.id),editorOrigin,writerPageTheme:env.SYNCHRONOUS_WRITER_PAGE_THEME==='1'})+';');
+      }
+      if(path==='/beta/storage' && method==='GET'){
+        const storage=accountFileStorage(db,person.id);
+        if(uri.searchParams.get('details')==='1')storage.revisions=accountFileSizes(db,person.id);
+        return send(res,200,storage);
       }
       if(path==='/beta/state' && method==='GET'){
         const tag=stateTag(db,person.id);res.setHeader('ETag',tag);
@@ -108,7 +172,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         }
         if(method==='PUT'){const bytes=await body(req,32*1024*1024);putBlob(db,person.id,blob[1],bytes);return send(res,200,{ok:true});}
         if(method==='DELETE'){
-          if(!filesOf(db,person.id).some(f=>[f.officeBlob,f.officeOriginal?.key,...(f.officeVersions || []).map(v=>v.key)].includes(blob[1])))db.prepare('DELETE FROM blobs WHERE account=? AND key=?').run(person.id,blob[1]);
+          if(!filesOf(db,person.id).some(f=>[f.officeBlob,f.officeOriginal?.key,...(f.officeVersions || []).map(v=>v.key),f.meetingArchiveKey].includes(blob[1])))db.prepare('DELETE FROM blobs WHERE account=? AND key=?').run(person.id,blob[1]);
           return send(res,200,{ok:true});
         }
       }
@@ -118,17 +182,29 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         const converted=await fetcher(new URL('/cool/convert-to/odg',discoveryOrigin || editorOrigin),{method:'POST',body:form,signal:AbortSignal.timeout(60000),redirect:'error'});
         requireValue(converted.ok,422,'The editor could not convert this diagram.');res.setHeader('Content-Type','application/vnd.oasis.opendocument.graphics');return res.end(Buffer.from(await converted.arrayBuffer()));
       }
+      if(/^\/beta\/preview\/(docx?|xlsx?|pptx?|odt|ods|odp)$/.test(path) && method==='POST'){
+        const ext=path.split('/').at(-1),content=await body(req,8*1024*1024),form=new FormData();
+        form.set('data',new Blob([content]),'preview.'+ext);
+        const converted=await fetcher(new URL('/cool/convert-to/pdf',discoveryOrigin || editorOrigin),{
+          method:'POST',body:form,signal:AbortSignal.timeout(60000),redirect:'error'
+        });
+        requireValue(converted.ok,422,'The editor could not render this attachment.');
+        requireValue(converted.body,422,'The editor returned an empty preview.');
+        const pdf=await body(converted.body,48*1024*1024);
+        requireValue(pdf.subarray(0,5).toString()==='%PDF-',422,'The editor did not return a PDF.');
+        res.setHeader('Content-Type','application/pdf');return res.end(pdf);
+      }
       if(path.startsWith('/beta/office/'))return await office.api(req,res,path,person);
       if(method==='GET' && (path==='/' || path==='/index.html')){
         const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
         res.setHeader('Content-Type','text/html; charset=utf-8');res.setHeader('X-Frame-Options','DENY');
-        res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src "+editorOrigin+"; form-action 'self' "+editorOrigin+"; connect-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-        return res.end(html.replace('Saved on this browser','Opening workspace…').replace('<script src="account-storage.js"', '<script src="/beta/session.js" defer></script><script src="/beta/merge.js" defer></script><script src="/beta/sheet-equation.js" defer></script><script src="/beta/client.js" defer></script><script src="account-storage.js"'));
+        res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src blob: "+editorOrigin+"; form-action 'self' "+editorOrigin+"; connect-src 'self' https:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+        return res.end(html.replace('<script src="account-storage.js"', '<script src="/beta/session.js" defer></script><script src="/beta/merge.js" defer></script><script src="/beta/sheet-equation.js" defer></script><script src="/beta/client.js" defer></script><script src="account-storage.js"'));
       }
       return await base(req,res);
     }catch(e){if(!res.headersSent)send(res,e.status || (e instanceof SyntaxError?400:500),{error:e.status?e.message:e instanceof SyntaxError?'Invalid request.':'The beta service could not complete this request.'});else res.end();}
   };
-  return {handler,db};
+  return {handler,db,refreshReports:scheduled?.run};
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   const directory=resolve(process.env.SYNCHRONOUS_DATA_DIR || '.synchronous-data/beta');
@@ -137,7 +213,8 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
     const db=openBetaDatabase(directory);
     try{const action=process.argv[2];const key=(action==='invite'?issueInvite:issueRecovery)(db,process.argv[3]);console.log(origin.origin+'/beta/login#'+action+'='+key);}finally{db.close();}
   } else {
-    const {handler}=createBetaHandler({directory,origin:process.env.SYNCHRONOUS_ORIGIN,editorOrigin:process.env.SYNCHRONOUS_EDITOR_ORIGIN,discoveryOrigin:process.env.SYNCHRONOUS_DISCOVERY_ORIGIN,wopiOrigin:process.env.SYNCHRONOUS_WOPI_ORIGIN});
+    const {handler,refreshReports}=createBetaHandler({directory,origin:process.env.SYNCHRONOUS_ORIGIN,editorOrigin:process.env.SYNCHRONOUS_EDITOR_ORIGIN,discoveryOrigin:process.env.SYNCHRONOUS_DISCOVERY_ORIGIN,wopiOrigin:process.env.SYNCHRONOUS_WOPI_ORIGIN});
+    if(refreshReports)setInterval(()=>refreshReports().catch(error=>console.error('Report refresh could not run:',error.message)),10000).unref();
     createServer(handler).listen(Number(process.env.PORT || 8090),process.env.SYNCHRONOUS_BIND || '127.0.0.1');
   }
 }

@@ -60,9 +60,9 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
     await button(editor,'Save').click();
     try{await expectEventually(()=>['Author collaboration marker','Reviewer collaboration marker'].every(x=>documentText().includes(x)),'Saved DOCX includes both editors’ changes');}
     catch(error){console.log('Read-back document',documentText().slice(-800));throw error;}
-    await button(editor,'Workspace assistant').click();await button(editor,'Summarize file').click();
+    await button(editor,'Scout').click();await button(editor,'Summarize file').click();
     await editor.locator('#assistant-thread').getByText(/Author collaboration marker/).last().waitFor();
-    await button(editor,'Close assistant').click();
+    await button(editor,'Close Scout').click();
     console.log('Two named accounts edited one DOCX; both edits survived in the saved package and the assistant read their text.');
     assert.doesNotMatch(xml(bytes(doc()),'word/document.xml'),/<w:(?:background|pgBorders)\b/);
     await button(owner,'Manage document editors').click();
@@ -72,6 +72,21 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
     await editor.getByText('Your access to this document has ended.',{exact:true}).waitFor();
     await ready(owner);
     console.log('Revoking a live collaborator closed their editor and reconnected the owner.');
+    await owner.evaluate(async()=>{
+      const report=Object.assign(newChartReport(),chartDataset([['Team','Sales'],['East','15'],['West','25']]));
+      report.pages[0].visuals.push(newReportVisual(report));
+      save([...files,create('Chart','Sales by team',report)]);await betaFlush();
+    });
+    await button(owner,'Insert workspace chart').click();
+    const chartPicker=owner.locator('#file-action-dialog');
+    await chartPicker.getByLabel('Report',{exact:true}).selectOption({label:'Sales by team'});
+    await button(chartPicker,'Insert into a copy').click();
+    await chartPicker.waitFor({state:'hidden',timeout:60000});
+    await expectEventually(()=>Boolean(filesOf(db,user).find(f=>f.name==='Operating plan with chart')?.officeBlob),'Inserted chart copy saved to account');
+    const copy=filesOf(db,user).find(f=>f.name==='Operating plan with chart');
+    assert.match(xml(bytes(copy),'word/document.xml'),/<c:chart\b/);
+    assert.match(xml(bytes(copy),'word/document.xml'),/Reviewer collaboration marker/);
+    assert.doesNotMatch(xml(bytes(doc()),'word/document.xml'),/<c:chart\b/);
     await button(editor,'Back to files').click();await button(owner,'Back to files').click();
     await nav(owner,'Sheets');await button(owner,'Weekly metrics').click();const calc=await ready(owner);
     await dismissIntro(calc);
@@ -131,7 +146,69 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
         });
         assert.deepEqual(colors,['rgb(238, 238, 238)',0,0,0,255]);
       }
-      await button(owner,'Save').click();
+      if(view==='Drawings' && await owner.evaluate(()=>betaAccount.writerPageTheme)){
+        const drawing=()=>xml(bytes(filesOf(db,user).find(f=>f.name===title)),'content.xml');
+        const strokes=()=>[...drawing().matchAll(/<draw:(?:polyline|path)\b[^>]*>/g)].map(m=>m[0]);
+        const before=strokes(),pencil=button(owner,'Pencil');
+        const clipMarker='Keep this copied text';
+        await frame.evaluate(async text=>{
+          const data=new Blob([text]);
+          await app.map._clip._sendToInternalClipboard(new Blob(['text/plain\n'+data.size.toString(16)+'\n',data,'\n']));
+        },clipMarker);
+        await pencil.click();
+        await frame.locator('.workspace-pencil-layer').waitFor();
+        await button(owner,'Save').click();
+        await owner.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved to workspace');
+        assert.deepEqual(strokes(),before,'Choosing Pencil must not insert a preset shape');
+        const layer=frame.locator('.workspace-pencil-layer');
+        const box=await layer.boundingBox(),x=box.width*.36,y=box.height*.48;
+        await owner.mouse.move(box.x+x,box.y+y);await owner.mouse.down();
+        await owner.mouse.move(box.x+x+24,box.y+y-10,{steps:3});
+        const previewPoint=await layer.locator('polyline').evaluate(line=>{
+          const p=line.points.getItem(line.points.numberOfItems-1);return [p.x,p.y];
+        });
+        assert.ok(Math.abs(previewPoint[0]-(x+24))<2 && Math.abs(previewPoint[1]-(y-10))<2,'The live preview follows the pointer');
+        await owner.keyboard.press('Escape');await owner.mouse.up();await layer.waitFor({state:'detached'});
+        await pencil.click();await layer.waitFor();
+        const gestures=[[[0,0],[20,-14],[45,-28],[60,5],[77,14],[92,-4]],
+          [[0,0],[12,12],[30,22],[51,-15],[65,-19],[85,7]]];
+        const expected=[];
+        for(const [index,points] of gestures.entries()){
+          const offset=index*52;
+          expected.push(await layer.evaluate((node,{x,y,offset,points})=>{
+            const view=app.activeDocument.activeLayout.viewedRectangle,anchor=app.sectionContainer.getDocumentAnchor();
+            const unit=app.pixelsToTwips,scale=app.dpiScale;
+            const xs=points.map(([dx])=>view.x1+((x+dx)*scale-anchor[0])*unit);
+            const ys=points.map(([,dy])=>view.y1+((y+offset+dy)*scale-anchor[1])*unit);
+            return [Math.min(...xs),Math.min(...ys),Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys)].map(v=>v*2.54/1440);
+          },{x,y,offset,points}));
+          await owner.mouse.move(box.x+x,box.y+y+offset);await owner.mouse.down();
+          for(const [dx,dy] of points.slice(1))await owner.mouse.move(box.x+x+dx,box.y+y+offset+dy,{steps:4});
+          await owner.mouse.up();
+        }
+        // Save immediately after pointerup, while inserts may still be in flight.
+        await button(owner,'Save').click();
+        await expectEventually(()=>strokes().length===before.length+2,'Two collaborative pencil strokes must reach workspace storage');
+        const saved=strokes().slice(before.length);
+        const geometry=saved.map(tag=>tag.match(/draw:points="([^"]+)"/)?.[1]);
+        assert.ok(geometry.every(points=>points?.trim().split(/\s+/).length>=6),'Saved vectors retain the bends in the pointer gesture');
+        assert.notEqual(geometry[0],geometry[1],'Distinct gestures retain distinct geometry');
+        saved.forEach((tag,i)=>['x','y','width','height'].forEach((key,j)=>{
+          const value=Number(tag.match(new RegExp('svg:'+key+'="([.\\d-]+)cm"'))?.[1]);
+          assert.ok(Math.abs(value-expected[i][j])<0.10,'Stroke '+(i+1)+' '+key+' matches the gesture on the page');
+        }));
+        await pencil.click();await layer.waitFor({state:'detached'});
+        await frame.evaluate(()=>app.map.sendUnoCommand('.uno:Undo'));await button(owner,'Save').click();
+        await expectEventually(()=>strokes().length===before.length+1,'One Undo removes one stroke');
+        await frame.evaluate(()=>app.map.sendUnoCommand('.uno:Redo'));await button(owner,'Save').click();
+        await expectEventually(()=>strokes().length===before.length+2,'One Redo restores the stroke');
+        assert.ok(await frame.evaluate(async text=>(await(await fetch(app.map._clip.getMetaURL())).text()).includes(text),clipMarker),'Pencil preserves copied content');
+        const originalSize=owner.viewportSize();
+        await owner.setViewportSize({width:430,height:850});
+        await frame.waitForFunction(()=>innerWidth<700 && app.sectionContainer.getCanvasBoundingClientRect().width>=innerWidth*.8);
+        await owner.setViewportSize(originalSize);
+        console.log('Shared Drawings persisted two independent editable Pencil gestures at their original page coordinates, including immediate save, undo and redo.');
+      }else await button(owner,'Save').click();
       await button(owner,'Back to files').click();
     }
     if(await stranger.evaluate(()=>betaAccount.writerPageTheme))await require('./hosted-insertion.cjs').verifyHostedInsertion(stranger);

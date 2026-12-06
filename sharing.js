@@ -50,7 +50,20 @@ async function publishedFile(file) {
       }
     }
   } else if(file.type==='Chat') item.preview=file.content.map(messageText).join('\n');
-  else if(file.type==='Chart') item.preview=chartReportText(file.content);
+  else if(file.type==='Chart') {
+    const report=file.content;
+    item.dashboard=report.pages.map(page=>{
+      const rows=chartFilteredRows(report,page);
+      return {name:page.name,visuals:page.visuals.map(v=>{
+        const visual={title:chartTitle(v),kind:v.kind,x:v.x,y:v.y,series:reportUsesSeries(v.kind)?v.series:'',
+          ...(v.kind==='gauge' && v.target?{target:v.target}:{}),
+          format:v.format || 'Number',palette:v.palette,points:chartGroups(report,v,rows)};
+        if(v.kind==='kpi' && v.x && page.visuals.some(other=>other.kind!=='kpi' && other.x===v.x))
+          visual.breakdown=chartGroups(report,{...v,kind:'table',series:''},rows);
+        return visual;
+      })};
+    });
+  }
   else if(isContainer(file)) {
     item.preview=[...(file.tasks || []).map(t=>[t.status,t.title,t.assignee,t.due].filter(Boolean).join(' · ')),
       ...files.filter(f=>f.parent===file.id && !f.trash).map(f=>f.type+' · '+f.name)].join('\n');
@@ -58,8 +71,8 @@ async function publishedFile(file) {
   if(item.preview) item.preview=item.preview.slice(0,100000);
   return item;
 }
-async function shareRequest(keys,method='GET',body) {
-  const res=await fetch('/api/shares/'+keys.id,{method,headers:{Authorization:'Bearer '+keys.owner,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+async function shareRequest(keys,method='GET',body,{signal}={}) {
+  const res=await fetch('/api/shares/'+keys.id,{method,signal,headers:{Authorization:'Bearer '+keys.owner,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
   const result=await res.json();
   if(!res.ok) throw Object.assign(Error(result.error || 'Sharing failed.'),{status:res.status});
   return result;
@@ -89,7 +102,7 @@ function manageShare(file) {
     if(activeEditor?.readFile().id===current.id) {closeEditor();openWorkspaceFile(files.find(f=>f.id===current.id));}
   }
   function createControls() {
-    const explanation={Chart:'Share a saved summary of the report pages and their aggregated values.',Note:'Anyone with the link can edit the shared note and checklist. You can bring those changes back here.',Form:'Anyone with the link can submit this version of the form. Responses are visible to you.',Chat:'Anyone with the link can read this saved conversation and post new messages.',Folder:'Share the names of the items in this folder and collect review comments.',Project:'Share the current task board and file names and collect review comments.'};
+    const explanation={Chart:'Publish an interactive snapshot of the report pages and their filtered chart values. Readers can explore the figures and tables.',Note:'Anyone with the link can edit the shared note and checklist. You can bring those changes back here.',Form:'Anyone with the link can submit this version of the form. Responses are visible to you.',Chat:'Anyone with the link can read this saved conversation and post new messages.',Folder:'Share the names of the items in this folder and collect review comments.',Project:'Share the current task board and file names and collect review comments.'};
     area.replaceChildren(element('p',explanation[file.type] || 'Anyone with the link can download this saved version and leave review comments.'));
     run('Create share link',async()=>{
       const current=files.find(f=>f.id===file.id && !f.trash);
@@ -121,11 +134,42 @@ function manageShare(file) {
       run('Copy view-only link',async()=>{viewer.select();await navigator.clipboard.writeText(remote.viewUrl);info.textContent='View-only link copied.';});
     }
     run('Refresh activity',refresh);
+    if(file.type==='Chart')run('Publish updated report',async()=>{
+      const latest=files.find(item=>item.id===file.id && !item.trash);
+      if(!latest)throw Error('Save the report before publishing updates.');
+      if(activeEditor?.readFile().id===latest.id && activeEditor.dirty())throw Error('Save report changes before publishing.');
+      const {dashboard}=await publishedFile(latest);
+      await shareRequest(keys,'POST',{dashboard});
+      info.textContent='Updated report published to the same links.';
+    });
     const changeLabel=file.type==='Form'?'responses':file.type==='Note'?'edits and comments':file.type==='Chat'?'messages':'comments';
-    run((remote.accepting?'Pause ':'Resume ')+changeLabel,async()=>{
-      await shareRequest(keys,'POST',{accepting:!remote.accepting});await refresh();
+    run((remote.paused?'Resume ':'Pause ')+changeLabel,async()=>{
+      await shareRequest(keys,'POST',{accepting:remote.paused});await refresh();
     });
     if(file.type==='Form') {
+      run('Publish updated form',async()=>{
+        const latest=files.find(item=>item.id===file.id && !item.trash);
+        if(!latest)throw Error('Save the form before publishing updates.');
+        if(activeEditor?.readFile().id===latest.id && activeEditor.dirty())throw Error('Save form changes before publishing.');
+        const {fields,description}=await publishedFile(latest);
+        await shareRequest(keys,'POST',{form:{fields,description}});await refresh();
+        info.textContent='Updated form published to the same link.';
+      });
+      const closes=field('Close responses at','input','',area);
+      closes.type='datetime-local';
+      if(remote.closesAt)closes.value=calendarTime(new Date(remote.closesAt),false);
+      run('Save closing time',async()=>{
+        const date=new Date(closes.value).getTime();
+        if(!Number.isFinite(date) || date<=Date.now())throw Error('Choose a future closing time.');
+        await shareRequest(keys,'POST',{closesAt:date});
+        await refresh();info.textContent='Closing time saved.';
+      });
+      if(remote.closesAt) {
+        area.append(element('p',(remote.closesAt<=Date.now()?'Collection ended ':'Collection closes ')+new Date(remote.closesAt).toLocaleString()+'.'));
+        run('Remove closing time',async()=>{
+          await shareRequest(keys,'POST',{closesAt:null});await refresh();info.textContent='Closing time removed.';
+        });
+      }
       area.append(element('p',remote.responses.length+' shared responses'));
       if(remote.responses.length) run('Import shared responses',()=>{
         let count=0;
@@ -137,24 +181,39 @@ function manageShare(file) {
         info.textContent=count+' new responses imported.';
       });
     } else {
-      if(file.type==='Note') run('Bring shared note into Notes',async()=>{
-        const f=files.find(f=>f.id===file.id);if(!f || f.trash) throw Error('Restore the note before applying edits.');
-        const local=JSON.stringify(shareNoteValue(f));
-        if(local===JSON.stringify(remote.note)) {info.textContent='Notes already match.';return;}
-        const fingerprint=async text=>archiveHex(await archiveHash(new Blob([text])));
-        const replace=local===JSON.stringify(remote.item.note) || await fingerprint(local)===keys.syncedNote;
-        const patch={content:remote.note.body,note:{...f.note,items:remote.note.items}};
-        if(replace) {
-          apply(cur=>{if(JSON.stringify(shareNoteValue(cur))!==local) throw Error('The note changed. Refresh and try again.');return {...cur,...patch};});
-          keys.syncedNote=await fingerprint(JSON.stringify(remote.note));workspaceStorage.setItem(key,JSON.stringify(keys));
+      if(file.type==='Note') {
+        run('Bring shared note into Notes',async()=>{
+          const f=files.find(f=>f.id===file.id);if(!f || f.trash) throw Error('Restore the note before applying edits.');
+          const local=JSON.stringify(shareNoteValue(f));
+          if(local===JSON.stringify(remote.note)) {info.textContent='Notes already match.';return;}
+          const fingerprint=async text=>archiveHex(await archiveHash(new Blob([text])));
+          const replace=local===JSON.stringify(remote.item.note) || await fingerprint(local)===keys.syncedNote;
+          const patch={content:remote.note.body,note:{...f.note,items:remote.note.items}};
+          if(replace) {
+            apply(cur=>{if(JSON.stringify(shareNoteValue(cur))!==local) throw Error('The note changed. Refresh and try again.');return {...cur,...patch};});
+            keys.syncedNote=await fingerprint(JSON.stringify(remote.note));workspaceStorage.setItem(key,JSON.stringify(keys));
+          }
+          else {
+            const copy={...create('Note',f.name+' · shared revision '+remote.revision),...patch,parent:f.parent};
+            copy.id='shared-note-'+keys.id+'-'+remote.revision;
+            if(!files.some(item=>item.id===copy.id) && !save([...files,copy])) throw Error('Could not save the shared copy.');
+          }
+          info.textContent=replace?'Shared changes saved to Notes.':'Your local edits were preserved. The shared version was saved as a new note.';
+        });
+        if(remote.noteHistory?.length) {
+          const revision=field('Shared note history','select','',area);
+          for(const {revision:number,at} of [...remote.noteHistory].reverse()){
+            revision.add(new Option('Revision '+number+(at?' · '+new Date(at).toLocaleString():''),String(number)));
+          }
+          run('Restore shared revision',async()=>{
+            const number=Number(revision.value);
+            if(!await workspaceConfirm('Restore revision '+number+' to the shared note?', 'Restore revision'))return;
+            await shareRequest(keys,'POST',{restoreNoteRevision:number,baseRevision:remote.revision});
+            await refresh();
+            info.textContent='Shared note restored.';
+          });
         }
-        else {
-          const copy={...create('Note',f.name+' · shared revision '+remote.revision),...patch,parent:f.parent};
-          copy.id='shared-note-'+keys.id+'-'+remote.revision;
-          if(!files.some(item=>item.id===copy.id) && !save([...files,copy])) throw Error('Could not save the shared copy.');
-        }
-        info.textContent=replace?'Shared changes saved to Notes.':'Your local edits were preserved. The shared version was saved as a new note.';
-      });
+      }
       const messages=element('ol','','review-comments');
       for(const m of remote.messages) messages.append(element('li',m.name+' · '+m.text));
       area.append(element('h3',file.type==='Chat'?'Messages':'Review comments'),messages);

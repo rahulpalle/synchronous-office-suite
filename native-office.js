@@ -3,6 +3,15 @@ const officeExtensions = { docx: 'Doc', odt: 'Doc', doc: 'Doc', rtf: 'Doc', xlsx
 const officeDefaults = { Doc: 'docx', Sheet: 'xlsx', Slide: 'pptx', Drawing: 'odg' };
 const officeNames = { Doc: 'Writer', Sheet: 'Calc', Slide: 'Impress', Drawing: 'Draw' };
 const openOfficeWindow = window.open.bind(window);
+// Keep the last editable drawing available between editor frames in this tab.
+// The receiving editor must find the matching token on the system clipboard.
+let lastOfficeDrawing;
+function rememberOfficeDrawing(token,bytes) {
+  lastOfficeDrawing={token,bytes:new Uint8Array(bytes)};
+}
+function copiedOfficeDrawing(token) {
+  return token && token===lastOfficeDrawing?.token ? lastOfficeDrawing.bytes : undefined;
+}
 const canRunOffice = Boolean(window.betaAccount) || window.crossOriginIsolated && typeof SharedArrayBuffer === 'function' && typeof WebAssembly === 'object';
 let officeDatabase;
 function officeStore(mode, operation) {
@@ -41,7 +50,7 @@ function firstOfficeVersion(file) {
   return file.officeOriginal || file.officeVersions?.at(-1) || { key: file.officeBlob, at: file.officeSavedAt || file.updated };
 }
 function officeBlobKeys(file) {
-  return [file.officeBlob, file.officeOriginal?.key, ...(file.officeVersions || []).map(version => version.key)].filter(Boolean);
+  return [file.officeBlob, file.officeOriginal?.key, ...(file.officeVersions || []).map(version => version.key),file.meetingArchiveKey].filter(Boolean);
 }
 function previousOfficeVersions(file, nextKey) {
   if (!file?.officeBlob) return [];
@@ -169,6 +178,48 @@ function showOfficePrintPreview(blob, name) {
   dialog.showModal();
 }
 
+async function officePreviewPdf(blob, extension, signal) {
+  signal.throwIfAborted();
+  if(window.betaAccount){
+    return (await betaRequest('/beta/preview/'+extension,{method:'POST',body:blob,signal})).blob();
+  }
+  if(!canRunOffice)throw Error('Open the local workspace server to preview this Office file.');
+  const bytes=await blob.arrayBuffer();
+  signal.throwIfAborted();
+  return new Promise((resolve,reject)=>{
+    const frame=element('iframe','','office-preview-engine'),channel=new MessageChannel();
+    frame.title='Office preview converter';
+    frame.inert=true;
+    frame.setAttribute('aria-hidden','true');
+    frame.allow='cross-origin-isolated';
+    frame.sandbox='allow-scripts allow-same-origin';
+    function finish(error,pdf){
+      signal.removeEventListener('abort',cancel);
+      window.removeEventListener('message',connect);
+      channel.port1.close();channel.port2.close();
+      try{frame.contentWindow?.releaseOfficeEngine?.();}catch{}
+      frame.remove();
+      if(error)reject(error);else resolve(pdf);
+    }
+    function cancel(){finish(signal.reason);}
+    function connect(event){
+      if(event.origin!==location.origin || event.source!==frame.contentWindow || event.data!=='office-frame-listening')return;
+      window.removeEventListener('message',connect);
+      frame.contentWindow.postMessage('office-connect',location.origin,[channel.port2]);
+    }
+    channel.port1.onmessage=({data})=>{
+      if(data.kind==='started')channel.port1.postMessage({kind:'open',extension,bytes},[bytes]);
+      if(data.kind==='ready')channel.port1.postMessage({kind:'convert',format:'pdf'});
+      if(data.kind==='converted')finish(null,new Blob([data.bytes],{type:'application/pdf'}));
+      if(data.kind==='error')finish(Error(data.message || 'The Office preview could not be rendered.'));
+    };
+    signal.addEventListener('abort',cancel,{once:true});
+    window.addEventListener('message',connect);
+    frame.src='office/frame.html';
+    document.body.append(frame);
+  });
+}
+
 function offerOfficeWindow(file) {
   const dialog = element('dialog','','office-file-dialog office-window-dialog');
   dialog.setAttribute('aria-label','New window');
@@ -188,7 +239,7 @@ function offerOfficeWindow(file) {
   link.focus();
 }
 
-function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, download, trigger, status, blank, csv, drawingSource }) {
+function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, download, insertChart, trigger, status, blank, csv, drawingSource }) {
   const extension = file.officeExtension || officeDefaults[file.type];
   let ready = false;
   let disposed = false;
@@ -202,6 +253,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   let excerpt = file.officeExcerpt || '';
   let sheetPreview = file.officeSheetPreview;
   let contextWaiter;
+  const chartReads = new AbortController();
   let autosaveTimer;
   let leaving;
   let closeCheck = 0;
@@ -228,6 +280,28 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     } else leaving.resolve(true);
     leaving=undefined;
   }
+  async function readChartWorksheet(signal,worksheet) {
+    if (!ready || disposed) throw Error('Wait for the worksheet to finish opening.');
+    const readSignal = AbortSignal.any([signal,chartReads.signal,AbortSignal.timeout(15000)]);
+    readSignal.throwIfAborted();
+    const id=crypto.randomUUID(), sourcePort=port;
+    return new Promise((resolve,reject)=>{
+      const stop=()=>{
+        sourcePort.removeEventListener('message',receive);
+        reject(readSignal.reason?.name==='TimeoutError' ? Error('Reading the worksheet timed out. Try again when the editor is ready.') : readSignal.reason);
+      };
+      const receive=({data})=>{
+        if(data.kind!=='chart-source' || data.id!==id)return;
+        readSignal.removeEventListener('abort',stop);
+        sourcePort.removeEventListener('message',receive);
+        if(data.error)reject(Error(data.error));
+        else resolve(data);
+      };
+      readSignal.addEventListener('abort',stop,{once:true});
+      sourcePort.addEventListener('message',receive);
+      sourcePort.postMessage({kind:'chart-source',id,worksheet,commit:true});
+    });
+  }
   function requestContext() {
     if (!ready || disposed) return Promise.resolve();
     if (contextWaiter) return contextWaiter.promise;
@@ -244,6 +318,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   status.className = 'office-status';
   const notice = element('div', '', 'office-notice');
   notice.setAttribute('role', 'status');
+  notice.hidden = true;
   surface.className = 'office-surface';
   const formatPicker = element('select', '', 'office-formats');
   formatPicker.setAttribute('aria-label', 'Export format');
@@ -259,13 +334,32 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   const dirty = () => cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
     revision !== savedRevision || name.value.trim() !== file.name || Boolean(pending);
   function display(message) { status.textContent = message; submit.title = 'Save · ' + message; }
-  function setBusy() { submit.disabled = download.disabled = !ready || Boolean(pending); }
+  function setBusy() {
+    const busy=!ready || Boolean(pending);
+    submit.disabled=download.disabled=busy;
+    if(insertChart)insertChart.disabled=busy;
+  }
   function scheduleSave() {
     clearTimeout(autosaveTimer);
     if (!ready || disposed || pending || leaving || cellEditing || formulaEditing || !autosaveEnabled() || !dirty() || !name.validity.valid) return;
     autosaveTimer = setTimeout(() => request('save', name.value.trim(), extension, false), 5000);
   }
+  let insertionWaiter;
+  function waitForOfficeSave() {
+    return new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>{insertionWaiter=undefined;reject(Error('The editor has not confirmed saving yet.'));},45000);
+      insertionWaiter=error=>{clearTimeout(timeout);insertionWaiter=undefined;error?reject(error):resolve();};
+    });
+  }
+  async function saveForInsertion(){
+    if(!ready || disposed || insertionWaiter)throw Error('Wait for the editor to finish opening or saving.');
+    if(!name.reportValidity())throw Error('Give this file a name first.');
+    if(pending)await waitForOfficeSave();
+    const saved=waitForOfficeSave();request('save');await saved;
+    return previous;
+  }
   function fail(message) {
+    insertionWaiter?.(Error(message));
     clearTimeout(startTimer);
     pending = undefined;
     queuedFileAction = undefined;
@@ -279,8 +373,9 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     setBusy();
     display(message);
     if (!ready) {
+      surface.removeAttribute('aria-busy');
       notice.replaceChildren(element('p', message));
-      notice.append(button('Retry opening',()=>startFrame(true)));
+      notice.append(button('Retry opening',startFrame));
       if (drawingSource) notice.append(button('Choose another diagram',importDiagram));
       else if (!file.officeBlob) notice.append(button('Open lightweight editor', () => openWorkspaceFile(file, isNew, { lightweight: true })));
       else notice.append(button('Download saved file', () => downloadSavedOfficeFile(file)));
@@ -321,7 +416,8 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       if (operation.kind === 'new-window') offerOfficeWindow(file);
     }
     pending = undefined;
-    display(dirty() || isNew ? 'Unsaved changes' : 'Saved on this browser');
+    insertionWaiter?.();
+    display(dirty() || isNew ? 'Unsaved changes' : 'Saved');
     setBusy();
     if (leaving) {
       checkBeforeClose();
@@ -393,7 +489,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     catch(error){console.warn('Office shutdown',error.message);}
     finally { frame?.remove(); }
   }
-  function startFrame(restarting=false) {
+  function startFrame() {
     if(disposed || ready)return;
     stopFrame();
     connected=false;
@@ -407,10 +503,12 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     frame.dataset.opening='';
     frame.inert=true;
     frame.src='office/frame.html';
-    notice.textContent=(restarting?'Reopening ':'Opening ')+officeNames[file.type]+'…';
+    notice.textContent='Loading...';
     notice.hidden=false;
+    surface.setAttribute('aria-busy','true');
     notice.before(frame);
-    display('Loading editor');
+    status.textContent='';
+    submit.title='Save';
     setBusy();
     // Allow a slow cold download to finish. Offer a retry without replacing it.
     startTimer=setTimeout(()=>fail('Office is taking longer to load. You can wait here or retry.'),90000);
@@ -439,7 +537,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
             if(disposed || ready || sourcePort!==port)return;
             if(starter && !recoveredStartup){
               recoveredStartup=true;
-              startFrame(true);
+              startFrame();
             }else fail('Office is taking longer to open this file. You can wait here or retry.');
           },starter?45000:90000);
           break;
@@ -450,8 +548,9 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           ready = true;
           frame.inert=false;
           delete frame.dataset.opening;
+          surface.removeAttribute('aria-busy');
           notice.hidden = true;
-          display(isNew || dirty() ? 'Unsaved' : 'Saved on this browser');
+          display(isNew || dirty() ? 'Unsaved' : 'Saved');
           setBusy();
           scheduleSave();
           if (drawingSource) request('save');
@@ -464,7 +563,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
             // A blur can queue a cell entry just before Back, before the model reports it.
             if (data.changed) formulaRevision++;
           } else cellEditing = data.active;
-          if (!pending) display(dirty() ? 'Unsaved changes' : 'Saved on this browser');
+          if (!pending) display(dirty() ? 'Unsaved changes' : 'Saved');
           scheduleSave();
           break;
         case 'changed':
@@ -496,8 +595,16 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   startFrame();
   return {
     type:file.type, trigger, form, readFile, dirty, isNew: () => isNew,
+    assistantBase(current) {
+      if(isNew || pending || leaving || name.value.trim()!==file.name)throw Error('Finish saving the file before changing its details.');
+      if(JSON.stringify(previous)!==JSON.stringify(current))throw Error('Reopen the latest version of this file before changing it.');
+      return current;
+    },
+    acceptAssistantFile(updated) {
+      file=previous=updated;name.value=updated.name;
+    },
     busy: () => Boolean(pending),
-    requestContext, scheduleSave,
+    requestContext, readChartWorksheet, scheduleSave, saveForInsertion,
     saveBeforeLeave() {
       if (!ready) return;
       if (!name.validity.valid) return;
@@ -511,7 +618,8 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     },
     dispose() {
       actions.remove();
-      disposed = true;
+      disposed = true;insertionWaiter?.(Error('The editor closed before saving.'));
+      chartReads.abort(Error('The worksheet closed before the chart data was read.'));
       window.removeEventListener('message',frameListening);
       contextWaiter?.finish();
       clearTimeout(startTimer);

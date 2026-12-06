@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {createServer}=require('node:http');
-const {chromium}=require('playwright');
+const {chromium,webkit}=require('playwright');
 
 function inspectRibbonResult(data) {
   const controller=model.getCurrentController();
@@ -11,6 +11,10 @@ function inspectRibbonResult(data) {
   const selection=writer ? controller.getViewCursor() : controller.getSelection();
   if(data.read==='text')return writer ? model.getText().getString() : sheet.getCellRangeByName(data.address).getString();
   if(data.read==='selection')return selection.getString();
+  if(data.read==='range'){
+    const a=selection.getRangeAddress();
+    return [a.StartColumn,a.StartRow,a.EndColumn,a.EndRow];
+  }
   if(data.read==='formula')return sheet.getCellRangeByName(data.address).getFormula();
   if(data.read==='number')return sheet.getCellRangeByName(data.address).getValue();
   if(data.read==='objects')return writer ? model.getGraphicObjects().getCount() : sheet.getDrawPage().getCount();
@@ -44,8 +48,9 @@ const inspect=`if(data.kind==='toolbar-result-probe'){
   return;
 }`;
 
-async function check(browser,origin,section){
-  const page=await browser.newPage({viewport:{width:1440,height:900},permissions:['clipboard-read','clipboard-write']});
+async function check(browser,origin,section,shortcutsOnly=false){
+  const permissions=browser.browserType()===webkit ? ['clipboard-read'] : ['clipboard-read','clipboard-write'];
+  const page=await browser.newPage({viewport:{width:1440,height:900},permissions});
   page.setDefaultTimeout(10000);
   await page.route('https://**/*',route=>route.abort());
   const errors=[];
@@ -75,7 +80,8 @@ async function check(browser,origin,section){
     async function cell(address){
       const field=frame.getByLabel('Cell address',{exact:true});
       await field.fill(address);await field.press('Enter');
-      await engine.waitForFunction(value=>document.querySelector('#cell-address').dataset.selection===value,address.split(':')[0]);
+      await engine.waitForFunction(value=>!document.querySelector('#cell-expression').disabled &&
+        document.querySelector('#cell-address').dataset.selection===value,address.split(':')[0]);
     }
     async function until(get,predicate,label){
       let result;
@@ -96,6 +102,97 @@ async function check(browser,origin,section){
       await control(id).click();
       await expectProperty(id,key,before,predicate);
       verified++;
+    }
+
+    if(shortcutsOnly){
+      await group('View');
+      for(const [i,mod] of ['Control','Meta'].entries()){
+        const address='P'+(i+1),destination='Q'+(i+1);
+        const content='Keyboard '+mod+' '+section;
+        const press=async chord=>{await canvas.focus();await page.keyboard.press(mod+'+'+chord);};
+        if(writer)await press('a');else await cell(address);
+        await page.evaluate(text=>navigator.clipboard.writeText(text),content);
+        await press('v');
+        await until(()=>read({read:'text',address}),text=>text===content,mod+' paste');
+        if(writer)await press('a');else await cell(address);
+        for(const [key,field] of [['b','CharWeight'],['i','CharPosture'],['u','CharUnderline']]){
+          const before=await property(field);
+          await press(key);
+          await expectProperty(mod+'+'+key,field,before);
+        }
+        await page.evaluate(()=>navigator.clipboard.writeText('unrelated clipboard'));
+        await press('c');
+        await until(()=>page.evaluate(()=>navigator.clipboard.readText()),text=>text.trimEnd()===content,mod+' copy');
+        await press('x');
+        if(writer)await until(()=>read({read:'text'}),text=>!text,mod+' cut');
+        else await cell(destination);
+        await press('v');
+        await until(()=>read({read:'text',address:destination}),text=>text===content,mod+' paste after cut');
+        if(!writer)assert.equal(await read({read:'text',address}),'');
+        await press('z');
+        await until(()=>read({read:'text',address:destination}),text=>!text,mod+' undo');
+        await press(mod==='Meta'?'Shift+z':'y');
+        await until(()=>read({read:'text',address:destination}),text=>text===content,mod+' redo');
+      }
+      if(writer){
+        await canvas.focus();await page.keyboard.press('Meta+ArrowUp');
+        await until(()=>read({read:'cursor'}),n=>n===0,'Jump to the document start');
+        await page.keyboard.press('Control+End');
+        await until(()=>read({read:'cursor'}),n=>n==='Keyboard Meta Docs'.length,'Jump to the document end');
+        await until(()=>read({read:'selection'}),text=>text==='','Collapse the selection at the document end');
+        await page.keyboard.press('Meta+Shift+ArrowLeft');
+        await until(()=>read({read:'selection'}),text=>text==='Keyboard Meta Docs','Select to the start of the line');
+        await page.keyboard.press('Meta+ArrowRight');
+        await until(()=>read({read:'selection'}),text=>text==='','Collapse at the end of the line');
+        for(let i=0;i<4;i++)await page.keyboard.press('Shift+ArrowLeft');
+        await until(()=>read({read:'selection'}),text=>text==='Docs','Extend the text selection with the keyboard');
+        await page.keyboard.press('Meta+c');
+        await until(()=>page.evaluate(()=>navigator.clipboard.readText()),text=>text==='Docs','Copy only the selected word');
+        await page.keyboard.press('Backspace');
+        await until(()=>read({read:'text'}),text=>text==='Keyboard Meta ','Delete the selection');
+        await page.keyboard.press('Control+z');
+        await until(()=>read({read:'text'}),text=>text==='Keyboard Meta Docs','Undo the deletion');
+      }else{
+        await cell('S1');
+        const expression=frame.getByLabel('Cell value or formula');
+        await expression.fill('ABCD');await expression.press('Enter');
+        await until(()=>read({read:'text',address:'S1'}),text=>text==='ABCD','Commit text before editing it');
+        await canvas.focus();await page.keyboard.press('F2');
+        await engine.waitForFunction(()=>document.activeElement===document.getElementById('cell-expression'));
+        await page.keyboard.press('Shift+ArrowLeft');await page.keyboard.press('Shift+ArrowLeft');
+        await page.keyboard.press('ControlOrMeta+c');
+        await until(()=>page.evaluate(()=>navigator.clipboard.readText()),text=>text==='CD','Copy only selected characters inside a cell');
+        await page.keyboard.press('ControlOrMeta+x');
+        await page.evaluate(()=>navigator.clipboard.writeText('ef'));
+        await page.keyboard.press('ControlOrMeta+v');
+        await page.keyboard.press('Enter');
+        await until(()=>read({read:'text',address:'S1'}),text=>text==='ABef','Paste at the insertion point inside a cell');
+        await engine.waitForFunction(()=>document.querySelector('#cell-address').dataset.selection==='S2');
+        await page.keyboard.press('F2');
+        await engine.waitForFunction(()=>document.activeElement===document.getElementById('cell-expression'));
+        await page.keyboard.press('Shift+Tab');
+        await engine.waitForFunction(()=>document.querySelector('#cell-address').dataset.selection==='R2');
+        await canvas.focus();await page.keyboard.press('Meta+a');
+        await until(()=>read({read:'range'}),range=>range[2]>range[0] && range[3]>range[1],'Select the worksheet range');
+        await cell('T1');
+        await page.keyboard.type('Inline',{delay:20});
+        await page.keyboard.press('Enter');
+        await until(()=>read({read:'text',address:'T1'}),text=>text==='Inline','Commit keyboard entry from the grid');
+        await cell('T1');await page.keyboard.press('ControlOrMeta+c');
+        await until(()=>page.evaluate(()=>navigator.clipboard.readText()),text=>text.trimEnd()==='Inline','Copy the committed cell');
+      }
+      await canvas.focus();await page.keyboard.press('Meta+s');
+      await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
+      await page.keyboard.press('Control+p');
+      const preview=page.getByRole('dialog',{name:'Print preview'});
+      await preview.waitFor();
+      assert.match(await preview.locator('iframe').getAttribute('src'),/^blob:/);
+      await preview.getByRole('button',{name:'Close',exact:true}).click();
+      await canvas.focus();await page.keyboard.press('Control+f');
+      await frame.locator('#qtcanvas[aria-label*="Find"][aria-label$=" dialog"]').waitFor();
+      console.log(section+' verified keyboard cut, copy, paste, formatting, undo, redo, save, print preview and find.');
+      assert.deepEqual(errors,[]);
+      return;
     }
 
     if(writer){await canvas.focus();await page.keyboard.press('Control+a');}
@@ -254,7 +351,7 @@ async function check(browser,origin,section){
       await cell('K7:K10');
       await control('DataFilterAutoFilter').click();
       await page.getByRole('button',{name:'Save',exact:true}).click();
-      await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+      await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
       const filterRange=await page.evaluate(async file=>{
         const zip=await readOfficeArchive(await savedOfficeBlob(files.find(f=>f.name===file)));
         const xml=await (await zip.read('xl/worksheets/sheet1.xml',4000000)).text();
@@ -376,7 +473,7 @@ async function checkDocumentFields(page){
   const frame=page.frameLocator('.office-frame');
   const ready=()=>frame.locator('#commands[aria-busy=false]').waitFor({timeout:90000});
   await button('Save').click();
-  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
   await button('Back to files').click();
   const bytes=await page.evaluate(async ids=>{
     const body=ids.map(id=>'<p>'+id+'</p>').join('');
@@ -410,7 +507,7 @@ async function checkDocumentFields(page){
     }
   }
   await button('Save').click();
-  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
   const types=await page.evaluate(async()=>{
     const pkg=await readOfficeArchive(await savedOfficeBlob(files.find(f=>f.name==='Interactive fields')));
     const xml=new DOMParser().parseFromString(await(await pkg.read('word/document.xml',4000000)).text(),'application/xml');
@@ -431,7 +528,7 @@ async function checkReviewFiles(page,section) {
   const command=id=>frame.locator('#commands [data-command=".uno:'+id+'"]');
   const save=async()=>{
     await button(page,'Save').click();
-    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
   };
   async function choose(trigger,name,buffer){
     const pending=page.waitForEvent('filechooser');
@@ -526,11 +623,17 @@ async function checkReviewFiles(page,section) {
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   let browser;
   try{
-    browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
-    const sections=process.argv[2]?[process.argv[2]]:['Docs','Sheets'];
+    browser=process.argv.includes('--webkit') ? await webkit.launch() :
+      await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
+    const sectionName=process.argv.slice(2).find(arg=>!arg.startsWith('--'));
+    const sections=sectionName?[sectionName]:['Docs','Sheets'];
     const failures=[];
     for(const section of sections){
-      try{await check(browser,'http://127.0.0.1:'+server.address().port,section);}
+      try{
+        const origin='http://127.0.0.1:'+server.address().port;
+        await check(browser,origin,section,true);
+        if(!process.argv.includes('--shortcuts-only'))await check(browser,origin,section);
+      }
       catch(error){console.error(section,error);failures.push(section);}
     }
     assert.equal(failures.length,0,failures.join(', ')+' ribbon checks failed');

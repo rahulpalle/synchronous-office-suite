@@ -1,9 +1,13 @@
 const {chromium} = require('playwright');
 const {createServer} = require('node:http');
 const assert = require('node:assert/strict');
+const {mkdtemp,rm} = require('node:fs/promises');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
 (async () => {
   const {createWorkspaceHandler} = await import('../server.mjs');
-  const server = createServer(createWorkspaceHandler());
+  const directory=await mkdtemp(join(tmpdir(),'synchronous-instant-meeting-'));
+  const server = createServer(createWorkspaceHandler({meetingArchiveDirectory:directory}));
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   const url = 'http://127.0.0.1:' + server.address().port;
   let browser;
@@ -18,14 +22,23 @@ const assert = require('node:assert/strict');
     const btn = (parent,name) => parent.getByRole('button',{name,exact:true});
     await nav('Meetings'); await btn(page,'Create invite link').click();
     const invite = await page.getByLabel('Meeting link',{exact:true}).inputValue();
+    const organizer=await page.getByRole('link',{name:'Open room',exact:true}).getAttribute('href');
+    assert.ok(organizer.startsWith(invite+'~'));
     const alice = await context.newPage();
     const bobContext = await browser.newContext({permissions:['microphone','camera']});
     const bob = await bobContext.newPage();
     for (const [person,name] of [[alice,'Alice'],[bob,'Bob']]) {
-      watch(person); await person.goto(invite); await person.getByLabel('Your name').fill(name);
+      watch(person); await person.goto(name==='Alice'?organizer:invite); await person.getByLabel('Your name').fill(name);
       await btn(person,'Camera').click(); await btn(person,'Microphone').click(); await btn(person,'Join now').click();
+      if (name==='Bob') {
+        await person.getByText('Waiting for the host to admit you…').waitFor();
+        assert.equal(await person.locator('#stage').isVisible(),false);
+        await btn(alice,'Admit Bob').click();
+      }
       await person.locator('#tiles #preview').waitFor();
+      if(name==='Alice') await btn(alice,'Waiting room').click();
     }
+    await btn(alice,'Participants').click();
     for (const person of [alice,bob]) {
       await person.locator('#tiles .tile[data-connection=connected]').waitFor();
       await person.waitForFunction(() => {
@@ -67,7 +80,8 @@ const assert = require('node:assert/strict');
     await bob.locator('#people li').filter({hasText:'Alice · Hand raised'}).waitFor();
     await btn(bob,'Meeting chat').click(); await bob.getByLabel('Message',{exact:true}).fill('Can you see my slide?');
     await btn(bob,'Send').click(); await btn(alice,'Meeting chat').click();
-    await alice.locator('#messages').getByText('Bob · Can you see my slide?').waitFor();
+    const message=alice.locator('#messages li').filter({hasText:'Can you see my slide?'});
+    await message.getByText('Bob',{exact:true}).waitFor();
     await btn(alice,'Lock meeting').click();
     await alice.waitForFunction(() => document.querySelector('#lock').getAttribute('aria-pressed') === 'true');
     const late = await context.newPage(); await late.goto(invite); await late.getByLabel('Your name').fill('Late arrival');
@@ -104,6 +118,10 @@ const assert = require('node:assert/strict');
     await bob.locator('#lobby').waitFor(); await alice.waitForFunction(() => document.querySelectorAll('#tiles .tile').length === 1);
     await btn(alice,'Leave meeting').click();
     assert.equal(await alice.locator('#local-video').evaluate(v => v.srcObject?.getTracks().length || 0),0);
+    await page.locator('.meeting-entry-title').filter({hasText:'Instant meeting'}).click();
+    await page.locator('.meeting-archives details summary').first().click();
+    await page.locator('.meeting-archives pre').filter({hasText:'Recording indicator is visible'}).waitFor();
+    await page.locator('#file-action-dialog').getByRole('button',{name:'Close',exact:true}).click();
 
     await nav('Notes'); await btn(page,'New note').click();
     const editor = page.locator('#editor');
@@ -154,5 +172,5 @@ const assert = require('node:assert/strict');
     assert.ok(await editor.getByLabel('Completed',{exact:true}).isChecked());
     assert.deepEqual(errors,[]);
     console.log('Two browsers passed two-way WebRTC media, screen-track switching, chat, raised hands, room lock, host removal and playable recording. Notes passed Keep import, checklists, pinning, archive, labels and reload.');
-  } finally { if (browser) await browser.close(); server.closeAllConnections(); server.close(); }
+  } finally { if (browser) await browser.close();server.closeAllConnections();server.close();await rm(directory,{recursive:true,force:true}); }
 })().catch(err => {console.error(err);process.exitCode = 1;});

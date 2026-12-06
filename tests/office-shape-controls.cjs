@@ -86,7 +86,7 @@ async function check(page,section){
       },Array.from(Buffer.concat(parts)));
     }
     await page.getByRole('button',{name:'Save',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+    await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
     return page.evaluate(async()=>{
       const f=files.find(row=>row.name==='Word art'),zip=await readOfficeArchive(await savedOfficeBlob(f));
       return (await zip.read('content.xml',4000000)).text();
@@ -124,7 +124,7 @@ async function check(page,section){
     await frame.locator('dialog[open] [data-command=".uno:'+command+'"]').click();
   }
   await page.getByRole('button',{name:'Save',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved on this browser');
+  await page.waitForFunction(()=>document.querySelector('.office-status')?.textContent==='Saved');
   const coords=await page.evaluate(async()=>{
     const file=files.find(f=>f.name==='Three boxes'),zip=await readOfficeArchive(await savedOfficeBlob(file));
     const text=await (await zip.read('content.xml',4000000)).text();
