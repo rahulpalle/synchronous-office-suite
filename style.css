@@ -49,6 +49,16 @@ h1{font-weight:600;letter-spacing:-.055em}
 .sidebar .new,nav button{display:flex;align-items:center;gap:9px;font-weight:400}
 .sidebar .new{background:transparent;border-color:transparent;color:#d2d2d5}
 .sidebar .new:hover,.sidebar .new[aria-expanded=true]{background:var(--chrome-hover)}
+.sidebar-footer{display:grid;gap:4px;flex:none;margin-top:auto;min-width:0}
+.sidebar-profile{display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:6px 8px;border:0;border-radius:7px;background:transparent;text-align:start}
+.sidebar-profile:hover{background:var(--chrome-hover)}
+.sidebar-profile-avatar{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:#303030;color:#d2d2d2;font-size:11px;font-weight:650}
+.sidebar-profile-avatar .outline-icon{width:16px;height:16px;color:inherit}
+.sidebar-profile-details{display:grid;min-width:0;font-size:13px;line-height:1.35}
+.sidebar-profile-details>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sidebar-profile-details small{color:var(--muted);font-size:11px}
+.sidebar-collapsed .sidebar-profile{justify-content:center;padding-inline:0}
+.sidebar-collapsed .sidebar-profile-details{display:none}
 .outline-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .file-icon .outline-icon{width:16px;height:16px}
 
@@ -457,7 +467,7 @@ main.office-open:has(> #workspace-sync-error:not([hidden])){grid-template-rows:a
 .version-entry{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
 .version-entry>span{flex:1}
 .editor-file-actions .open-full-office{width:auto;white-space:nowrap;padding:4px 8px;font-size:12px}
-.full-workspace-link{margin-top:auto;font-size:12px;color:var(--muted);padding:6px var(--sidebar-inset);text-decoration:none}
+.full-workspace-link{font-size:12px;color:var(--muted);padding:6px var(--sidebar-inset);text-decoration:none}
 .full-workspace-link:hover{color:var(--text)}
 .sidebar-collapsed .full-workspace-link{font-size:0;text-align:center}
 .sidebar-collapsed .full-workspace-link::after{content:'↗';font-size:18px}

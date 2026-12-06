@@ -514,6 +514,15 @@ function initializeWorkspaceSettings(){
   function renderAccountIdentity(){
     const name=workspaceStorage.getItem(displayNameKey);
     const email=window.betaAccount?.email;
+    const accountName=name || email || 'User';
+    const accountMode=email ? 'Hosted beta' : 'Free plan';
+    const avatar=$('sidebar-profile-avatar');
+    const initials=(name || email?.split('@')[0] || '').trim().split(/[\s._-]+/).filter(Boolean).slice(0,2)
+      .map(part=>[...part][0].toLocaleUpperCase()).join('');
+    avatar.replaceChildren(initials || outlineIcon('profile'));
+    $('sidebar-profile-name').textContent=accountName;
+    $('sidebar-profile-plan').textContent=accountMode;
+    $('sidebar-profile').title=accountName+' · '+accountMode;
     $('settings-account').textContent=name || email || 'Local workspace';
     $('settings-account-mode').textContent=email
       ? name ? 'Signed in as '+email : 'Signed in to the beta workspace.'
@@ -539,6 +548,7 @@ function initializeWorkspaceSettings(){
     finally{submit.disabled=false;}
   };
   $('settings').onclick=()=>openWorkspaceSettings();
+  $('sidebar-profile').onclick=()=>openWorkspaceSettings('account');
   $('settings-open-assistant').onclick=()=>{
     dialog.close();
     toggleAssistant(true);

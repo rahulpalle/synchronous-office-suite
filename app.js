@@ -190,6 +190,7 @@ const iconPaths = {
   drawing: 'm5 16-1 4 4-1L19 8l-3-3Z M13 8l3 3',
   folder: 'M3 7h7l2 2h9v10H3z',
   project: 'M4 6h16v13H4zM8 6V4h8v2m-12 6h16',
+  profile: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m12-13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
   documentSearch: 'M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8l5 5v3m-5-8v5h5m-.5 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7ZM15 19l-3 3',
   chat: 'M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5h-2l-5 2v-4a7.5 7.5 0 0 1 5-13h2a7.5 7.5 0 0 1 7.5 7.5Z M8.5 11.5h.01m3.5 0h.01m3.5 0h.01',
   video: 'M3 6h12v12H3zM15 9l6-3v12l-6-3',
@@ -1296,7 +1297,7 @@ if (location.protocol === 'file:') {
   full.target = '_blank';
   full.rel = 'noopener';
   full.title = 'Open the local server workspace';
-  document.querySelector('.sidebar').append(full);
+  $('sidebar-footer').prepend(full);
 } else {
   openTransferredOfficeFile();
   const fileId = new URLSearchParams(location.search).get('file');
