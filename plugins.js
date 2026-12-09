@@ -112,6 +112,11 @@ const pluginGroups = {
   ],
 };
 
+const directoryPluginUrls = new Set(Object.values(additionalPluginGroups).flat().map(([, , , url]) => url));
+for (const [group, apps] of Object.entries(additionalPluginGroups)) {
+  (pluginGroups[group] ??= []).push(...apps);
+}
+
 const pluginApps = Object.entries(pluginGroups).flatMap(([group, apps]) =>
   apps.map(([name, domain, description, url]) => ({
     group, name, domain, description, url: url || 'https://' + domain
@@ -125,16 +130,26 @@ try {
 }
 let pluginCategory = 'All apps';
 let pluginSort = 'By category';
+const pluginPageSize = 96;
+let pluginPageLimit = pluginPageSize;
+let pluginResultsKey = '';
 
 function pluginIcon(app) {
   const icon = element('span', '', 'plugin-icon');
   icon.setAttribute('aria-hidden', 'true');
+  const source = workspaceAppIcons[app.domain];
+  if (!source || directoryPluginUrls.has(app.url)) {
+    icon.classList.add('plugin-initials');
+    icon.textContent = (app.name.match(/[\p{L}\p{N}]+/gu) || [])
+      .slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+    return icon;
+  }
   const image = element('img');
   image.alt = '';
   image.loading = 'lazy';
   image.decoding = 'async';
   image.width = image.height = 36;
-  image.src = workspaceAppIcons[app.domain];
+  image.src = source;
   icon.append(image);
   return icon;
 }
@@ -214,6 +229,11 @@ function renderPluginCatalog() {
 
   const results = $('plugin-results');
   const query = $('plugin-search').value.trim().toLowerCase();
+  const key = JSON.stringify([query, pluginCategory, pluginSort]);
+  if (key !== pluginResultsKey) {
+    pluginResultsKey = key;
+    pluginPageLimit = pluginPageSize;
+  }
   const matches = pluginApps.filter(app =>
     (pluginCategory === 'All apps' || (pluginCategory === 'Added' ? addedPlugins.has(app.name) : pluginCategory === app.group)) &&
     (app.name + ' ' + app.group + ' ' + app.description).toLowerCase().includes(query));
@@ -222,7 +242,8 @@ function renderPluginCatalog() {
     const order = pluginSort === 'Name Z–A' ? -1 : 1;
     matches.sort((a, b) => order * a.name.localeCompare(b.name));
   }
-  const sections = grouped ? Object.keys(pluginGroups).map(group => [group, matches.filter(app => app.group === group)]) : [['', matches]];
+  const visible = matches.slice(0, pluginPageLimit);
+  const sections = grouped ? Object.keys(pluginGroups).map(group => [group, visible.filter(app => app.group === group)]) : [['', visible]];
   results.replaceChildren();
   for (const [group, apps] of sections) {
     if (!apps.length) continue;
@@ -241,6 +262,14 @@ function renderPluginCatalog() {
     results.append(section);
   }
   if (!results.children.length) results.append(element('p', !query && pluginCategory === 'Added' ? 'No apps added yet.' : 'No apps match your search.', 'catalog-empty'));
+  if (visible.length < matches.length) {
+    const next = button('Show more apps (' + visible.length + ' of ' + matches.length + ')', () => {
+      pluginPageLimit += pluginPageSize;
+      renderPluginCatalog();
+      results.querySelectorAll('.plugin-entry')[visible.length]?.focus();
+    });
+    results.append(next);
+  }
 }
 
 document.getElementById('plugin-search').addEventListener('input', renderPluginCatalog);

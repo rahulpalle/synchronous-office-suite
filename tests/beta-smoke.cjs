@@ -81,13 +81,17 @@ async function verifyWorkspace(browser, url, width, signIn) {
 
     assert.equal(await page.locator('.home-panel').count(),16);
     await navigate('Plugins');
-    const marks = await page.evaluate(() => Promise.all(pluginApps.map(async app => {
-      const img = pluginIcon(app).querySelector('img');
+    const marks = await page.evaluate(async () => {
+      if(pluginApps.length < 500) throw Error('Incomplete plugin directory');
+      const icons = pluginApps.map(pluginIcon);
+      if(icons.some(icon=>!icon.querySelector('img') && !icon.textContent))throw Error('Missing fallback initials');
+      return Promise.all(icons.flatMap(icon=>[...icon.querySelectorAll('img')]).map(async img => {
       img.loading = 'eager';
       await img.decode();
-      if (!img.naturalWidth || !img.src.startsWith('data:image/')) throw Error('Missing local icon for ' + app.name);
+      if (!img.naturalWidth || !img.src.startsWith('data:image/')) throw Error('Missing local plugin logo');
       return img.src;
-    })));
+      }));
+    });
     assert.equal(new Set(marks).size, marks.length, 'Every catalog app has a distinct mark');
     await page.getByRole('searchbox',{name:'Search apps'}).fill('Figma');
     await page.locator('#plugin-results button').first().click();
