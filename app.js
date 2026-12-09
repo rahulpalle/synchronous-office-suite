@@ -651,17 +651,7 @@ function renderHome() {
     }
   });
   homeActivityObserver.observe(calendar);
-  const legend=element('div','','home-activity-legend');
-  legend.setAttribute('aria-label','Activity intensity from less to more');
-  legend.append(element('span','Less'));
-  for(let level=0;level<4;level++){
-    const swatch=element('span','','home-activity-dot');
-    swatch.dataset.level=level;
-    swatch.setAttribute('aria-hidden','true');
-    legend.append(swatch);
-  }
-  legend.append(element('span','More'));
-  activity.querySelector('.home-empty').replaceWith(calendar,legend);
+  activity.querySelector('.home-empty').replaceWith(calendar);
   const openNotifications=()=>$('notifications-toggle').click();
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
