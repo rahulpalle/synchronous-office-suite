@@ -621,7 +621,9 @@ function renderHome() {
       dot.style.gridColumn=column;
       dot.dataset.level=upcoming?'future':count===0?'0':count<3?'1':count<6?'2':'3';
       dot.setAttribute('aria-label',label);
-      dot.tabIndex=activityDateKey(day)===activityDateKey(today)?0:-1;
+      const isToday=activityDateKey(day)===activityDateKey(today);
+      if(isToday) dot.setAttribute('aria-current','date');
+      dot.tabIndex=isToday?0:-1;
       dot.addEventListener('pointerenter',()=>showActivityTooltip(dot,label));
       dot.addEventListener('pointerleave',()=>{if(document.activeElement!==dot) tooltip.hidePopover();});
       dot.addEventListener('focus',()=>showActivityTooltip(dot,label));
