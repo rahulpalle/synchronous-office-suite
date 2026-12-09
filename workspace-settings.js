@@ -609,9 +609,10 @@ function initializeWorkspaceSettings(){
       const option=settingsOption(label,section);
       const indicator=element('small','','sidebar-account-indicator');
       const dial=element('span','','sidebar-quota-dial');
-      const value=element('span','—%');
+      const value=element('span','100% left');
+      dial.style.setProperty('--remaining','100%');
       dial.setAttribute('aria-hidden','true');
-      indicator.title=unavailable;
+      indicator.title='Default display. '+unavailable;
       indicator.append(dial,value);
       option.append(indicator);
       return {option,indicator,dial,value};
@@ -626,8 +627,9 @@ function initializeWorkspaceSettings(){
           if(!Number.isFinite(used) || !Number.isFinite(quota) || quota<=0)return;
           const remaining=Math.max(0,Math.min(100,(1-used/quota)*100));
           storage.dial.style.setProperty('--remaining',remaining+'%');
-          storage.value.textContent=settingsNumbers.format(Math.floor(remaining*10)/10)+'%';
-          storage.indicator.title=storage.value.textContent+' of cloud storage remaining';
+          const percent=settingsNumbers.format(Math.floor(remaining*10)/10)+'%';
+          storage.value.textContent=percent+' left';
+          storage.indicator.title=percent+' of cloud storage remaining';
         }catch{
           storage.indicator.title='Could not load cloud storage usage.';
         }
