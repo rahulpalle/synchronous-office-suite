@@ -599,33 +599,42 @@ function initializeWorkspaceSettings(){
     const name=workspaceStorage.getItem(displayNameKey) || user;
     const heading=element('strong',name,'sidebar-account-name');
     const profile=settingsOption('Profile','account');
-    const streakLabel=element('small','🔥\uFE0E '+streak+'d');
+    const streakLabel=element('small','','sidebar-account-indicator');
+    const flame=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c-4 0-7-3-7-7 0-3 2-5 4-7 0 2 1 3 2 3 1-3 2-5 1-9 4 3 7 8 7 13 0 4-3 7-7 7Z"/></svg>','image/svg+xml').documentElement;
+    flame.setAttribute('aria-hidden','true');
+    streakLabel.append(flame,streak+'d');
     streakLabel.setAttribute('aria-label',streak+' day streak');
     profile.append(streakLabel);
-    const usage=settingsOption('Usage','usage');
-    const usageLabel=element('small','—%');
-    usageLabel.title='A usage allowance is unavailable';
-    usageLabel.setAttribute('aria-label','Usage percentage unavailable');
-    usage.append(usageLabel);
-    const storage=settingsOption('Storage','storage');
-    const storageLabel=element('small','—%');
-    storage.append(storageLabel);
-    void (async()=>{
-      try{
-        const {used,quota}=window.betaAccount
-          ? await (await betaRequest('/beta/storage',{signal:AbortSignal.timeout(10000)})).json()
-          : await localFileStorage();
-        if(Number.isFinite(used) && Number.isFinite(quota) && quota>0){
-          const percent=Math.floor(used/quota*1000)/10;
-          storageLabel.textContent=used>0 && percent===0?'<0.1%':percent+'%';
-          storageLabel.setAttribute('aria-label',storageLabel.textContent+' used');
+    function quotaOption(label,section,unavailable){
+      const option=settingsOption(label,section);
+      const indicator=element('small','','sidebar-account-indicator');
+      const dial=element('span','','sidebar-quota-dial');
+      const value=element('span','—%');
+      dial.setAttribute('aria-hidden','true');
+      indicator.title=unavailable;
+      indicator.append(dial,value);
+      option.append(indicator);
+      return {option,indicator,dial,value};
+    }
+    const usage=quotaOption('AI usage','usage','No AI usage allowance is available for this account.');
+    const storage=quotaOption('Cloud storage','storage','No cloud storage allowance is available for this account.');
+    if(window.betaAccount){
+      void (async()=>{
+        try{
+          const response=await betaRequest('/beta/storage',{signal:AbortSignal.timeout(10000)});
+          const {used,quota}=await response.json();
+          if(!Number.isFinite(used) || !Number.isFinite(quota) || quota<=0)return;
+          const remaining=Math.max(0,Math.min(100,(1-used/quota)*100));
+          storage.dial.style.setProperty('--remaining',remaining+'%');
+          storage.value.textContent=settingsNumbers.format(Math.floor(remaining*10)/10)+'%';
+          storage.indicator.title=storage.value.textContent+' of cloud storage remaining';
+        }catch{
+          storage.indicator.title='Could not load cloud storage usage.';
         }
-      }catch{
-        storageLabel.title='Storage percentage unavailable';
-      }
-    })();
+      })();
+    }
     accountPanel.replaceChildren(heading,element('hr','','sidebar-account-divider'),
-      profile,usage,storage,element('hr','','sidebar-account-divider'),
+      profile,usage.option,storage.option,element('hr','','sidebar-account-divider'),
       settingsOption('Settings','general'),...profileHelpLinks());
     accountPanel.hidden=false;
     profileTrigger.setAttribute('aria-expanded','true');
