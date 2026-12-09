@@ -193,7 +193,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-launch{color:var(--text);display:inline-flex;align-items:center;padding:8px}
 #sidebar-toggle{background:transparent;color:var(--nav-icon)}
 #sidebar-toggle:is(:hover,:focus-visible){background:var(--chrome-hover);color:var(--nav-icon-hover)}
-.home-grid{display:grid;gap:14px;min-width:0}
+.home-grid{--home-card-height:168px;--home-card-icon-size:18px;--home-shortcut-icon-size:20px;display:grid;gap:14px;min-width:0}
 .home-launcher{min-width:0;padding-block:2px}
 .home-panel h2{margin:0;font-size:13px}
 .home-shortcuts{display:flex;align-items:center;gap:3px;overflow-x:auto;scrollbar-width:thin}
@@ -202,11 +202,11 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-dashboard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 @media(max-width:1050px){.home-dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:440px){.home-dashboard{grid-template-columns:minmax(0,1fr)}}
-.home-panel{min-width:0;min-height:120px;background:var(--chrome);border:1px solid var(--line);border-radius:9px;padding:4px 8px 6px}
+.home-panel{min-width:0;box-sizing:border-box;height:var(--home-card-height);overflow:auto;background:var(--chrome);border:1px solid var(--line);border-radius:9px;padding:4px 8px 6px}
 .home-panel-link,.home-item{display:flex;align-items:center;gap:7px;width:100%;border:0;text-align:start;background:transparent}
-.home-panel-link{font-size:13px;font-weight:650;padding:6px 3px;border-radius:5px}
-.home-grid :is(.home-app-icon,.outline-icon){display:block;flex:none;width:17px;height:17px}
-.home-shortcuts :is(.home-app-icon,.outline-icon){width:20px;height:20px}
+.home-panel-link{min-height:32px;font-size:13px;font-weight:650;line-height:1.25;padding:6px 3px;border-radius:5px}
+.home-grid :is(.home-app-icon,.outline-icon){display:block;flex:none;width:var(--home-card-icon-size);height:var(--home-card-icon-size)}
+.home-shortcuts :is(.home-app-icon,.outline-icon){width:var(--home-shortcut-icon-size);height:var(--home-shortcut-icon-size)}
 .home-panel-arrow{margin-inline-start:auto;color:var(--muted)}
 .home-panel-link[data-home-card="Starred"] .outline-icon{color:#ffd269;fill:currentColor}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
@@ -227,16 +227,14 @@ h1{font-weight:600;letter-spacing:-.055em}
 
 @media(min-width:1200px){
   .content:has(> .home-grid:not([hidden])){max-width:none;padding-inline:clamp(24px,2.4vw,48px)}
-  .home-grid{gap:18px}
+  .home-grid{--home-card-height:clamp(190px,17vh,210px);--home-card-icon-size:20px;--home-shortcut-icon-size:24px;gap:18px}
   .home-dashboard{gap:14px}
-  .home-panel{min-height:clamp(144px,17vh,210px);padding:8px 12px 10px}
-  .home-panel-link{font-size:15px;padding-block:8px}
+  .home-panel{padding:8px 12px 10px}
+  .home-panel-link{min-height:38px;font-size:15px;padding-block:8px}
   .home-item,.home-empty{font-size:14px}
   .home-item{min-height:32px}
   .home-item time{font-size:12px}
   .home-shortcut{min-height:57px;font-size:13px}
-  .home-grid :is(.home-app-icon,.outline-icon){width:20px;height:20px}
-  .home-shortcuts :is(.home-app-icon,.outline-icon){width:24px;height:24px}
   .home-plugin-row button{min-height:40px}
   .home-plugin-row :is(.plugin-icon,img){width:min(100%,32px)}
 }
@@ -498,7 +496,6 @@ main{min-width:0}
   #local-workspace .ribbon-group{padding:0 4px;border:0}
   #local-workspace .ribbon-controls input[type=search]{width:108px}
   #local-workspace .ribbon-controls select{max-width:95px}
-  .home-panel:has(.home-empty){min-height:0}
 }
 .form-detail:not(:empty){margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 .form-detail>button{margin-top:12px}
