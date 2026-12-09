@@ -431,8 +431,8 @@ const activitySampleMs=5000;
 const activityIdleMs=60000;
 const activityApps=new Map([
   ['Docs','Docs'],['Sheets','Sheets'],['Slides','Slides'],['Charts','Charts'],
-  ['Notes','Notes'],['Forms','Forms'],['Drawings','Drawings'],['Chats','Chats'],['Scout','Scout'],
-  ['Email','Mail'],['Drafts','Drafts'],['Messages','Messages'],['Meetings','Meetings']
+  ['Notes','Notes'],['Forms','Forms'],['Drawings','Drawings'],['Chats','Chats'],
+  ['Email','Mail']
 ]);
 let activeActivityApp='Other';
 let activityLastInput=Date.now();
@@ -487,7 +487,7 @@ function switchActivityApp(app) {
 function listenForActivityInput(target) {
   for(const type of ['pointerdown','pointermove','keydown','wheel','input']){
     target.addEventListener(type,event=>{
-      const app=event.target?.closest?.('#assistant-panel') ? 'Scout' : activityApps.get(activeSidebarPage()) || 'Other';
+      const app=event.target?.closest?.('#assistant-panel') ? 'Other' : activityApps.get(activeSidebarPage()) || 'Other';
       switchActivityApp(app);
       const now=Date.now();
       if(!activityWasForeground || now-activityLastInput>=activityIdleMs) sampleActivityTime();
@@ -671,10 +671,9 @@ function renderActivityAnalytics(heatmap) {
     track.setAttribute('aria-hidden','true');
     const fill=element('span');
     track.append(fill);
-    const time=element('span','','activity-task-time');
-    row.append(element('span',app),track,time);
+    row.append(element('span',app),track);
     taskList.append(row);
-    return {app,fill,time};
+    return {app,fill,row};
   });
   tasks.append(taskList);
   updateActivityTime=()=>{
@@ -697,10 +696,11 @@ function renderActivityAnalytics(heatmap) {
     const knownTime=taskRows.reduce((sum,{app})=>app==='Other'?sum:sum+(apps[app] || 0),0);
     const taskValues=taskRows.map(({app})=>app==='Other'?Math.max(0,totalMs-knownTime):apps[app] || 0);
     const taskMax=Math.max(1,...taskValues);
-    taskRows.forEach(({fill,time},index)=>{
+    taskRows.forEach(({app,fill,row},index)=>{
       const value=taskValues[index];
       fill.style.width=(value/taskMax*100)+'%';
-      time.textContent=duration(value);
+      row.title=app+': '+duration(value);
+      row.setAttribute('aria-label',row.title);
     });
     bars.forEach(([bar,fill],hour)=>{
       const value=hours[hour];
