@@ -599,11 +599,33 @@ function initializeWorkspaceSettings(){
     const name=workspaceStorage.getItem(displayNameKey) || user;
     const heading=element('strong',name,'sidebar-account-name');
     const profile=settingsOption('Profile','account');
-    profile.append(element('small',streak+'d streak'));
+    const streakLabel=element('small','🔥\uFE0E '+streak+'d');
+    streakLabel.setAttribute('aria-label',streak+' day streak');
+    profile.append(streakLabel);
     const usage=settingsOption('Usage','usage');
-    usage.append(element('small','Remaining unavailable'));
+    const usageLabel=element('small','—%');
+    usageLabel.title='A usage allowance is unavailable';
+    usageLabel.setAttribute('aria-label','Usage percentage unavailable');
+    usage.append(usageLabel);
+    const storage=settingsOption('Storage','storage');
+    const storageLabel=element('small','—%');
+    storage.append(storageLabel);
+    void (async()=>{
+      try{
+        const {used,quota}=window.betaAccount
+          ? await (await betaRequest('/beta/storage',{signal:AbortSignal.timeout(10000)})).json()
+          : await localFileStorage();
+        if(Number.isFinite(used) && Number.isFinite(quota) && quota>0){
+          const percent=Math.floor(used/quota*1000)/10;
+          storageLabel.textContent=used>0 && percent===0?'<0.1%':percent+'%';
+          storageLabel.setAttribute('aria-label',storageLabel.textContent+' used');
+        }
+      }catch{
+        storageLabel.title='Storage percentage unavailable';
+      }
+    })();
     accountPanel.replaceChildren(heading,element('hr','','sidebar-account-divider'),
-      profile,usage,settingsOption('Storage','storage'),element('hr','','sidebar-account-divider'),
+      profile,usage,storage,element('hr','','sidebar-account-divider'),
       settingsOption('Settings','general'),...profileHelpLinks());
     accountPanel.hidden=false;
     profileTrigger.setAttribute('aria-expanded','true');
