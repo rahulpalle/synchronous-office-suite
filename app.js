@@ -410,21 +410,15 @@ function showFileMenu(file, trigger) {
 const sidebarTypes = ['Project', 'Folder', 'Chat', 'Doc', 'Slide', 'Sheet', 'Chart', 'Note', 'Form', 'Drawing'];
 
 function renderHome() {
-  const panels = [
-    ...providerViews.map(label => {
-      const items = localRecordsFor(label).slice(0, 3);
-      return [label, connectors[label], items.map(record => [record.title, () => editRecord(record)])];
-    }),
-    ...sidebarTypes.map(type => {
-      const [name, label] = types[type];
-      const items = files.filter(file => !file.trash && file.type === type).sort((a, b) => b.updated - a.updated).slice(0, 3);
-      return [label, name, items.map(file => [file.name, () => openWorkspaceFile(file)])];
-    })
+  const home = $('home-grid');
+  const available = files.filter(file => !file.trash).sort((a, b) => b.updated - a.updated);
+  const apps = [
+    ...providerViews.map(label => [label, connectors[label]]),
+    ['Messages', 'message'],
+    ...sidebarTypes.map(type => [types[type][1], types[type][0]])
   ];
-  $('home-grid').replaceChildren(...panels.map(([label, name, items]) => {
-    const panel = element('section', '', 'home-panel');
-    const heading = element('h2');
-    const link = button('', () => navigate(label), 'home-panel-link');
+  function appIcon(name) {
+    if (!$('home-icon-' + name)) return outlineIcon(name);
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     icon.setAttribute('class', 'home-app-icon');
     icon.setAttribute('viewBox', '0 0 24 24');
@@ -432,20 +426,90 @@ function renderHome() {
     const artwork = document.createElementNS(icon.namespaceURI, 'use');
     artwork.setAttribute('href', '#home-icon-' + name);
     icon.append(artwork);
-    link.append(icon, element('span', label), element('span', '›', 'home-panel-arrow'));
+    return icon;
+  }
+  const launcher = element('section', '', 'home-launcher');
+  const shortcuts = element('div', '', 'home-shortcuts');
+  launcher.append(element('h2', 'Applications'), shortcuts);
+  for (const [label, icon] of apps) {
+    const shortcut = button('', () => navigate(label), 'home-shortcut');
+    shortcut.append(appIcon(icon), element('span', label === 'Project' ? 'Projects' : label));
+    shortcuts.append(shortcut);
+  }
+  const date = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
+  const eventDate = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+  const fileRows = items => items.slice(0, 4).map(file => ({
+    title:file.name, icon:types[file.type]?.[0], detail:file.updated ? date.format(file.updated) : '',
+    open:() => openWorkspaceFile(file)
+  }));
+  const recordRows = items => items.slice(0, 4).map(record => ({
+    title:record.title, detail:record.when && Number.isFinite(calendarDate(record.when).getTime()) ? eventDate.format(calendarDate(record.when)) : '',
+    open:() => editRecord(record)
+  }));
+  function card(title, icon, destination, rows, empty = 'Nothing here yet.') {
+    const panel = element('section', '', 'home-panel');
+    const heading = element('h2');
+    const link = button('', () => navigate(destination), 'home-panel-link');
+    link.append(appIcon(icon), element('span', title), element('span', '›', 'home-panel-arrow'));
     heading.append(link);
     panel.append(heading);
-    if (items.length) {
-      const list = element('ul');
-      for (const [title, openItem] of items) {
-        const row = element('li');
-        row.append(button(title, openItem, 'home-item'));
-        list.append(row);
-      }
-      panel.append(list);
-    } else panel.append(element('p', 'Nothing here yet.', 'home-empty'));
+    if (!rows.length) {
+      panel.append(element('p', empty, 'home-empty'));
+      return panel;
+    }
+    const list = element('ul');
+    for (const {title, icon, detail, open} of rows) {
+      const row = element('li');
+      const item = button('', open, 'home-item');
+      if (icon) item.append(appIcon(icon));
+      item.append(element('span', title, 'home-item-title'));
+      if (detail) item.append(element('time', detail));
+      row.append(item);
+      list.append(row);
+    }
+    panel.append(list);
     return panel;
-  }));
+  }
+  const upcoming = localRecordsFor('Scheduled');
+  const drafts = recordRows(localRecordsFor('Drafts').reverse());
+  let messageDrafts = [];
+  try {
+    const saved = JSON.parse(workspaceStorage.getItem(messageDraftsKey) || '[]');
+    if (Array.isArray(saved)) messageDrafts = saved.slice(0, 4).map(draft => ({
+      title:draft.email, detail:'Draft', open:() => navigate('Messages')
+    }));
+  } catch {}
+  const byType = type => fileRows(available.filter(file => file.type === type));
+  const dashboard = element('div', '', 'home-dashboard');
+  dashboard.append(
+    card('Email', 'mail', 'Email', [], 'Open Email to view your mail.'),
+    card('Messages', 'message', 'Messages', messageDrafts, 'Open Messages to view conversations.'),
+    card('Calendar', 'calendar', 'Calendar', recordRows(upcoming.filter(record => record.type === 'event' && calendarDate(record.when).toDateString() === new Date().toDateString())), 'No upcoming events today.'),
+    card('Meetings', 'video', 'Meetings', recordRows(upcoming.filter(record => record.type === 'meeting')), 'No upcoming meetings.'),
+    card('Projects', 'project', 'Project', byType('Project')),
+    card('Recent files', 'recent', 'Recent', fileRows(available.filter(file => !isContainer(file)))),
+    card('Drafts', 'draft', 'Drafts', drafts, 'No email drafts.'),
+    card('Starred', 'star', 'Starred', fileRows(available.filter(file => file.starred))),
+    card('Folders', 'folder', 'Folders', byType('Folder')),
+    card('Scheduled', 'calendar', 'Scheduled', recordRows(upcoming), 'Nothing scheduled.'),
+    card('Chats', 'scout', 'Chats', byType('Chat'))
+  );
+  const plugins = card('Plugins', 'plug', 'Plugins', []);
+  const installed = pluginApps.filter(app => addedPlugins.has(app.name)).slice(0, 5);
+  if (installed.length) {
+    const row = element('div', '', 'home-plugin-row');
+    for (const app of installed) {
+      const shortcut = button('', () => navigate('Plugins'));
+      shortcut.title = app.name;
+      shortcut.setAttribute('aria-label', app.name + ' in Plugins');
+      shortcut.append(pluginIcon(app));
+      row.append(shortcut);
+    }
+    plugins.querySelector('.home-empty').replaceWith(row);
+  } else plugins.querySelector('.home-empty').textContent = 'No plugins added.';
+  dashboard.append(plugins, card('Activity', 'recent', 'Recent',
+    fileRows(available).map(row => ({...row, title:'Updated '+row.title})), 'No recent updates.'));
+  home.replaceChildren(launcher, dashboard);
 }
 
 function fileMatchesQuery(file, query) {
