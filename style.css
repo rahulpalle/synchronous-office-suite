@@ -233,8 +233,6 @@ h1{font-weight:600;letter-spacing:-.055em}
 .activity-page-panel{min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--chrome);padding:14px}
 .activity-page-panel h2{margin-bottom:12px}
 .activity-page-panel .home-activity-grid{--activity-square:11px;padding:4px 0}
-.activity-page-table th,.activity-page-table td{padding:9px 6px;text-align:left}
-.activity-page-table :is(th,td):last-child{text-align:right}
 .home-item time{color:var(--muted);font-size:11px;white-space:nowrap}
 .home-grid :is(.home-shortcut,.home-panel-link,.home-item):hover{background:var(--chrome-hover)}
 .home-empty{font-size:12px;margin:7px 3px;color:var(--muted)}

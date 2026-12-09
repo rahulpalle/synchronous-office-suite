@@ -426,11 +426,71 @@ function readHomeActivity() {
   try { return JSON.parse(workspaceStorage.getItem(homeActivityKey) || '{}') || {}; }
   catch { return {}; }
 }
-const activityTimingKey='synchronous.activityTiming';
+const activityTimingKey='synchronous.activeTime';
+const activitySampleMs=5000;
+const activityIdleMs=60000;
+let activityLastInput=Date.now();
+let activityLastSample=activityLastInput;
+let activityWasForeground=!document.hidden && document.hasFocus();
+let updateActivityTime;
 function readActivityTiming() {
   try { return JSON.parse(workspaceStorage.getItem(activityTimingKey) || '{}') || {}; }
   catch { return {}; }
 }
+function sampleActivityTime() {
+  const now=Date.now();
+  const start=Math.max(activityLastSample,now-activitySampleMs);
+  const end=Math.min(now,activityLastInput+activityIdleMs);
+  const foreground=activityWasForeground;
+  activityWasForeground=!document.hidden && document.hasFocus();
+  activityLastSample=now;
+  if(!foreground || end<=start) return;
+  const timing=readActivityTiming();
+  const days=timing.days || {};
+  let cursor=start;
+  while(cursor<end){
+    const time=new Date(cursor),date=activityDateKey(time);
+    const remainingHour=3600000-time.getMinutes()*60000-time.getSeconds()*1000-time.getMilliseconds();
+    const stop=Math.min(end,cursor+remainingHour);
+    const day=days[date] || {hours:Array(24).fill(0),sessions:0};
+    day.hours[time.getHours()]+=stop-cursor;
+    if(cursor===start && (!timing.lastActive || start-timing.lastActive>=30*60000)) day.sessions++;
+    days[date]=day;
+    cursor=stop;
+  }
+  const earliest=new Date(now);
+  earliest.setDate(earliest.getDate()-29);
+  try {
+    workspaceStorage.setItem(activityTimingKey,JSON.stringify({
+      lastActive:end,
+      days:Object.fromEntries(Object.entries(days).filter(([date])=>date>=activityDateKey(earliest)))
+    }));
+    updateActivityTime?.();
+  } catch {}
+}
+
+function listenForActivityInput(target) {
+  for(const type of ['pointerdown','pointermove','keydown','wheel','input']){
+    target.addEventListener(type,()=>{
+      const now=Date.now();
+      if(!activityWasForeground || now-activityLastInput>=activityIdleMs) sampleActivityTime();
+      activityLastInput=now;
+    },{capture:true,passive:true});
+  }
+}
+listenForActivityInput(document);
+document.addEventListener('load',event=>{
+  if(event.target instanceof HTMLIFrameElement){
+    try {
+      if(event.target.contentDocument) listenForActivityInput(event.target.contentDocument);
+    } catch {}
+  }
+},true);
+document.addEventListener('visibilitychange',sampleActivityTime);
+window.addEventListener('focus',sampleActivityTime);
+window.addEventListener('blur',sampleActivityTime);
+window.addEventListener('pagehide',sampleActivityTime);
+setInterval(sampleActivityTime,activitySampleMs);
 
 function recordHomeActivity(count) {
   const activity=readHomeActivity(),today=new Date(),key=activityDateKey(today);
@@ -440,19 +500,6 @@ function recordHomeActivity(count) {
   try {
     workspaceStorage.setItem(homeActivityKey,JSON.stringify(Object.fromEntries(
       Object.entries(activity).filter(([day])=>day>=activityDateKey(earliest)))));
-  } catch {}
-  const timing=readActivityTiming();
-  const entries=timing.days || {};
-  const day=entries[key] || {hours:Array(24).fill(0),sessions:0};
-  const hour=today.getHours();
-  day.hours[hour]+=count;
-  if(!timing.lastCommit || today.getTime()-timing.lastCommit>=30*60*1000) day.sessions++;
-  entries[key]=day;
-  try {
-    workspaceStorage.setItem(activityTimingKey,JSON.stringify({
-      lastCommit:today.getTime(),
-      days:Object.fromEntries(Object.entries(entries).filter(([date])=>date>=activityDateKey(earliest)))
-    }));
   } catch {}
 }
 function renderActivityHeatmap(target) {
@@ -550,62 +597,80 @@ function renderActivityHeatmap(target) {
 function renderActivityAnalytics() {
   const analytics=element('div','','activity-analytics');
   const stats=element('div','','activity-metrics');
-  const today=new Date(), start=new Date(today);
-  start.setDate(today.getDate()-29);
-  const totals=Array(24).fill(0);
-  let sessions=0;
-  for(const [date,day] of Object.entries(readActivityTiming().days || {})){
-    if(date<activityDateKey(start) || date>activityDateKey(today)) continue;
-    day.hours.forEach((count,hour)=>{totals[hour]+=count;});
-    sessions+=day.sessions;
-  }
   const counts=readHomeActivity();
-  const streakDay=new Date(today);
+  const streakDay=new Date();
   if(!counts[activityDateKey(streakDay)]) streakDay.setDate(streakDay.getDate()-1);
   let streak=0;
   while(streak<homeActivityMaxWeeks*7 && counts[activityDateKey(streakDay)]>0){
     streak++;
     streakDay.setDate(streakDay.getDate()-1);
   }
-  const max=Math.max(...totals);
-  const peak=totals.indexOf(max);
-  const hourFormat=new Intl.DateTimeFormat(undefined,{hour:'numeric'});
-  const hourLabel=hour=>hourFormat.format(new Date(2000,0,1,hour));
+  const sessionValue=element('strong','','activity-metric-value');
+  const peakValue=element('strong','','activity-metric-value');
   for(const [label,value,detail] of [
-    ['Sessions',sessions.toLocaleString(),'Last 30 days · 30-minute inactivity cutoff'],
-    ['Current streak',streak+' '+(streak===1?'day':'days'),'Consecutive days with commits'],
-    ['Peak hour',max?hourLabel(peak):'—','Most commits · local time']
+    ['Sessions',sessionValue,'Last 30 days · 30-minute inactivity cutoff'],
+    ['Current streak',element('strong',streak+' '+(streak===1?'day':'days'),'activity-metric-value'),'Consecutive days with commits'],
+    ['Peak hour',peakValue,'Most active time today']
   ]){
     const card=element('section','','activity-page-panel');
-    card.append(element('h2',label),element('strong',value,'activity-metric-value'),element('small',detail));
+    card.append(element('h2',label),value,element('small',detail));
     stats.append(card);
   }
 
   const charts=element('div','','activity-analytics-charts');
   const hourly=element('section','','activity-page-panel');
-  hourly.append(element('h2','Activity by hour'),element('small','Commits by local hour · last 30 days'));
-  if(max){
-    const chart=element('div','','activity-hour-chart');
-    const ticks=element('div','','activity-hour-ticks');
-    totals.forEach((count,hour)=>{
-      const label=hourLabel(hour)+': '+count.toLocaleString()+' '+(count===1?'commit':'commits');
-      const bar=element('span','','activity-hour-bar');
-      bar.setAttribute('role','img');
-      bar.setAttribute('aria-label',label);
+  const total=element('strong','','activity-metric-value');
+  const chart=element('div','','activity-hour-chart');
+  chart.setAttribute('role','group');
+  chart.setAttribute('aria-label','Active time by local hour');
+  const ticks=element('div','','activity-hour-ticks');
+  ticks.setAttribute('aria-hidden','true');
+  const hourFormat=new Intl.DateTimeFormat(undefined,{hour:'numeric'});
+  const hourLabel=hour=>hourFormat.format(new Date(2000,0,1,hour));
+  const duration=ms=>{
+    const seconds=Math.floor(ms/1000),minutes=Math.floor(seconds/60);
+    if(minutes>=60) return Math.floor(minutes/60)+' hr '+(minutes%60)+' min';
+    return minutes ? minutes+' min' : seconds+' sec';
+  };
+  const bars=Array.from({length:24},(_,hour)=>{
+    const bar=element('span','','activity-hour-bar');
+    bar.setAttribute('role','img');
+    const fill=element('i');
+    bar.append(fill);
+    chart.append(bar);
+    if(hour%6===0){
+      const tick=element('span',hourLabel(hour));
+      tick.style.gridColumn=hour+1;
+      ticks.append(tick);
+    }
+    return [bar,fill];
+  });
+  updateActivityTime=()=>{
+    const now=new Date(),start=new Date(now);
+    start.setDate(now.getDate()-29);
+    const days=readActivityTiming().days || {};
+    const today=activityDateKey(now);
+    const hours=days[today]?.hours || Array(24).fill(0);
+    const max=Math.max(...hours);
+    const scale=Math.max(60000,max);
+    let sessions=0;
+    for(const [date,day] of Object.entries(days)){
+      if(date>=activityDateKey(start) && date<=today) sessions+=day.sessions;
+    }
+    sessionValue.textContent=sessions.toLocaleString();
+    peakValue.textContent=max ? hourLabel(hours.indexOf(max)) : '—';
+    total.textContent=duration(hours.reduce((sum,ms)=>sum+ms,0));
+    bars.forEach(([bar,fill],hour)=>{
+      const value=hours[hour];
+      const label=hourLabel(hour)+': '+duration(value);
       bar.title=label;
-      const fill=element('i');
-      fill.style.height=(count/max*100)+'%';
-      if(count===max) fill.classList.add('peak');
-      bar.append(fill);
-      chart.append(bar);
-      if(hour%6===0){
-        const tick=element('span',hourLabel(hour));
-        tick.style.gridColumn=hour+1;
-        ticks.append(tick);
-      }
+      bar.setAttribute('aria-label',label);
+      fill.style.height=value ? 'max(2px, '+(value/scale*100)+'%)' : '0';
+      fill.classList.toggle('peak',value>0 && value===max);
     });
-    hourly.append(chart,ticks);
-  } else hourly.append(element('p','Hourly activity appears after your next file update.','activity-analytics-status'));
+  };
+  updateActivityTime();
+  hourly.append(element('h2','Time'),total,element('small','Active today · local time'),chart,ticks);
 
   const models=element('section','','activity-page-panel');
   models.append(element('h2','Scout model usage'),element('small','Share of completed requests · last 30 days'));
@@ -679,36 +744,7 @@ function renderActivityPage(target) {
   heatmap.append(element('h2','Commit history'));
   renderActivityHeatmap(heatmap);
 
-  const daily=element('section','','activity-page-panel');
-  daily.append(element('h2','Daily commits'));
-  const today=activityDateKey(new Date());
-  const days=Object.entries(readHomeActivity())
-    .map(([key,count])=>({key, day:new Date(key+'T00:00:00'), count:Number(count)}))
-    .filter(({key,day,count})=>key<=today && Number.isFinite(day.getTime()) && Number.isFinite(count) && count>0)
-    .sort((a,b)=>b.key.localeCompare(a.key));
-  if(!days.length){
-    daily.append(element('p','No commits recorded in this browser yet.','home-empty'));
-  } else {
-    const format=new Intl.DateTimeFormat(undefined,{dateStyle:'long'});
-    const table=element('table','','activity-page-table');
-    table.setAttribute('aria-label','Daily commits recorded in this browser');
-    const headings=table.createTHead().insertRow();
-    for(const label of ['Date','Commits']){
-      const column=element('th',label);
-      column.scope='col';
-      headings.append(column);
-    }
-    const body=table.createTBody();
-    for(const {key,day,count} of days){
-      const row=body.insertRow();
-      const date=element('time',format.format(day));
-      date.dateTime=key;
-      row.insertCell().append(date);
-      row.insertCell().textContent=count.toLocaleString();
-    }
-    daily.append(table);
-  }
-  page.append(renderActivityAnalytics(),heatmap,daily);
+  page.append(renderActivityAnalytics(),heatmap);
   target.append(page);
 }
 
@@ -887,6 +923,7 @@ function syncSidebarSelection() {
   }
 }
 function render() {
+  updateActivityTime=undefined;
   homeActivityObserver?.disconnect();
   closeFileMenu();
   syncAssistantConversation();
