@@ -1032,8 +1032,9 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
   .activity-tasks-panel{grid-column:auto}
 }
 .activity-analytics small,.activity-analytics-status{color:var(--muted);font-size:var(--activity-label-size);line-height:1.4}
-.activity-metric-value{display:block;margin:6px 0;font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}
-.activity-time-average{display:flex;align-items:baseline;gap:7px}
+.activity-metric-value{display:block;margin:4px 0;font-size:13px;font-weight:500;line-height:1.4;font-variant-numeric:tabular-nums}
+.activity-time-average{display:flex;align-items:baseline;gap:6px}
+.activity-time-average small{font-size:13px}
 .activity-time-plot{display:grid;grid-template-columns:36px minmax(0,1fr);gap:6px;margin-top:16px}
 .activity-time-axis{position:relative;color:var(--muted);font-size:var(--activity-axis-size);white-space:nowrap}
 .activity-time-axis span{position:absolute;right:0;transform:translateY(-50%)}
