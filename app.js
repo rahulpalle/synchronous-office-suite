@@ -521,7 +521,7 @@ function renderActivityHeatmap(target) {
   homeActivityObserver=new ResizeObserver(([entry])=>{
     if(!entry.contentRect.width) return;
     const styles=getComputedStyle(calendar);
-    const square=parseFloat(styles.getPropertyValue('--activity-square'));
+    const square=parseFloat(styles.gridTemplateRows.split(' ')[1]);
     const gap=parseFloat(styles.columnGap);
     const weeks=Math.max(1,Math.min(homeActivityMaxWeeks,Math.floor((entry.contentRect.width-26)/(square+gap))));
     if(weeks===visibleWeeks) return;
@@ -673,7 +673,7 @@ function renderActivityAnalytics() {
   hourly.append(element('h2','Time'),total,element('small','Active today · local time'),chart,ticks);
 
   const models=element('section','','activity-page-panel');
-  models.append(element('h2','Scout model usage'),element('small','Share of completed requests · last 30 days'));
+  models.append(element('h2','Models'),element('small','Share of completed requests · last 30 days'));
   const breakdown=element('div','','activity-model-breakdown');
   models.append(breakdown);
   void loadActivityModelUsage(breakdown);
@@ -740,8 +740,8 @@ async function loadActivityModelUsage(target) {
 
 function renderActivityPage(target) {
   const page=element('section','','activity-page');
-  const heatmap=element('section','','activity-page-panel');
-  heatmap.append(element('h2','Commit history'));
+  const heatmap=element('section','','activity-page-panel activity-commits-panel');
+  heatmap.append(element('h2','Commits'));
   renderActivityHeatmap(heatmap);
 
   page.append(renderActivityAnalytics(),heatmap);

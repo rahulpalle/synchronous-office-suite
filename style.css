@@ -232,7 +232,9 @@ h1{font-weight:600;letter-spacing:-.055em}
 .activity-page{display:grid;gap:16px}
 .activity-page-panel{min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--chrome);padding:14px}
 .activity-page-panel h2{margin-bottom:12px}
-.activity-page-panel .home-activity-grid{--activity-square:11px;padding:4px 0}
+.activity-commits-panel{container-type:inline-size}
+.activity-commits-panel .home-activity-grid{--activity-square:11px;padding:4px 0}
+@supports(width:round(down,10px,1px)){.activity-commits-panel .home-activity-grid{--activity-square:max(11px,round(down,calc((100cqi - 130px)/52),1px))}}
 .home-item time{color:var(--muted);font-size:11px;white-space:nowrap}
 .home-grid :is(.home-shortcut,.home-panel-link,.home-item):hover{background:var(--chrome-hover)}
 .home-empty{font-size:12px;margin:7px 3px;color:var(--muted)}
