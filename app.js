@@ -755,14 +755,16 @@ function drawActivityModels(target,rows) {
     const row=element('li');
     const bullet=element('span','','activity-model-mark');
     bullet.style.backgroundColor=shade;
-    row.append(bullet,element('span',name),element('strong',rows ? count.toLocaleString() : '—'),
-      element('small',rows ? percent.format(share) : '—'));
+    row.append(element('span',name));
+    if(rows) row.append(element('strong',count.toLocaleString()),element('small',percent.format(share)));
+    bullet.setAttribute('aria-hidden','true');
+    row.append(bullet);
     legend.append(row);
   }
   const donut=element('div','','activity-model-donut');
   if(stops.length) donut.style.backgroundImage='conic-gradient('+stops.join(',')+')';
   const center=element('div');
-  center.append(element('strong',rows ? total.toLocaleString() : '—'),element('small','requests'));
+  if(rows) center.append(element('strong',total.toLocaleString()),element('small','requests'));
   donut.append(center);
   target.replaceChildren(donut,legend);
 }
