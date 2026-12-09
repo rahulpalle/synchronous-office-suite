@@ -432,9 +432,7 @@ const activityIdleMs=60000;
 const activityApps=new Map([
   ['Docs','Docs'],['Sheets','Sheets'],['Slides','Slides'],['Charts','Charts'],
   ['Notes','Notes'],['Forms','Forms'],['Drawings','Drawings'],['Chats','Chats'],['Scout','Scout'],
-  ['Email','Mail'],['Drafts','Drafts'],['Messages','Messages'],['Calendar','Calendar'],
-  ['Scheduled','Scheduled'],['Meetings','Meetings'],['Project','Projects'],['Folders','Folders'],['Space','Spaces'],
-  ['Plugins','Plugins']
+  ['Email','Mail'],['Drafts','Drafts'],['Messages','Messages'],['Meetings','Meetings']
 ]);
 let activeActivityApp='Other';
 let activityLastInput=Date.now();
