@@ -216,21 +216,14 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item-title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.home-activity-panel h2{display:flex;align-items:center;justify-content:space-between;gap:4px}
-.home-activity-panel .home-panel-link{display:flex;width:auto}
-.home-activity-panel .home-panel-arrow{display:none}
-.home-activity-controls{display:flex;align-items:center;gap:2px;color:var(--muted);white-space:nowrap;font-size:11px;font-weight:500}
-.home-activity-nav{border:0;background:transparent;padding:2px 5px;line-height:1;font-size:16px;color:var(--text)}
-.home-activity-nav:disabled{opacity:.35}
-.home-activity-grid{display:grid;grid-template-columns:23px repeat(var(--activity-weeks),minmax(0,1fr));grid-template-rows:repeat(7,8px);gap:3px 4px;align-items:center;padding:3px 3px 0}
-.home-activity-weekday{grid-column:1;font-size:9px;line-height:1;color:var(--muted)}
-.home-activity-dot,.home-activity-future{display:block;width:100%;height:8px;padding:0;border:0;border-radius:2px;background:#303030}
-.home-activity-future{background:#1b1b1b}
+.home-activity-grid{display:grid;grid-template-columns:26px repeat(var(--activity-weeks),minmax(0,1fr));grid-template-rows:repeat(7,10px) 12px;gap:2px 0;align-items:center;padding:3px 3px 0;max-width:320px}
+.home-activity-weekday,.home-activity-month{font-size:10px;line-height:1;color:var(--muted)}
+.home-activity-weekday{grid-column:1}
+.home-activity-month{grid-row:8;justify-self:center;white-space:nowrap}
+.home-activity-dot{display:block;width:min(100%,10px);height:10px;justify-self:center;border-radius:2px;background:#303030}
 .home-activity-dot[data-level="1"]{background:#606060}
 .home-activity-dot[data-level="2"]{background:#999}
 .home-activity-dot[data-level="3"]{background:#ddd}
-.home-activity-dot[aria-current=date]{box-shadow:inset 0 0 0 1px #ddd}
-.home-activity-detail{padding:4px 3px 0;color:var(--muted);font-size:10px;line-height:1}
 .home-item time{color:var(--muted);font-size:11px;white-space:nowrap}
 .home-grid :is(.home-shortcut,.home-panel-link,.home-item):hover{background:var(--chrome-hover)}
 .home-empty{font-size:12px;margin:7px 3px;color:var(--muted)}
