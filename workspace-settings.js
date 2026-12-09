@@ -573,12 +573,15 @@ function initializeWorkspaceSettings(){
       openWorkspaceSettings(section);
     },'sidebar-account-option');
   }
-  function supportLink(){
-    const help=element('a','Help and support','sidebar-account-option');
-    help.href='https://github.com/rahulpalle/synchronous-office-suite#readme';
-    help.target='_blank';
-    help.rel='noopener noreferrer';
-    return help;
+  function profileHelpLinks(){
+    const repository='https://github.com/rahulpalle/synchronous-office-suite';
+    return [['Help','#readme'],['Support','/issues']].map(([label,path])=>{
+      const link=element('a',label,'sidebar-account-option');
+      link.href=repository+path;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      return link;
+    });
   }
   function showSignedInProfile(user){
     const now=new Date();
@@ -601,7 +604,7 @@ function initializeWorkspaceSettings(){
     usage.append(element('small','Remaining unavailable'));
     accountPanel.replaceChildren(heading,element('hr','','sidebar-account-divider'),
       profile,usage,settingsOption('Storage','storage'),element('hr','','sidebar-account-divider'),
-      settingsOption('Settings','general'),supportLink());
+      settingsOption('Settings','general'),...profileHelpLinks());
     accountPanel.hidden=false;
     profileTrigger.setAttribute('aria-expanded','true');
     profileTrigger.setAttribute('aria-label','Account menu');
@@ -655,7 +658,7 @@ function initializeWorkspaceSettings(){
         button('Log in',()=>showAccountForm('login','Log in'),'sidebar-account-option'),
         button('Sign up',()=>showAccountForm('signup','Sign up'),'sidebar-account-option'),
         element('hr','','sidebar-account-divider'));
-      accountPanel.append(supportLink());
+      accountPanel.append(...profileHelpLinks());
       accountPanel.querySelector('button').focus();
     }
     accountPanel.hidden=false;
