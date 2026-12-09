@@ -1043,7 +1043,7 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-time-ticks{grid-column:2;color:var(--muted);font-size:10px;text-align:center}
 .activity-model-panel,.activity-model-breakdown{display:flex;flex-direction:column}
 .activity-model-breakdown{flex:1;justify-content:center}
-.activity-model-chart{display:grid;grid-template-columns:clamp(72px,39%,156px) minmax(0,1fr);align-items:center;gap:14px;margin-block:14px 4px}
+.activity-model-chart{display:grid;grid-template-columns:clamp(72px,39%,156px) minmax(0,1fr);align-items:center;column-gap:clamp(18px,10%,64px);margin-block:14px 4px}
 .activity-model-donut{width:100%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;background:var(--line)}
 .activity-model-donut>div{display:grid;place-content:center;text-align:center;width:72%;aspect-ratio:1;border-radius:50%;background:var(--chrome)}
 .activity-model-legend{min-width:0;display:grid;gap:9px;list-style:none;padding:0;margin:0;font-size:12px}
