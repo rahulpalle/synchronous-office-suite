@@ -540,6 +540,7 @@ function initializeWorkspaceSettings(){
     $('sidebar-profile-name').textContent=accountName;
     $('sidebar-profile-plan').textContent=accountMode;
     $('sidebar-profile').title=accountName+' · '+accountMode;
+    $('sidebar-profile').setAttribute('aria-label',email?'Account settings':'Sign in or sign up');
     $('settings-account').textContent=name || email || 'Local workspace';
     $('settings-account-mode').textContent=email
       ? name ? 'Signed in as '+email : 'Signed in to the beta workspace.'
@@ -565,7 +566,39 @@ function initializeWorkspaceSettings(){
     finally{submit.disabled=false;}
   };
   $('settings').onclick=()=>openWorkspaceSettings();
-  $('sidebar-profile').onclick=()=>openWorkspaceSettings('account');
+  $('sidebar-profile').onclick=async()=>{
+    if(window.betaAccount){
+      openWorkspaceSettings('account');
+      return;
+    }
+    const trigger=$('sidebar-profile');
+    trigger.disabled=true;
+    try{
+      if(workspaceStaticPreview && (await fileAccountRequest(null,'session')).user){
+        openWorkspaceSettings('account');
+        return;
+      }
+    }catch{
+      // Keep the sign-in form available if the session check fails.
+    }finally{
+      trigger.disabled=false;
+    }
+    const accountDialog=element('dialog','','office-file-dialog access-dialog');
+    accountDialog.setAttribute('aria-label','Synchronous account');
+    const area=element('div','','access-controls');
+    if(workspaceStaticPreview){
+      collabLogin(area,()=>accountDialog.close(),'Sign in or sign up',
+        (action,query,data)=>fileAccountRequest(null,action,query,data));
+    }else{
+      const link=element('a','Sign in or sign up on Synchronous Office');
+      link.href='https://synchronousoffice.vercel.app/';
+      area.append(link);
+    }
+    accountDialog.append(area,button('Close',()=>accountDialog.close()));
+    accountDialog.addEventListener('close',()=>accountDialog.remove(),{once:true});
+    document.body.append(accountDialog);
+    accountDialog.showModal();
+  };
   $('settings-open-assistant').onclick=()=>{
     dialog.close();
     toggleAssistant(true);
