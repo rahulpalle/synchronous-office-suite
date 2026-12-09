@@ -207,6 +207,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home-item-bullet{flex:none;color:var(--muted)}
 .home-item time{color:var(--muted);font-size:11px;white-space:nowrap}
 .home-grid :is(.home-shortcut,.home-panel-link,.home-item):hover{background:var(--chrome-hover)}
 .home-empty{font-size:12px;margin:7px 3px;color:var(--muted)}

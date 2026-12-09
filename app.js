@@ -442,7 +442,7 @@ function renderHome() {
   const date = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
   const eventDate = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
   const fileRows = items => items.slice(0, 4).map(file => ({
-    title:file.name, icon:types[file.type]?.[0], detail:file.updated ? date.format(file.updated) : '',
+    title:file.name, detail:file.updated ? date.format(file.updated) : '',
     open:() => openWorkspaceFile(file)
   }));
   const recordRows = items => items.slice(0, 4).map(record => ({
@@ -461,10 +461,12 @@ function renderHome() {
       return panel;
     }
     const list = element('ul');
-    for (const {title, icon, detail, open} of rows) {
+    for (const {title, detail, open} of rows) {
       const row = element('li');
       const item = button('', open, 'home-item');
-      if (icon) item.append(appIcon(icon));
+      const bullet = element('span', '•', 'home-item-bullet');
+      bullet.setAttribute('aria-hidden', 'true');
+      item.append(bullet);
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
       row.append(item);
@@ -485,8 +487,8 @@ function renderHome() {
   const byType = type => fileRows(available.filter(file => file.type === type));
   const communications = element('div', '', 'home-dashboard');
   communications.append(
-    card('Mail', 'mail', 'Email', [], 'Open Mail to view your mail.'),
-    card('Messages', 'message', 'Messages', messageDrafts, 'Open Messages to view conversations.'),
+    card('Mail', 'mail', 'Email', [], 'No mail yet.'),
+    card('Messages', 'message', 'Messages', messageDrafts, 'No messages yet.'),
     card('Meetings', 'video', 'Meetings', recordRows(upcoming.filter(record => record.type === 'meeting')), 'No upcoming meetings.'),
     card('Calendar', 'calendar', 'Calendar', recordRows(upcoming.filter(record => record.type === 'event' && calendarDate(record.when).toDateString() === new Date().toDateString())), 'No upcoming events today.'),
   );
