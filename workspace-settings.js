@@ -584,27 +584,8 @@ function initializeWorkspaceSettings(){
     });
   }
   function showSignedInProfile(user){
-    const now=new Date();
-    const day=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000;
-    const key='synchronous.profile-streak.'+user;
-    let streak=1;
-    try{
-      const previous=JSON.parse(workspaceStorage.getItem(key));
-      if(previous?.day===day)streak=previous.streak;
-      if(previous?.day===day-1)streak=previous.streak+1;
-      workspaceStorage.setItem(key,JSON.stringify({day,streak}));
-    }catch{
-      // The menu remains available when browser storage is restricted.
-    }
     const name=workspaceStorage.getItem(displayNameKey) || user;
     const heading=element('strong',name,'sidebar-account-name');
-    const profile=settingsOption('Profile','account');
-    const streakLabel=element('small','','sidebar-account-indicator');
-    const flame=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c-4 0-7-3-7-7 0-3 2-5 4-7 0 2 1 3 2 3 1-3 2-5 1-9 4 3 7 8 7 13 0 4-3 7-7 7Z"/></svg>','image/svg+xml').documentElement;
-    flame.setAttribute('aria-hidden','true');
-    streakLabel.append(flame,element('span',streak+'d'));
-    streakLabel.setAttribute('aria-label',streak+' day streak');
-    profile.append(streakLabel);
     function quotaOption(label,section,unavailable){
       const option=settingsOption(label,section);
       const indicator=element('small','','sidebar-account-indicator');
@@ -641,7 +622,7 @@ function initializeWorkspaceSettings(){
       })();
     }
     accountPanel.replaceChildren(heading,element('hr','','sidebar-account-divider'),
-      profile,usage.option,storage.option,element('hr','','sidebar-account-divider'),
+      settingsOption('Profile','account'),usage.option,storage.option,element('hr','','sidebar-account-divider'),
       settingsOption('Settings','general'),...profileHelpLinks());
     accountPanel.hidden=false;
     profileTrigger.setAttribute('aria-expanded','true');
