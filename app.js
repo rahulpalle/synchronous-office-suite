@@ -574,9 +574,9 @@ function renderHome() {
   calendar.style.setProperty('--activity-weeks',homeActivityWeeks);
   const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
   const dayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
-  for (const [index,label] of ['Su','M','T','W','Th','F','Sa'].entries()) {
+  for (const [label,row] of [['Mon',2],['Wed',4],['Fri',6]]) {
     const weekday=element('span',label,'home-activity-weekday');
-    weekday.style.gridRow=index+1;
+    weekday.style.gridRow=row;
     weekday.setAttribute('aria-hidden','true');
     calendar.append(weekday);
   }
