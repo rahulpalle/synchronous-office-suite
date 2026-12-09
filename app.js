@@ -522,7 +522,7 @@ function recordHomeActivity(count) {
       Object.entries(activity).filter(([day])=>day>=activityDateKey(earliest)))));
   } catch {}
 }
-function renderActivityHeatmap(target) {
+function createActivityTooltip(target) {
   const tooltip=element('div','','home-activity-tooltip');
   tooltip.setAttribute('popover','manual');
   tooltip.setAttribute('role','tooltip');
@@ -535,6 +535,10 @@ function renderActivityHeatmap(target) {
     tooltip.style.left=Math.max(8,Math.min(rect.left+rect.width/2-width/2,innerWidth-width-8))+'px';
     tooltip.style.top=(rect.top>=height+12 ? rect.top-height-6 : rect.bottom+6)+'px';
   }
+  return {show:showActivityTooltip,hide:()=>tooltip.hidePopover()};
+}
+function renderActivityHeatmap(target) {
+  const {show:showActivityTooltip,hide:hideActivityTooltip}=createActivityTooltip(target);
   const calendar=element('div','','home-activity-grid');
   calendar.setAttribute('role','group');
   let visibleWeeks=0;
@@ -546,7 +550,7 @@ function renderActivityHeatmap(target) {
     const weeks=Math.max(1,Math.min(homeActivityMaxWeeks,Math.floor((entry.contentRect.width-26)/(square+gap))));
     if(weeks===visibleWeeks) return;
     visibleWeeks=weeks;
-    tooltip.hidePopover();
+    hideActivityTooltip();
     calendar.replaceChildren();
     calendar.setAttribute('aria-label','File activity for '+weeks+' weeks');
     const counts=readHomeActivity(),today=new Date();
@@ -583,12 +587,12 @@ function renderActivityHeatmap(target) {
       if(isToday) dot.setAttribute('aria-current','date');
       dot.tabIndex=isToday?0:-1;
       dot.addEventListener('pointerenter',()=>showActivityTooltip(dot,label));
-      dot.addEventListener('pointerleave',()=>{if(document.activeElement!==dot) tooltip.hidePopover();});
+      dot.addEventListener('pointerleave',()=>{if(document.activeElement!==dot) hideActivityTooltip();});
       dot.addEventListener('focus',()=>showActivityTooltip(dot,label));
-      dot.addEventListener('blur',()=>tooltip.hidePopover());
+      dot.addEventListener('blur',()=>hideActivityTooltip());
       dot.addEventListener('keydown',event=>{
         if(event.key==='Escape'){
-          tooltip.hidePopover();
+          hideActivityTooltip();
           return;
         }
         const shift={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7}[event.key];
@@ -642,16 +646,18 @@ function renderActivityAnalytics(heatmap) {
 
   const charts=element('div','','activity-analytics-charts');
   const timePanel=element('section','','activity-page-panel');
-  const total=element('strong','','activity-metric-value');
+  const average=element('strong','','activity-metric-value');
+  const summary=element('div','','activity-time-average');
+  summary.append(element('small','Avg'),average);
+  const timeTooltip=createActivityTooltip(timePanel);
   const plot=element('div','','activity-time-plot');
   const axis=element('div','','activity-time-axis');
   axis.setAttribute('aria-hidden','true');
-  const axisLabels=Array.from({length:5},(_,index)=>{
-    const label=element('span');
-    label.style.top=(index*25)+'%';
+  for(const [text,position] of [['12h',0],['6h',50],['0',100]]){
+    const label=element('span',text);
+    label.style.top=position+'%';
     axis.append(label);
-    return label;
-  });
+  }
   const chart=element('div','','activity-time-chart');
   chart.setAttribute('role','group');
   chart.setAttribute('aria-label','Active time by day this week');
@@ -668,6 +674,14 @@ function renderActivityAnalytics(heatmap) {
   const bars=['','M','','W','','F',''].map(label=>{
     const bar=element('span','','activity-time-bar');
     bar.setAttribute('role','img');
+    bar.tabIndex=0;
+    const showDuration=()=>timeTooltip.show(bar,bar.getAttribute('aria-label'));
+    bar.addEventListener('pointerenter',showDuration);
+    bar.addEventListener('pointerleave',()=>{if(document.activeElement!==bar) timeTooltip.hide();});
+    bar.addEventListener('focus',showDuration);
+    bar.addEventListener('blur',timeTooltip.hide);
+    bar.addEventListener('click',showDuration);
+    bar.addEventListener('keydown',event=>{if(event.key==='Escape') timeTooltip.hide();});
     const fill=element('i');
     bar.append(fill);
     chart.append(bar);
@@ -722,23 +736,18 @@ function renderActivityAnalytics(heatmap) {
       const value=days[activityDateKey(day)]?.hours.reduce((sum,ms)=>sum+ms,0) || 0;
       return {day,value};
     });
-    const scale=Math.max(1,Math.ceil(Math.max(...week.map(({value})=>value))/3600000));
-    total.textContent=duration(week.reduce((sum,{value})=>sum+value,0));
-    axisLabels.forEach((label,index)=>{
-      const hoursAtTick=scale*(1-index/4);
-      label.textContent=hoursAtTick===0 ? '0' : hoursAtTick<1 ? (hoursAtTick*60)+'m' : hoursAtTick+'h';
-    });
+    const elapsedDays=week.slice(0,now.getDay()+1);
+    average.textContent=duration(elapsedDays.reduce((sum,{value})=>sum+value,0)/elapsedDays.length);
     bars.forEach(([bar,fill],index)=>{
       const {day,value}=week[index];
       const label=weekdayFormat.format(day)+': '+duration(value);
-      bar.title=label;
       bar.setAttribute('aria-label',label);
-      fill.style.height=value ? 'max(2px, '+(value/(scale*3600000)*100)+'%)' : '0';
+      fill.style.height=value ? 'max(2px, '+Math.min(100,value/(12*3600000)*100)+'%)' : '0';
       fill.classList.toggle('today',index===now.getDay());
     });
   };
   updateActivityTime();
-  timePanel.append(element('h2','Time'),total,element('small','Active this week · local time'),plot);
+  timePanel.append(element('h2','Time'),summary,element('small','Daily average this week · local time'),plot);
 
   const models=element('section','','activity-page-panel activity-model-panel');
   models.append(element('h2','Models'),element('small','Share of completed requests · last 30 days'));

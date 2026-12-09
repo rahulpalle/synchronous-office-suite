@@ -1031,6 +1031,7 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-analytics small,.activity-analytics-status{color:var(--muted)}
 .activity-analytics h2{margin-bottom:5px}
 .activity-metric-value{display:block;margin:6px 0;font-size:26px;font-variant-numeric:tabular-nums}
+.activity-time-average{display:flex;align-items:baseline;gap:7px}
 .activity-time-plot{display:grid;grid-template-columns:36px minmax(0,1fr);gap:6px;margin-top:16px}
 .activity-time-axis{position:relative;color:var(--muted);font-size:10px;white-space:nowrap}
 .activity-time-axis span{position:absolute;right:0;transform:translateY(-50%)}
