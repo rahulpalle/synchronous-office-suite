@@ -452,8 +452,11 @@ function renderHome() {
   function card(title, icon, destination, rows, empty = 'Nothing here yet.') {
     const panel = element('section', '', 'home-panel');
     const heading = element('h2');
-    const link = button('', () => navigate(destination), 'home-panel-link');
-    link.append(appIcon(icon), element('span', title), element('span', '›', 'home-panel-arrow'));
+    const link = destination
+      ? button('', typeof destination === 'function' ? destination : () => navigate(destination), 'home-panel-link')
+      : element('span', '', 'home-panel-link');
+    link.append(appIcon(icon), element('span', title));
+    if (destination) link.append(element('span', '›', 'home-panel-arrow'));
     heading.append(link);
     panel.append(heading);
     if (!rows.length) {
@@ -525,7 +528,30 @@ function renderHome() {
   tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
     card('Chats', 'scout', 'Chats', byType('Chat')), plugins);
-  home.replaceChildren(launcher, communications, libraryCards, tools);
+  const identities = [window.betaAccount?.email, workspaceStorage.getItem(displayNameKey)]
+    .filter(Boolean).map(name => name.trim().toLowerCase());
+  const tasks = available.filter(file => file.type === 'Project').flatMap(project =>
+    (project.tasks || []).filter(task => task.status !== 'Done' &&
+      (identities.length ? identities.includes(task.assignee?.trim().toLowerCase()) : !task.assignee))
+      .map(task => ({project, task})));
+  tasks.sort((a, b) => (a.task.due || '9999').localeCompare(b.task.due || '9999'));
+  const taskRows = tasks.slice(0, 4).map(({project, task}) => ({
+    title:task.title, detail:task.due || project.name,
+    open:() => projectTaskDialog(project, task)
+  }));
+  const statusCards = element('div', '', 'home-dashboard');
+  statusCards.append(
+    card('My tasks', 'form', 'Project', taskRows, 'No open tasks.'),
+    card('Approvals', 'star', null, [], 'Approval requests aren’t available yet.'),
+    card('Activity', 'recent', 'Recent', fileRows(available).map(row => ({
+      ...row, title:'Updated '+row.title
+    })), 'No recent activity.'),
+    card('Usage', 'chart', () => openWorkspaceSettings('usage'), [
+      {title:'AI usage', open:() => openWorkspaceSettings('usage')},
+      {title:'Storage', open:() => openWorkspaceSettings('storage')}
+    ])
+  );
+  home.replaceChildren(launcher, communications, libraryCards, tools, statusCards);
 }
 
 function fileMatchesQuery(file, query) {

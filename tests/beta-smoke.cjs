@@ -79,7 +79,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
       assert.deepEqual(appearance,{background:'rgb(0, 0, 0)',controls:[]},name+' workspace theme');
     }
 
-    assert.equal(await page.locator('.home-panel').count(),12);
+    assert.equal(await page.locator('.home-panel').count(),16);
     await navigate('Plugins');
     const marks = await page.evaluate(() => Promise.all(pluginApps.map(async app => {
       const img = pluginIcon(app).querySelector('img');
