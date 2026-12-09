@@ -208,6 +208,13 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-grid :is(.home-app-icon,.outline-icon){display:block;flex:none;width:17px;height:17px}
 .home-shortcuts :is(.home-app-icon,.outline-icon){width:20px;height:20px}
 .home-panel-arrow{margin-inline-start:auto;color:var(--muted)}
+.home-panel-link[data-home-card="Recents"] .outline-icon{color:#81afff}
+.home-panel-link[data-home-card="Starred"] .outline-icon{color:#ffd269}
+.home-panel-link[data-home-card="Drafts"] .outline-icon{color:#ff9cba}
+.home-panel-link[data-home-card="Shared"] .outline-icon{color:#7bc8fa}
+.home-panel-link[data-home-card="Notifications"] .outline-icon{color:#ffac6e}
+.home-panel-link[data-home-card="Activity"] .outline-icon{color:#75dfad}
+.home-panel-link[data-home-card="Plugins"] .outline-icon{color:#bf9cff}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

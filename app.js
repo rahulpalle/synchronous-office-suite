@@ -486,6 +486,7 @@ function renderHome() {
     const link = destination
       ? button('', typeof destination === 'function' ? destination : () => navigate(destination), 'home-panel-link')
       : element('span', '', 'home-panel-link');
+    link.dataset.homeCard = title;
     link.append(appIcon(icon), element('span', title));
     if (destination) link.append(element('span', '›', 'home-panel-arrow'));
     heading.append(link);
