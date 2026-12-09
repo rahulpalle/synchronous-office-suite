@@ -563,22 +563,44 @@ function renderHome() {
     card('Reviews', 'review', null, [], 'Review requests aren’t available yet.'));
   const activity=card('Activity','activity','Recent',[]);
   const calendar=element('div','','home-activity-grid');
+  calendar.setAttribute('role','group');
+  calendar.setAttribute('aria-label','File activity over the past 30 days');
   const counts=readHomeActivity(),today=new Date();
-  let total=0;
-  for(let offset=29;offset>=0;offset--){
-    const day=new Date(today);
-    day.setDate(day.getDate()-offset);
+  const firstDay=new Date(today);
+  firstDay.setDate(today.getDate()-29);
+  const firstWeekday=(firstDay.getDay()+6)%7;
+  const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
+  const dayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  for (const [label,row] of [['Mon',1],['Wed',3],['Fri',5]]) {
+    const weekday=element('span',label,'home-activity-weekday');
+    weekday.style.gridRow=row;
+    weekday.setAttribute('aria-hidden','true');
+    calendar.append(weekday);
+  }
+  let monthColumn=0;
+  for(let index=0;index<30;index++){
+    const day=new Date(firstDay);
+    day.setDate(firstDay.getDate()+index);
+    const position=firstWeekday+index;
+    const column=2+Math.floor(position/7);
     const count=Number(counts[activityDateKey(day)]) || 0;
-    total+=count;
     const dot=element('span','','home-activity-dot');
+    dot.style.gridRow=1+position%7;
+    dot.style.gridColumn=column;
     dot.dataset.level=count===0?'0':count<3?'1':count<6?'2':'3';
-    dot.title=date.format(day)+' · '+count+(count===1?' file update':' file updates');
+    dot.title=dayFormat.format(day)+' · '+count+(count===1?' file update':' file updates');
     dot.setAttribute('role','img');
     dot.setAttribute('aria-label',dot.title);
     calendar.append(dot);
+    if(index===0 || day.getDate()===1){
+      const month=element('span',monthFormat.format(day),'home-activity-month');
+      monthColumn=Math.max(column,monthColumn+1);
+      month.style.gridColumn=monthColumn;
+      month.setAttribute('aria-hidden','true');
+      calendar.append(month);
+    }
   }
-  activity.querySelector('.home-empty').replaceWith(
-    element('p',total+' file updates in the last 30 days','home-empty'),calendar);
+  activity.querySelector('.home-empty').replaceWith(calendar);
   const openNotifications=()=>$('notifications-toggle').click();
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');

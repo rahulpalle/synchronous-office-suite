@@ -216,8 +216,11 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item-title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.home-activity-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;padding:3px 4px 5px;max-width:215px}
-.home-activity-dot{display:block;aspect-ratio:1;border-radius:3px;background:#303030}
+.home-activity-grid{display:grid;grid-template-columns:27px repeat(6,21px);grid-template-rows:repeat(7,10px) 12px;gap:2px 0;align-items:center;padding:3px 3px 0;width:max-content}
+.home-activity-weekday,.home-activity-month{font-size:10px;line-height:1;color:var(--muted)}
+.home-activity-weekday{grid-column:1}
+.home-activity-month{grid-row:8;justify-self:center;white-space:nowrap}
+.home-activity-dot{display:block;width:10px;height:10px;justify-self:center;border-radius:2px;background:#303030}
 .home-activity-dot[data-level="1"]{background:#606060}
 .home-activity-dot[data-level="2"]{background:#999}
 .home-activity-dot[data-level="3"]{background:#ddd}
