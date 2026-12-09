@@ -615,7 +615,7 @@ function renderHome() {
       const count=Number(counts[activityDateKey(day)]) || 0;
       const upcoming=day>today;
       const label=upcoming ? dayFormat.format(day)+' · Upcoming' :
-        count+' '+(count===1?'file update':'file updates')+' on '+dayFormat.format(day);
+        count+' '+(count===1?'commit':'commits')+' on '+dayFormat.format(day);
       const dot=button('',()=>showActivityTooltip(dot,label),'home-activity-dot');
       dot.style.gridRow=2+index%7;
       dot.style.gridColumn=column;
