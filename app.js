@@ -670,6 +670,7 @@ function render() {
   $('file-section').querySelector('.report-library')?.remove();
   $('file-section').querySelector('.library-toolbar')?.remove();
   if (plugins) {
+    refreshPluginAccounts();
     renderPluginCatalog();
     return;
   }

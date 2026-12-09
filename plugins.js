@@ -120,7 +120,7 @@ for (const [group, apps] of Object.entries(additionalPluginGroups)) {
 const pluginApps = Object.entries(pluginGroups).flatMap(([group, apps]) =>
   apps.map(([name, domain, description, url]) => ({
     group, name, domain, description, url: url || 'https://' + domain
-  })));
+  }))).filter(app => pluginLogo(app));
 const pluginStorageKey = 'synchronous.addedApps';
 let addedPlugins;
 try {
@@ -133,29 +133,44 @@ let pluginSort = 'By category';
 const pluginPageSize = 96;
 let pluginPageLimit = pluginPageSize;
 let pluginResultsKey = '';
-const pluginCategoryIcons = {
-  Productivity:'doc', Communication:'chat', Meetings:'video', Scheduling:'calendar',
-  Files:'folder', Design:'drawing', Projects:'project', Forms:'form', Commerce:'space',
-  Development:'link', Automation:'plug', Analytics:'chart', Publishing:'note',
-  Business:'people', Learning:'slide'
-};
+const pluginAccountKeys = new Map([
+  ['Google Drive', 'drive'], ['Microsoft OneDrive', 'onedrive'],
+  ['Gmail', 'gmail'], ['Microsoft Outlook', 'outlook'],
+  ['Google Calendar', 'google'], ['Microsoft OneNote', 'onenote']
+]);
+let pluginAccounts = {};
+let pluginAccountsRequest = 0;
+
+async function refreshPluginAccounts() {
+  if (!workspaceHasServer) return;
+  const request = ++pluginAccountsRequest;
+  try {
+    const response = await fetch('/api/accounts/status', {cache:'no-store', signal:AbortSignal.timeout(10000)});
+    const accounts = response.ok ? await response.json() : {};
+    if (request !== pluginAccountsRequest) return;
+    const changed = [...pluginAccountKeys.values()].some(key =>
+      accounts[key]?.connected !== pluginAccounts[key]?.connected ||
+      accounts[key]?.configured !== pluginAccounts[key]?.configured);
+    pluginAccounts = accounts;
+    if (changed && !$('plugin-catalog').hidden) renderPluginCatalog();
+  } catch {
+    // Shortcut management is still available if account status cannot load.
+  }
+}
+
+function pluginLogo(app) {
+  return directoryPluginUrls.has(app.url) ? workspaceDirectoryIcons[app.name] : workspaceAppIcons[app.domain];
+}
 
 function pluginIcon(app) {
   const icon = element('span', '', 'plugin-icon');
   icon.setAttribute('aria-hidden', 'true');
-  const source = directoryPluginUrls.has(app.url) ? workspaceDirectoryIcons[app.name] : workspaceAppIcons[app.domain];
-  const showCategoryIcon = () => icon.replaceChildren(outlineIcon(pluginCategoryIcons[app.group] || 'plug'));
-  if (!source) {
-    showCategoryIcon();
-    return icon;
-  }
   const image = element('img');
   image.alt = '';
   image.loading = 'lazy';
   image.decoding = 'async';
   image.width = image.height = 36;
-  image.addEventListener('error', showCategoryIcon, {once:true});
-  image.src = source;
+  image.src = pluginLogo(app);
   icon.append(image);
   return icon;
 }
@@ -178,7 +193,7 @@ function setPluginAdded(app, add) {
   }
   addedPlugins = next;
   renderPluginCatalog();
-  renderPluginDetail(app);
+  if ($('plugin-detail').open) renderPluginDetail(app);
 }
 
 function renderPluginDetail(app) {
@@ -202,7 +217,7 @@ function renderPluginDetail(app) {
   };
   const integration=workspaceHasServer && routes[app.name];
   if (integration) actions.append(button('Manage account',()=>{$('plugin-detail').close();integration();}));
-  detail.replaceChildren(identity, element('p', integration ? 'Manage your connected account in Synchronous.' : 'Adding this app saves a shortcut in your workspace.'), actions);
+  detail.replaceChildren(identity, element('p', integration ? 'Manage this account in Synchronous.' : 'Adding this app saves a shortcut in your workspace.'), actions);
 }
 
 function catalogOptions(target, menuId, options, selected, update) {
@@ -248,27 +263,57 @@ function renderPluginCatalog() {
     const order = pluginSort === 'Name Z–A' ? -1 : 1;
     matches.sort((a, b) => order * a.name.localeCompare(b.name));
   }
-  const visible = matches.slice(0, pluginPageLimit);
+  const previewCategories = grouped && !query && pluginCategory === 'All apps';
+  const visible = previewCategories ? matches : matches.slice(0, pluginPageLimit);
   const sections = grouped ? Object.keys(pluginGroups).map(group => [group, visible.filter(app => app.group === group)]) : [['', visible]];
   results.replaceChildren();
   for (const [group, apps] of sections) {
     if (!apps.length) continue;
     const section = element('section', '', 'plugin-section');
     const grid = element('div', '', 'plugin-grid');
-    if (group) section.append(element('h2', group));
+    if (group) {
+      const heading=element('h2');
+      if (previewCategories && apps.length > 6) {
+        const category=button(group,()=>{
+          pluginCategory=group;
+          renderPluginCatalog();
+          results.querySelector('.plugin-entry').focus();
+        },'plugin-category-link');
+        const arrow = element('span', '›');
+        arrow.setAttribute('aria-hidden', 'true');
+        category.append(arrow);
+        heading.append(category);
+      } else heading.textContent=group;
+      section.append(heading);
+    }
     section.append(grid);
-    for (const app of apps) {
-      const row = button('', () => {
+    for (const app of previewCategories ? apps.slice(0, 6) : apps) {
+      const row = element('div','','plugin-row');
+      const showDetails = () => {
         renderPluginDetail(app);
         $('plugin-detail').showModal();
-      }, 'plugin-entry');
-      row.append(pluginIcon(app), pluginIdentity(app), element('span', addedPlugins.has(app.name) ? 'Added' : '›', 'plugin-entry-status'));
+      };
+      const entry = button('', showDetails, 'plugin-entry');
+      entry.append(pluginIcon(app), pluginIdentity(app));
+      const account = pluginAccounts[pluginAccountKeys.get(app.name)];
+      const managed = account?.configured || account?.connected ? account.connected : addedPlugins.has(app.name);
+      const action = button('', managed || account?.configured ? showDetails : () => {
+        setPluginAdded(app,true);
+        results.querySelectorAll('.plugin-row-action').forEach(control=>{
+          if(control.getAttribute('aria-label')==='Manage '+app.name)control.focus();
+        });
+      }, 'icon-button plugin-row-action');
+      const label = (managed ? 'Manage ' : account?.configured ? 'Connect ' : 'Add ') + app.name;
+      action.setAttribute('aria-label',label);
+      action.title=label;
+      action.append(outlineIcon(managed ? 'more' : 'plus'));
+      row.append(entry,action);
       grid.append(row);
     }
     results.append(section);
   }
   if (!results.children.length) results.append(element('p', !query && pluginCategory === 'Added' ? 'No apps added yet.' : 'No apps match your search.', 'catalog-empty'));
-  if (visible.length < matches.length) {
+  if (!previewCategories && visible.length < matches.length) {
     const next = button('Show more apps (' + visible.length + ' of ' + matches.length + ')', () => {
       pluginPageLimit += pluginPageSize;
       renderPluginCatalog();
