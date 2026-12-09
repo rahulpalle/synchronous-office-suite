@@ -556,7 +556,8 @@ function renderHome() {
   const tools = element('div', '', 'home-dashboard');
   tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
-    card('Chats', 'scout', 'Chats', byType('Chat')), plugins);
+    card('Chats', 'scout', 'Chats', byType('Chat')),
+    card('Reviews', 'form', null, [], 'Review requests aren’t available yet.'));
   const activity=card('Activity','recent','Recent',[]);
   const calendar=element('div','','home-activity-grid');
   const counts=readHomeActivity(),today=new Date();
@@ -583,7 +584,7 @@ function renderHome() {
     card('Notifications', 'bell', openNotifications,
       notification?[{title:notification,open:openNotifications}]:[], 'No notifications yet.'),
     activity,
-    card('Reviews', 'form', null, [], 'Review requests aren’t available yet.')
+    plugins
   );
   home.replaceChildren(launcher, communications, libraryCards, tools, statusCards);
 }
