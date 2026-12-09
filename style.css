@@ -1016,3 +1016,26 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .note-find[hidden]{display:none}
 .note-find input{min-width:7em;flex:1 1 9em}
 .note-find output{color:var(--muted,#aaa);font-variant-numeric:tabular-nums}
+
+.activity-analytics{display:grid;gap:16px}
+.activity-metrics,.activity-analytics-charts{display:grid;gap:16px}
+.activity-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+.activity-analytics-charts{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+.activity-analytics small,.activity-analytics-status{color:var(--muted)}
+.activity-analytics h2{margin-bottom:5px}
+.activity-metric-value{display:block;margin:6px 0;font-size:26px;font-variant-numeric:tabular-nums}
+.activity-hour-chart,.activity-hour-ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px}
+.activity-hour-chart{height:108px;margin-top:13px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 27px)}
+.activity-hour-bar{display:flex;align-items:flex-end;min-width:0}
+.activity-hour-bar i{width:100%;background:#646464;border-radius:2px 2px 0 0}
+.activity-hour-bar .peak,.activity-hour-bar:hover i{background:#c3c3c3}
+.activity-hour-ticks{margin-top:5px;color:var(--muted);font-size:10px;white-space:nowrap}
+.activity-model-breakdown:has(.activity-model-donut){display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin-top:14px}
+.activity-model-donut{flex:none;width:102px;aspect-ratio:1;border-radius:50%;display:grid;place-items:center}
+.activity-model-donut>div{display:grid;place-content:center;text-align:center;width:72px;aspect-ratio:1;border-radius:50%;background:var(--chrome)}
+.activity-model-legend{flex:1 1 160px;min-width:0;display:grid;gap:6px;list-style:none;padding:0;margin:0;font-size:12px}
+.activity-model-legend li{display:grid;grid-template-columns:7px minmax(0,1fr) auto auto;align-items:center;gap:6px}
+.activity-model-legend li>span:nth-child(2){overflow-wrap:anywhere}
+.activity-model-mark{width:7px;height:7px;border-radius:50%}
+@media(max-width:800px){.activity-analytics-charts{grid-template-columns:1fr}}
+@media(max-width:520px){.activity-metrics{grid-template-columns:1fr}}

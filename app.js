@@ -426,6 +426,12 @@ function readHomeActivity() {
   try { return JSON.parse(workspaceStorage.getItem(homeActivityKey) || '{}') || {}; }
   catch { return {}; }
 }
+const activityTimingKey='synchronous.activityTiming';
+function readActivityTiming() {
+  try { return JSON.parse(workspaceStorage.getItem(activityTimingKey) || '{}') || {}; }
+  catch { return {}; }
+}
+
 function recordHomeActivity(count) {
   const activity=readHomeActivity(),today=new Date(),key=activityDateKey(today);
   const earliest=new Date(today);
@@ -434,6 +440,19 @@ function recordHomeActivity(count) {
   try {
     workspaceStorage.setItem(homeActivityKey,JSON.stringify(Object.fromEntries(
       Object.entries(activity).filter(([day])=>day>=activityDateKey(earliest)))));
+  } catch {}
+  const timing=readActivityTiming();
+  const entries=timing.days || {};
+  const day=entries[key] || {hours:Array(24).fill(0),sessions:0};
+  const hour=today.getHours();
+  day.hours[hour]+=count;
+  if(!timing.lastCommit || today.getTime()-timing.lastCommit>=30*60*1000) day.sessions++;
+  entries[key]=day;
+  try {
+    workspaceStorage.setItem(activityTimingKey,JSON.stringify({
+      lastCommit:today.getTime(),
+      days:Object.fromEntries(Object.entries(entries).filter(([date])=>date>=activityDateKey(earliest)))
+    }));
   } catch {}
 }
 function renderActivityHeatmap(target) {
@@ -528,6 +547,132 @@ function renderActivityHeatmap(target) {
   target.append(calendar);
 }
 
+function renderActivityAnalytics() {
+  const analytics=element('div','','activity-analytics');
+  const stats=element('div','','activity-metrics');
+  const today=new Date(), start=new Date(today);
+  start.setDate(today.getDate()-29);
+  const totals=Array(24).fill(0);
+  let sessions=0;
+  for(const [date,day] of Object.entries(readActivityTiming().days || {})){
+    if(date<activityDateKey(start) || date>activityDateKey(today)) continue;
+    day.hours.forEach((count,hour)=>{totals[hour]+=count;});
+    sessions+=day.sessions;
+  }
+  const counts=readHomeActivity();
+  const streakDay=new Date(today);
+  if(!counts[activityDateKey(streakDay)]) streakDay.setDate(streakDay.getDate()-1);
+  let streak=0;
+  while(streak<homeActivityMaxWeeks*7 && counts[activityDateKey(streakDay)]>0){
+    streak++;
+    streakDay.setDate(streakDay.getDate()-1);
+  }
+  const max=Math.max(...totals);
+  const peak=totals.indexOf(max);
+  const hourFormat=new Intl.DateTimeFormat(undefined,{hour:'numeric'});
+  const hourLabel=hour=>hourFormat.format(new Date(2000,0,1,hour));
+  for(const [label,value,detail] of [
+    ['Sessions',sessions.toLocaleString(),'Last 30 days · 30-minute inactivity cutoff'],
+    ['Current streak',streak+' '+(streak===1?'day':'days'),'Consecutive days with commits'],
+    ['Peak hour',max?hourLabel(peak):'—','Most commits · local time']
+  ]){
+    const card=element('section','','activity-page-panel');
+    card.append(element('h2',label),element('strong',value,'activity-metric-value'),element('small',detail));
+    stats.append(card);
+  }
+
+  const charts=element('div','','activity-analytics-charts');
+  const hourly=element('section','','activity-page-panel');
+  hourly.append(element('h2','Activity by hour'),element('small','Commits by local hour · last 30 days'));
+  if(max){
+    const chart=element('div','','activity-hour-chart');
+    const ticks=element('div','','activity-hour-ticks');
+    totals.forEach((count,hour)=>{
+      const label=hourLabel(hour)+': '+count.toLocaleString()+' '+(count===1?'commit':'commits');
+      const bar=element('span','','activity-hour-bar');
+      bar.setAttribute('role','img');
+      bar.setAttribute('aria-label',label);
+      bar.title=label;
+      const fill=element('i');
+      fill.style.height=(count/max*100)+'%';
+      if(count===max) fill.classList.add('peak');
+      bar.append(fill);
+      chart.append(bar);
+      if(hour%6===0){
+        const tick=element('span',hourLabel(hour));
+        tick.style.gridColumn=hour+1;
+        ticks.append(tick);
+      }
+    });
+    hourly.append(chart,ticks);
+  } else hourly.append(element('p','Hourly activity appears after your next file update.','activity-analytics-status'));
+
+  const models=element('section','','activity-page-panel');
+  models.append(element('h2','Scout model usage'),element('small','Share of completed requests · last 30 days'));
+  const breakdown=element('div','','activity-model-breakdown');
+  models.append(breakdown);
+  void loadActivityModelUsage(breakdown);
+  charts.append(hourly,models);
+  analytics.append(stats,charts);
+  return analytics;
+}
+
+async function loadActivityModelUsage(target) {
+  const status=element('p','Loading model usage…','activity-analytics-status');
+  status.setAttribute('role','status');
+  target.append(status);
+  if(!workspaceHasServer){
+    status.textContent='Model usage requires a Scout model server.';
+    return;
+  }
+  try {
+    const response=await fetch('/api/assistant/usage?days=30',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(response.status===401 || response.status===403){
+      status.textContent='Sign in to view your Scout model usage.';
+      return;
+    }
+    if(!response.ok) throw Error('Could not load model usage.');
+    const {rows,scope}=await response.json();
+    const models=new Map();
+    for(const {model,requests} of rows){
+      if(requests>0) models.set(model,(models.get(model)||0)+requests);
+    }
+    if(!models.size){
+      status.textContent='No Scout model requests recorded in this period.';
+      return;
+    }
+    const sorted=[...models].sort((a,b)=>b[1]-a[1]);
+    const slices=sorted.length>6
+      ? [...sorted.slice(0,5),['Other models',sorted.slice(5).reduce((sum,[,count])=>sum+count,0)]]
+      : sorted;
+    const total=slices.reduce((sum,[,count])=>sum+count,0);
+    const colors=['#7496eb','#61c595','#df946e','#b7a0e8','#66bec9','#828282'];
+    const legend=element('ul','','activity-model-legend');
+    let offset=0;
+    const stops=slices.map(([model,count],index)=>{
+      const color=colors[index], end=offset+count/total*100;
+      const stop=color+' '+offset+'% '+end+'%';
+      offset=end;
+      const item=element('li');
+      const mark=element('span','','activity-model-mark');
+      mark.style.backgroundColor=color;
+      item.append(mark,element('span',model),element('strong',count.toLocaleString()),
+        element('small',new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:1}).format(count/total)));
+      legend.append(item);
+      return stop;
+    });
+    const donut=element('div','','activity-model-donut');
+    donut.style.backgroundImage='conic-gradient('+stops.join(',')+')';
+    const center=element('div');
+    center.append(element('strong',total.toLocaleString()),element('small','requests'));
+    donut.append(center);
+    target.replaceChildren(donut,legend);
+    if(scope==='server-session') target.append(element('small','Requests recorded since the server started.'));
+  } catch {
+    status.textContent='Could not load model usage.';
+  }
+}
+
 function renderActivityPage(target) {
   const page=element('section','','activity-page');
   const heatmap=element('section','','activity-page-panel');
@@ -563,7 +708,7 @@ function renderActivityPage(target) {
     }
     daily.append(table);
   }
-  page.append(heatmap,daily);
+  page.append(renderActivityAnalytics(),heatmap,daily);
   target.append(page);
 }
 
