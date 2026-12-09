@@ -194,7 +194,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-launch{color:var(--text);display:inline-flex;align-items:center;padding:8px}
 #sidebar-toggle{background:transparent;color:var(--nav-icon)}
 #sidebar-toggle:is(:hover,:focus-visible){background:var(--chrome-hover);color:var(--nav-icon-hover)}
-.home-grid{--home-card-height:168px;--home-card-icon-size:18px;--home-shortcut-icon-size:20px;display:grid;gap:14px;min-width:0}
+.home-grid{--home-card-height:146px;--home-card-icon-size:18px;--home-shortcut-icon-size:20px;display:grid;gap:12px;min-width:0}
 .home-launcher{min-width:0;padding-block:2px}
 .home-panel h2{margin:0;font-size:13px}
 .home-shortcuts{display:flex;align-items:center;gap:3px;overflow-x:auto;scrollbar-width:thin}
@@ -228,7 +228,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 
 @media(min-width:1200px){
   .content:has(> .home-grid:not([hidden])){max-width:none;padding-inline:clamp(24px,2.4vw,48px)}
-  .home-grid{--home-card-height:clamp(190px,17vh,210px);--home-card-icon-size:20px;--home-shortcut-icon-size:24px;gap:18px}
+  .home-grid{--home-card-height:clamp(164px,15vh,180px);--home-card-icon-size:20px;--home-shortcut-icon-size:24px;gap:14px}
   .home-dashboard{gap:14px}
   .home-panel{padding:8px 12px 10px}
   .home-panel-link{min-height:38px;font-size:15px;padding-block:8px}
