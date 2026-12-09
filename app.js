@@ -1442,6 +1442,13 @@ function toggleSearch(visible) {
   }
 }
 $('search-toggle').onclick = () => toggleSearch($('search-box').hidden);
+$('workspace-notifications').addEventListener('beforetoggle',event=>{
+  if(event.newState!=='open')return;
+  const bounds=$('notifications-toggle').getBoundingClientRect();
+  const width=Math.min(260,innerWidth-16);
+  event.currentTarget.style.top=bounds.bottom+4+'px';
+  event.currentTarget.style.left=Math.max(8,bounds.right-width)+'px';
+});
 $('search').addEventListener('input', render);
 $('file-menu').addEventListener('toggle', event => {
   if (event.newState === 'closed' && !$('file-menu').matches(':popover-open')) closeFileMenu();
