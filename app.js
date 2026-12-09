@@ -558,8 +558,8 @@ function renderHome() {
   tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
     card('Chats', 'scout', 'Chats', byType('Chat')),
-    card('Reviews', 'form', null, [], 'Review requests aren’t available yet.'));
-  const activity=card('Activity','recent','Recent',[]);
+    card('Reviews', 'review', null, [], 'Review requests aren’t available yet.'));
+  const activity=card('Activity','activity','Recent',[]);
   const calendar=element('div','','home-activity-grid');
   const counts=readHomeActivity(),today=new Date();
   let total=0;
