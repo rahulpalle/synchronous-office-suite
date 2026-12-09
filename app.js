@@ -640,33 +640,40 @@ function renderActivityAnalytics(heatmap) {
   }
 
   const charts=element('div','','activity-analytics-charts');
-  const hourly=element('section','','activity-page-panel');
+  const timePanel=element('section','','activity-page-panel');
   const total=element('strong','','activity-metric-value');
-  const chart=element('div','','activity-hour-chart');
+  const plot=element('div','','activity-time-plot');
+  const axis=element('div','','activity-time-axis');
+  axis.setAttribute('aria-hidden','true');
+  const axisLabels=Array.from({length:5},(_,index)=>{
+    const label=element('span');
+    label.style.top=(index*25)+'%';
+    axis.append(label);
+    return label;
+  });
+  const chart=element('div','','activity-time-chart');
   chart.setAttribute('role','group');
-  chart.setAttribute('aria-label','Active time by local hour');
-  const ticks=element('div','','activity-hour-ticks');
+  chart.setAttribute('aria-label','Active time by day this week');
+  const ticks=element('div','','activity-time-ticks');
   ticks.setAttribute('aria-hidden','true');
   const hourFormat=new Intl.DateTimeFormat(undefined,{hour:'numeric'});
   const hourLabel=hour=>hourFormat.format(new Date(2000,0,1,hour));
+  const weekdayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'short',day:'numeric'});
   const duration=ms=>{
     const seconds=Math.floor(ms/1000),minutes=Math.floor(seconds/60);
     if(minutes>=60) return Math.floor(minutes/60)+' hr '+(minutes%60)+' min';
     return minutes ? minutes+' min' : seconds+' sec';
   };
-  const bars=Array.from({length:24},(_,hour)=>{
-    const bar=element('span','','activity-hour-bar');
+  const bars=['','M','','W','','F',''].map(label=>{
+    const bar=element('span','','activity-time-bar');
     bar.setAttribute('role','img');
     const fill=element('i');
     bar.append(fill);
     chart.append(bar);
-    if(hour%6===0){
-      const tick=element('span',hourLabel(hour));
-      tick.style.gridColumn=hour+1;
-      ticks.append(tick);
-    }
+    ticks.append(element('span',label));
     return [bar,fill];
   });
+  plot.append(axis,chart,ticks);
   const tasks=element('section','','activity-page-panel activity-tasks-panel');
   tasks.append(element('h2','Tasks'),element('small','Active time by app · today'));
   const taskList=element('ul','','activity-task-list');
@@ -688,7 +695,6 @@ function renderActivityAnalytics(heatmap) {
     const today=activityDateKey(now);
     const hours=days[today]?.hours || Array(24).fill(0);
     const max=Math.max(...hours);
-    const scale=Math.max(60000,max);
     let sessions=0;
     for(const [date,day] of Object.entries(days)){
       if(date>=activityDateKey(start) && date<=today) sessions+=day.sessions;
@@ -696,7 +702,7 @@ function renderActivityAnalytics(heatmap) {
     sessionValue.textContent=sessions.toLocaleString();
     peakValue.textContent=max ? hourLabel(hours.indexOf(max)) : '—';
     const totalMs=hours.reduce((sum,ms)=>sum+ms,0);
-    total.textContent=duration(totalMs);
+
     const apps=days[today]?.apps || {};
     const knownTime=taskRows.reduce((sum,{app})=>app==='Other'?sum:sum+(apps[app] || 0),0);
     const taskValues=taskRows.map(({app})=>app==='Other'?Math.max(0,totalMs-knownTime):apps[app] || 0);
@@ -707,24 +713,38 @@ function renderActivityAnalytics(heatmap) {
       row.title=app+': '+duration(value);
       row.setAttribute('aria-label',row.title);
     });
-    bars.forEach(([bar,fill],hour)=>{
-      const value=hours[hour];
-      const label=hourLabel(hour)+': '+duration(value);
+    const weekStart=new Date(now);
+    weekStart.setDate(now.getDate()-now.getDay());
+    const week=bars.map((_,index)=>{
+      const day=new Date(weekStart);
+      day.setDate(weekStart.getDate()+index);
+      const value=days[activityDateKey(day)]?.hours.reduce((sum,ms)=>sum+ms,0) || 0;
+      return {day,value};
+    });
+    const scale=Math.max(1,Math.ceil(Math.max(...week.map(({value})=>value))/3600000));
+    total.textContent=duration(week.reduce((sum,{value})=>sum+value,0));
+    axisLabels.forEach((label,index)=>{
+      const hoursAtTick=scale*(1-index/4);
+      label.textContent=hoursAtTick===0 ? '0' : hoursAtTick<1 ? (hoursAtTick*60)+'m' : hoursAtTick+'h';
+    });
+    bars.forEach(([bar,fill],index)=>{
+      const {day,value}=week[index];
+      const label=weekdayFormat.format(day)+': '+duration(value);
       bar.title=label;
       bar.setAttribute('aria-label',label);
-      fill.style.height=value ? 'max(2px, '+(value/scale*100)+'%)' : '0';
-      fill.classList.toggle('peak',value>0 && value===max);
+      fill.style.height=value ? 'max(2px, '+(value/(scale*3600000)*100)+'%)' : '0';
+      fill.classList.toggle('today',index===now.getDay());
     });
   };
   updateActivityTime();
-  hourly.append(element('h2','Time'),total,element('small','Active today · local time'),chart,ticks);
+  timePanel.append(element('h2','Time'),total,element('small','Active this week · local time'),plot);
 
   const models=element('section','','activity-page-panel');
   models.append(element('h2','Models'),element('small','Share of completed requests · last 30 days'));
   const breakdown=element('div','','activity-model-breakdown');
   models.append(breakdown);
   void loadActivityModelUsage(breakdown);
-  charts.append(hourly,models,tasks);
+  charts.append(timePanel,models,tasks);
   analytics.append(stats,heatmap,charts);
   return analytics;
 }

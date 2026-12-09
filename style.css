@@ -1031,12 +1031,15 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-analytics small,.activity-analytics-status{color:var(--muted)}
 .activity-analytics h2{margin-bottom:5px}
 .activity-metric-value{display:block;margin:6px 0;font-size:26px;font-variant-numeric:tabular-nums}
-.activity-hour-chart,.activity-hour-ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px}
-.activity-hour-chart{height:108px;margin-top:13px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 27px)}
-.activity-hour-bar{display:flex;align-items:flex-end;min-width:0}
-.activity-hour-bar i{width:100%;background:#646464;border-radius:2px 2px 0 0}
-.activity-hour-bar .peak,.activity-hour-bar:hover i{background:#c3c3c3}
-.activity-hour-ticks{margin-top:5px;color:var(--muted);font-size:10px;white-space:nowrap}
+.activity-time-plot{display:grid;grid-template-columns:36px minmax(0,1fr);gap:6px;margin-top:16px}
+.activity-time-axis{position:relative;color:var(--muted);font-size:10px;white-space:nowrap}
+.activity-time-axis span{position:absolute;right:0;transform:translateY(-50%)}
+.activity-time-chart,.activity-time-ticks{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.activity-time-chart{height:108px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 25%)}
+.activity-time-bar{display:flex;align-items:flex-end;justify-content:center;min-width:0}
+.activity-time-bar i{width:65%;max-width:26px;background:#646464;border-radius:3px 3px 0 0}
+.activity-time-bar .today,.activity-time-bar:hover i{background:#c3c3c3}
+.activity-time-ticks{grid-column:2;color:var(--muted);font-size:10px;text-align:center}
 .activity-model-chart{display:grid;grid-template-columns:clamp(64px,22%,102px) minmax(0,1fr);align-items:center;gap:12px;margin-top:14px}
 .activity-model-donut{width:100%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;background:var(--line)}
 .activity-model-donut>div{display:grid;place-content:center;text-align:center;width:72%;aspect-ratio:1;border-radius:50%;background:var(--chrome)}
