@@ -90,6 +90,11 @@ function save(next, {background=false,sharedRefresh=false}={}) {
   if (!merged) return false;
   const previous=files;
   files = merged;
+  if(!sharedRefresh){
+    const previousById=new Map(previous.map(file=>[file.id,file.updated]));
+    const saved=merged.filter(file=>!file.trash && previousById.get(file.id)!==file.updated).length;
+    if(saved) recordHomeActivity(saved);
+  }
   for(const id of sharedEditingSessions.keys()){
     const changed=merged.find(f=>f.id===id && !f.trash);
     if(changed && !sharedRefresh)trackSharedEdit(previous.find(f=>f.id===id),changed);
@@ -210,6 +215,7 @@ const iconPaths = {
   numbered: 'M9 6h12M9 12h12M9 18h12M3 4h1v4m-1 3h2l-2 3h2m-2 3h2v3H3',
   rule: 'M3 12h18',
   link: 'm10 13 4-4m-7 7-1 1a3 3 0 0 1-4-4l5-5a3 3 0 0 1 4 0m6 0 1-1a3 3 0 0 1 4 4l-5 5a3 3 0 0 1-4 0',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
   clear: 'M5 5h14m-5 0-4 11M5 20l14-14',
   indent: 'M3 5h18M3 19h18M12 10h9m-9 4h9M3 9l4 3-4 3',
   outdent: 'M3 5h18M3 19h18M12 10h9m-9 4h9M7 9l-4 3 4 3',
@@ -409,6 +415,29 @@ function showFileMenu(file, trigger) {
 
 const sidebarTypes = ['Project', 'Folder', 'Chat', 'Doc', 'Slide', 'Sheet', 'Chart', 'Note', 'Form', 'Drawing'];
 
+const homeActivityKey='synchronous.homeActivity';
+function activityDateKey(day) {
+  return day.getFullYear()+'-'+String(day.getMonth()+1).padStart(2,'0')+'-'+String(day.getDate()).padStart(2,'0');
+}
+function readHomeActivity() {
+  try { return JSON.parse(workspaceStorage.getItem(homeActivityKey) || '{}') || {}; }
+  catch { return {}; }
+}
+function recordHomeActivity(count) {
+  const activity=readHomeActivity(),today=new Date(),key=activityDateKey(today);
+  const earliest=new Date(today);
+  earliest.setDate(earliest.getDate()-29);
+  activity[key]=(Number(activity[key]) || 0)+count;
+  try {
+    workspaceStorage.setItem(homeActivityKey,JSON.stringify(Object.fromEntries(
+      Object.entries(activity).filter(([day])=>day>=activityDateKey(earliest)))));
+  } catch {}
+}
+function homeNotificationText() {
+  const sync=$('workspace-sync-error');
+  return sync.hidden ? '' : sync.textContent.trim();
+}
+
 function renderHome() {
   const home = $('home-grid');
   const available = files.filter(file => !file.trash).sort((a, b) => b.updated - a.updated);
@@ -528,28 +557,33 @@ function renderHome() {
   tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
     card('Chats', 'scout', 'Chats', byType('Chat')), plugins);
-  const identities = [window.betaAccount?.email, workspaceStorage.getItem(displayNameKey)]
-    .filter(Boolean).map(name => name.trim().toLowerCase());
-  const tasks = available.filter(file => file.type === 'Project').flatMap(project =>
-    (project.tasks || []).filter(task => task.status !== 'Done' &&
-      (identities.length ? identities.includes(task.assignee?.trim().toLowerCase()) : !task.assignee))
-      .map(task => ({project, task})));
-  tasks.sort((a, b) => (a.task.due || '9999').localeCompare(b.task.due || '9999'));
-  const taskRows = tasks.slice(0, 4).map(({project, task}) => ({
-    title:task.title, detail:task.due || project.name,
-    open:() => projectTaskDialog(project, task)
-  }));
+  const activity=card('Activity','recent','Recent',[]);
+  const calendar=element('div','','home-activity-grid');
+  const counts=readHomeActivity(),today=new Date();
+  let total=0;
+  for(let offset=29;offset>=0;offset--){
+    const day=new Date(today);
+    day.setDate(day.getDate()-offset);
+    const count=Number(counts[activityDateKey(day)]) || 0;
+    total+=count;
+    const dot=element('span','','home-activity-dot');
+    dot.dataset.level=count===0?'0':count<3?'1':count<6?'2':'3';
+    dot.title=date.format(day)+' · '+count+(count===1?' file update':' file updates');
+    dot.setAttribute('role','img');
+    dot.setAttribute('aria-label',dot.title);
+    calendar.append(dot);
+  }
+  activity.querySelector('.home-empty').replaceWith(
+    element('p',total+' file updates in the last 30 days','home-empty'),calendar);
+  const openNotifications=()=>$('notifications-toggle').click();
+  const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
   statusCards.append(
-    card('My tasks', 'form', 'Project', taskRows, 'No open tasks.'),
-    card('Approvals', 'star', null, [], 'Approval requests aren’t available yet.'),
-    card('Activity', 'recent', 'Recent', fileRows(available).map(row => ({
-      ...row, title:'Updated '+row.title
-    })), 'No recent activity.'),
-    card('Usage', 'chart', () => openWorkspaceSettings('usage'), [
-      {title:'AI usage', open:() => openWorkspaceSettings('usage')},
-      {title:'Storage', open:() => openWorkspaceSettings('storage')}
-    ])
+    card('Shared', 'link', null, fileRows(available.filter(file=>existingSharedId(file))), 'No shared files opened here yet.'),
+    card('Notifications', 'bell', openNotifications,
+      notification?[{title:notification,open:openNotifications}]:[], 'No notifications yet.'),
+    activity,
+    card('Reviews', 'form', null, [], 'Review requests aren’t available yet.')
   );
   home.replaceChildren(launcher, communications, libraryCards, tools, statusCards);
 }
@@ -1470,6 +1504,7 @@ function toggleSearch(visible) {
 $('search-toggle').onclick = () => toggleSearch($('search-box').hidden);
 $('workspace-notifications').addEventListener('beforetoggle',event=>{
   if(event.newState!=='open')return;
+  event.currentTarget.querySelector('p').textContent=homeNotificationText() || 'No notifications yet.';
   const bounds=$('notifications-toggle').getBoundingClientRect();
   const width=Math.min(260,innerWidth-16);
   event.currentTarget.style.top=bounds.bottom+4+'px';
