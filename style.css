@@ -229,6 +229,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-activity-dot[data-level="2"]{background:#999}
 .home-activity-dot[data-level="3"]{background:#ddd}
 .home-activity-tooltip{position:fixed;inset:auto;margin:0;pointer-events:none;max-width:calc(100vw - 16px);background:#242424;color:var(--text);border:1px solid #464646;border-radius:6px;padding:6px 8px;font-size:12px;line-height:1.3}
+.content:has(.activity-page){max-width:none;padding-block-start:clamp(12px,2vh,24px)}
 .activity-page{container-type:inline-size;--activity-label-size:11px;--activity-axis-size:10px}
 .activity-page-panel{min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--chrome);padding:14px}
 .activity-page-panel h2{margin-bottom:5px;font-size:14px;font-weight:650;line-height:1.3}
@@ -1025,12 +1026,8 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
 .activity-metrics h2{display:flex;align-items:center;gap:7px}
 .activity-metrics h2 .outline-icon{width:16px;height:16px;flex:none;color:var(--muted)}
-.activity-analytics-charts{grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start}
+.activity-analytics-charts{grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:stretch}
 .activity-tasks-panel{grid-column:1/-1}
-@container(min-width:900px){
-  .activity-analytics-charts{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
-  .activity-tasks-panel{grid-column:auto}
-}
 .activity-analytics small,.activity-analytics-status{color:var(--muted);font-size:var(--activity-label-size);line-height:1.4}
 .activity-metric-value{display:block;margin:4px 0;font-size:13px;font-weight:500;line-height:1.4;font-variant-numeric:tabular-nums}
 .activity-time-average{display:flex;align-items:baseline;gap:6px}
@@ -1060,3 +1057,12 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-task-list li{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:7px;font-size:var(--activity-label-size);line-height:1.25}
 .activity-task-track{height:5px;background:var(--line);border-radius:3px;overflow:hidden}
 .activity-task-track span{display:block;height:100%;border-radius:3px;background:#a1a1a1}
+
+@container(min-width:900px){
+  .activity-analytics-charts{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .activity-page-panel{padding:18px}
+  .activity-tasks-panel{grid-column:auto;display:flex;flex-direction:column}
+  .activity-task-list{flex:1;align-content:space-between}
+  .activity-time-chart{height:clamp(124px,16vh,176px)}
+  .activity-model-chart{grid-template-columns:clamp(84px,41%,176px) minmax(0,1fr)}
+}
