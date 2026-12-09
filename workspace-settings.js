@@ -615,11 +615,8 @@ function initializeWorkspaceSettings(){
       accountPanel.replaceChildren(
         button('Log in',()=>showAccountForm('login','Log in'),'sidebar-account-option'),
         button('Sign up',()=>showAccountForm('signup','Sign up'),'sidebar-account-option'),
-        button('Personalization',()=>{
-          closeProfilePanel();
-          openWorkspaceSettings('preferences');
-        },'sidebar-account-option'));
-      const help=element('a','Help','sidebar-account-option');
+        element('hr','','sidebar-account-divider'));
+      const help=element('a','Help and support','sidebar-account-option');
       help.href='https://github.com/rahulpalle/synchronous-office-suite#readme';
       help.target='_blank';
       help.rel='noopener noreferrer';
