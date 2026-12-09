@@ -601,16 +601,34 @@ function initializeWorkspaceSettings(){
       trigger.disabled=false;
     }
     if(document.body.classList.contains('sidebar-collapsed'))$('sidebar-toggle').click();
-    if(workspaceStaticPreview){
-      collabLogin(accountPanel,closeProfilePanel,'Sign in or sign up',
-        (action,query,data)=>fileAccountRequest(null,action,query,data));
-    }else{
-      const link=element('a','Sign in or sign up on Synchronous Office');
-      link.href='https://synchronousoffice.vercel.app/';
-      accountPanel.append(link);
+    function showAccountForm(mode,title){
+      if(!workspaceStaticPreview){
+        window.location.assign('https://synchronousoffice.vercel.app/');
+        return;
+      }
+      collabLogin(accountPanel,closeProfilePanel,title,
+        (action,query,data)=>fileAccountRequest(null,action,query,data),mode);
+      accountPanel.append(button('Back',showOptions,'sidebar-account-option'));
+      accountPanel.querySelector('input').focus();
+    }
+    function showOptions(){
+      accountPanel.replaceChildren(
+        button('Log in',()=>showAccountForm('login','Log in'),'sidebar-account-option'),
+        button('Sign up',()=>showAccountForm('signup','Sign up'),'sidebar-account-option'),
+        button('Personalization',()=>{
+          closeProfilePanel();
+          openWorkspaceSettings('preferences');
+        },'sidebar-account-option'));
+      const help=element('a','Help','sidebar-account-option');
+      help.href='https://github.com/rahulpalle/synchronous-office-suite#readme';
+      help.target='_blank';
+      help.rel='noopener noreferrer';
+      accountPanel.append(help);
+      accountPanel.querySelector('button').focus();
     }
     accountPanel.hidden=false;
     profileTrigger.setAttribute('aria-expanded','true');
+    showOptions();
   };
   $('settings-open-assistant').onclick=()=>{
     dialog.close();

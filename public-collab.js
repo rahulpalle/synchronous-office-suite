@@ -8,17 +8,26 @@ async function collabRequest(action,query={},data,signal) {
   if(!response.ok)throw Object.assign(Error(result.error || 'Request failed.'),{status:response.status});
   return result;
 }
-function collabLogin(host,done,title='Messages account',request=collabRequest) {
+function collabLogin(host,done,title='Messages account',request=collabRequest,mode) {
   const form=element('form','','messages-compose collab-auth');
   form.append(element('h2',title));
   const user=field('Username','input','',form),password=field('Password','input','',form);
   user.autocomplete='username';user.required=true;password.autocomplete='current-password';password.type='password';password.required=true;
   const status=element('p','','messages-status');status.setAttribute('role','status');
   const actions=element('div','','messages-compose-actions'),login=element('button','Sign in'),signup=element('button','Create account');
-  signup.value='signup';login.value='login';actions.append(login,signup);form.append(actions,status);host.replaceChildren(form);
+  signup.value='signup';login.value='login';
+  if(mode==='signup'){
+    signup.textContent='Sign up';
+    password.autocomplete='new-password';
+    actions.append(signup);
+  }else if(mode==='login'){
+    login.textContent='Log in';
+    actions.append(login);
+  }else actions.append(login,signup);
+  form.append(actions,status);host.replaceChildren(form);
   form.onsubmit=async e=>{
     e.preventDefault();login.disabled=signup.disabled=true;
-    try{const result=await request(e.submitter?.value || 'login',{}, {user:user.value,password:password.value});if(form.isConnected)done(result.user);}
+    try{const result=await request(e.submitter?.value || mode || 'login',{}, {user:user.value,password:password.value});if(form.isConnected)done(result.user);}
     catch(error){status.textContent=error.message;}finally{login.disabled=signup.disabled=false;}
   };
 }
