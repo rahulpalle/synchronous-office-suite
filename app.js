@@ -417,6 +417,7 @@ function showFileMenu(file, trigger) {
 const sidebarTypes = ['Project', 'Folder', 'Chat', 'Doc', 'Slide', 'Sheet', 'Chart', 'Note', 'Form', 'Drawing'];
 
 const homeActivityKey='synchronous.homeActivity';
+const homeActivityWeeks=12;
 function activityDateKey(day) {
   return day.getFullYear()+'-'+String(day.getMonth()+1).padStart(2,'0')+'-'+String(day.getDate()).padStart(2,'0');
 }
@@ -427,7 +428,7 @@ function readHomeActivity() {
 function recordHomeActivity(count) {
   const activity=readHomeActivity(),today=new Date(),key=activityDateKey(today);
   const earliest=new Date(today);
-  earliest.setDate(earliest.getDate()-29);
+  earliest.setDate(earliest.getDate()-(homeActivityWeeks*7-1));
   activity[key]=(Number(activity[key]) || 0)+count;
   try {
     workspaceStorage.setItem(homeActivityKey,JSON.stringify(Object.fromEntries(
@@ -564,11 +565,13 @@ function renderHome() {
   const activity=card('Activity','activity','Recent',[]);
   const calendar=element('div','','home-activity-grid');
   calendar.setAttribute('role','group');
-  calendar.setAttribute('aria-label','File activity over the past 30 days');
+  calendar.setAttribute('aria-label','File activity for the current week and previous '+(homeActivityWeeks-1)+' weeks');
   const counts=readHomeActivity(),today=new Date();
   const firstDay=new Date(today);
-  firstDay.setDate(today.getDate()-29);
-  const firstWeekday=(firstDay.getDay()+6)%7;
+  const todayWeekday=(today.getDay()+6)%7;
+  const daysShown=(homeActivityWeeks-1)*7+todayWeekday+1;
+  firstDay.setDate(today.getDate()-daysShown+1);
+  calendar.style.setProperty('--activity-weeks',homeActivityWeeks);
   const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
   const dayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
   for (const [label,row] of [['Mon',1],['Wed',3],['Fri',5]]) {
@@ -577,25 +580,24 @@ function renderHome() {
     weekday.setAttribute('aria-hidden','true');
     calendar.append(weekday);
   }
-  let monthColumn=0;
-  for(let index=0;index<30;index++){
+  const secondWeekEnd=new Date(firstDay);
+  secondWeekEnd.setDate(firstDay.getDate()+13);
+  for(let index=0;index<daysShown;index++){
     const day=new Date(firstDay);
     day.setDate(firstDay.getDate()+index);
-    const position=firstWeekday+index;
-    const column=2+Math.floor(position/7);
+    const column=2+Math.floor(index/7);
     const count=Number(counts[activityDateKey(day)]) || 0;
     const dot=element('span','','home-activity-dot');
-    dot.style.gridRow=1+position%7;
+    dot.style.gridRow=1+index%7;
     dot.style.gridColumn=column;
     dot.dataset.level=count===0?'0':count<3?'1':count<6?'2':'3';
     dot.title=dayFormat.format(day)+' · '+count+(count===1?' file update':' file updates');
     dot.setAttribute('role','img');
     dot.setAttribute('aria-label',dot.title);
     calendar.append(dot);
-    if(index===0 || day.getDate()===1){
+    if(day.getDate()===1 || (index===0 && day.getMonth()===secondWeekEnd.getMonth())){
       const month=element('span',monthFormat.format(day),'home-activity-month');
-      monthColumn=Math.max(column,monthColumn+1);
-      month.style.gridColumn=monthColumn;
+      month.style.gridColumn=column;
       month.setAttribute('aria-hidden','true');
       calendar.append(month);
     }
