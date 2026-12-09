@@ -592,15 +592,14 @@ function renderHome() {
     calendar.replaceChildren();
     calendar.setAttribute('aria-label','File activity for '+weeks+' weeks');
     const counts=readHomeActivity(),today=new Date();
-    const firstDay=new Date(today);
-    const todayWeekday=today.getDay();
-    const daysShown=weeks*7;
-    const todayIndex=(weeks-1)*7+todayWeekday;
-    firstDay.setDate(today.getDate()-todayIndex);
+    const monthEnd=new Date(today.getFullYear(),today.getMonth()+1,0);
+    const daysShown=(weeks-1)*7+monthEnd.getDay()+1;
+    const firstDay=new Date(monthEnd);
+    firstDay.setDate(monthEnd.getDate()-daysShown+1);
     calendar.style.setProperty('--activity-weeks',weeks);
     const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
     const dayFormat=new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'});
-    for (const [label,row] of [['Mon',2],['Wed',4],['Fri',6]]) {
+    for (const [label,row] of [['Mon',3],['Wed',5],['Fri',7]]) {
       const weekday=element('span',label,'home-activity-weekday');
       weekday.style.gridRow=row;
       weekday.setAttribute('aria-hidden','true');
@@ -614,14 +613,15 @@ function renderHome() {
       day.setDate(firstDay.getDate()+index);
       const column=2+Math.floor(index/7);
       const count=Number(counts[activityDateKey(day)]) || 0;
-      const label=index>todayIndex ? dayFormat.format(day)+' · Upcoming' :
+      const upcoming=day>today;
+      const label=upcoming ? dayFormat.format(day)+' · Upcoming' :
         count+' '+(count===1?'file update':'file updates')+' on '+dayFormat.format(day);
       const dot=button('',()=>showActivityTooltip(dot,label),'home-activity-dot');
-      dot.style.gridRow=1+index%7;
+      dot.style.gridRow=2+index%7;
       dot.style.gridColumn=column;
-      dot.dataset.level=index>todayIndex?'future':count===0?'0':count<3?'1':count<6?'2':'3';
+      dot.dataset.level=upcoming?'future':count===0?'0':count<3?'1':count<6?'2':'3';
       dot.setAttribute('aria-label',label);
-      dot.tabIndex=index===todayIndex?0:-1;
+      dot.tabIndex=activityDateKey(day)===activityDateKey(today)?0:-1;
       dot.addEventListener('pointerenter',()=>showActivityTooltip(dot,label));
       dot.addEventListener('pointerleave',()=>{if(document.activeElement!==dot) tooltip.hidePopover();});
       dot.addEventListener('focus',()=>showActivityTooltip(dot,label));
@@ -651,7 +651,17 @@ function renderHome() {
     }
   });
   homeActivityObserver.observe(calendar);
-  activity.querySelector('.home-empty').replaceWith(calendar);
+  const legend=element('div','','home-activity-legend');
+  legend.setAttribute('aria-label','Activity intensity from less to more');
+  legend.append(element('span','Less'));
+  for(let level=0;level<4;level++){
+    const swatch=element('span','','home-activity-dot');
+    swatch.dataset.level=level;
+    swatch.setAttribute('aria-hidden','true');
+    legend.append(swatch);
+  }
+  legend.append(element('span','More'));
+  activity.querySelector('.home-empty').replaceWith(calendar,legend);
   const openNotifications=()=>$('notifications-toggle').click();
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
