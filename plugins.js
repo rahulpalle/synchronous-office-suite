@@ -133,15 +133,20 @@ let pluginSort = 'By category';
 const pluginPageSize = 96;
 let pluginPageLimit = pluginPageSize;
 let pluginResultsKey = '';
+const pluginCategoryIcons = {
+  Productivity:'doc', Communication:'chat', Meetings:'video', Scheduling:'calendar',
+  Files:'folder', Design:'drawing', Projects:'project', Forms:'form', Commerce:'space',
+  Development:'link', Automation:'plug', Analytics:'chart', Publishing:'note',
+  Business:'people', Learning:'slide'
+};
 
 function pluginIcon(app) {
   const icon = element('span', '', 'plugin-icon');
   icon.setAttribute('aria-hidden', 'true');
-  const source = workspaceAppIcons[app.domain];
-  if (!source || directoryPluginUrls.has(app.url)) {
-    icon.classList.add('plugin-initials');
-    icon.textContent = (app.name.match(/[\p{L}\p{N}]+/gu) || [])
-      .slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  const source = directoryPluginUrls.has(app.url) ? workspaceDirectoryIcons[app.name] : workspaceAppIcons[app.domain];
+  const showCategoryIcon = () => icon.replaceChildren(outlineIcon(pluginCategoryIcons[app.group] || 'plug'));
+  if (!source) {
+    showCategoryIcon();
     return icon;
   }
   const image = element('img');
@@ -149,6 +154,7 @@ function pluginIcon(app) {
   image.loading = 'lazy';
   image.decoding = 'async';
   image.width = image.height = 36;
+  image.addEventListener('error', showCategoryIcon, {once:true});
   image.src = source;
   icon.append(image);
   return icon;

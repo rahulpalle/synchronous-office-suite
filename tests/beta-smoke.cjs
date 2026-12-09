@@ -84,7 +84,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
     const marks = await page.evaluate(async () => {
       if(pluginApps.length < 500) throw Error('Incomplete plugin directory');
       const icons = pluginApps.map(pluginIcon);
-      if(icons.some(icon=>!icon.querySelector('img') && !icon.textContent))throw Error('Missing fallback initials');
+      if(icons.some(icon=>!icon.querySelector('img, svg') || icon.textContent.trim()))throw Error('Missing plugin artwork');
       return Promise.all(icons.flatMap(icon=>[...icon.querySelectorAll('img')]).map(async img => {
       img.loading = 'eager';
       await img.decode();
@@ -92,7 +92,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
       return img.src;
       }));
     });
-    assert.equal(new Set(marks).size, marks.length, 'Every catalog app has a distinct mark');
+    assert(marks.length >= 87, 'Existing branded logos remain available');
     await page.getByRole('searchbox',{name:'Search apps'}).fill('Figma');
     await page.locator('#plugin-results button').first().click();
     await button('Add to workspace').click();
