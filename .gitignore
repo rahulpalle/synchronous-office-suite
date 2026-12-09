@@ -1,5 +1,6 @@
 office/runtime/
 node_modules/
+.vercel/
 .synchronous-data/
 deploy/.env
 supabase/.temp/

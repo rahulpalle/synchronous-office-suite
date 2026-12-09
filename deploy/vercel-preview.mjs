@@ -6,7 +6,7 @@ import {build} from 'esbuild';
 import {createHash} from 'node:crypto';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const directory=await mkdtemp(join(tmpdir(),'synchronous-preview-'));
+const directory=process.argv.includes('--vercel-build') ? root : await mkdtemp(join(tmpdir(),'synchronous-preview-'));
 const output=join(directory,'.vercel','output');
 const files=join(output,'static');
 await mkdir(files,{recursive:true});
