@@ -29,7 +29,9 @@ The proxy obtains public certificates and forwards editor WebSockets. The worksp
 
 The production `synchronousoffice` project serves the full browser editors. Messages and shared whiteboards use its Node function at `/api/collab` and the private `synchronousoffice-messages` Blob store. The store is linked to the project's Production environment. Keep the generated `BLOB_READ_WRITE_TOKEN` server-side. Deploying a new version to this same project preserves accounts, conversations, attachments and boards.
 
-After installing npm dependencies and the Office runtime, run `node deploy/vercel-preview.mjs`. The printed directory contains the Vercel Build Output with the static client and bundled function. Link that directory to the existing `synchronousoffice` project and run `vercel deploy --prebuilt --prod` there.
+Pushing to `main` on `rahulpalle/synchronous-office-suite` triggers a production build in the connected `synchronousoffice` Vercel project. The build verifies the Office runtime and packages the browser editors, collaboration API and scheduled refresh function. A successful deployment serves [the public workspace](https://synchronousoffice.vercel.app/).
+
+For a manual deployment, install the npm dependencies and Office runtime, then run `node deploy/vercel-preview.mjs`. In the printed directory, run `vercel deploy --prebuilt --prod --project synchronousoffice`.
 
 New restricted file links use the dedicated **Synchronous Office Workspace** Supabase project. Apply the migration under `supabase/migrations`, set `SYNCHRONOUS_FILES_SUPABASE_URL` and the server-only `SYNCHRONOUS_FILES_SUPABASE_SECRET` in Vercel Production, then redeploy. File accounts use the sign-in form in **Share**. A new file link uses a version 7 UUID and a separate, HTTP-only session cookie. Older version 4 links continue to authenticate with their original store. The database function is executable only by the server role.
 
