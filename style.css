@@ -1041,9 +1041,9 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-model-donut{width:100%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;background:var(--line)}
 .activity-model-donut>div{display:grid;place-content:center;text-align:center;width:72%;aspect-ratio:1;border-radius:50%;background:var(--chrome)}
 .activity-model-legend{min-width:0;display:grid;gap:6px;list-style:none;padding:0;margin:0;font-size:12px}
-.activity-model-legend li{display:grid;grid-template-columns:minmax(0,1fr) auto auto 7px;align-items:center;column-gap:6px;min-height:16px}
-.activity-model-legend li>span:first-child{overflow-wrap:anywhere}
-.activity-model-mark{grid-column:4;width:7px;height:7px;border-radius:50%}
+.activity-model-legend li{display:grid;grid-template-columns:7px minmax(0,1fr) auto auto;align-items:center;column-gap:6px;min-height:16px}
+.activity-model-legend li>span:nth-child(2){overflow-wrap:anywhere}
+.activity-model-mark{width:7px;height:7px;border-radius:50%}
 @container(max-width:580px){.activity-analytics-charts{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){.activity-metrics{grid-template-columns:1fr}}
 

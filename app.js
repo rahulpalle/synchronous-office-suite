@@ -760,10 +760,9 @@ function drawActivityModels(target,rows) {
     const row=element('li');
     const bullet=element('span','','activity-model-mark');
     bullet.style.backgroundColor=shade;
-    row.append(element('span',name));
-    if(rows) row.append(element('strong',count.toLocaleString()),element('small',percent.format(share)));
     bullet.setAttribute('aria-hidden','true');
-    row.append(bullet);
+    row.append(bullet,element('span',name));
+    if(rows) row.append(element('strong',count.toLocaleString()),element('small',percent.format(share)));
     legend.append(row);
   }
   const donut=element('div','','activity-model-donut');
@@ -778,12 +777,10 @@ async function loadActivityModelUsage(target) {
   const chart=element('div','','activity-model-chart');
   const status=element('p','Loading model usage…','activity-analytics-status');
   status.setAttribute('role','status');
-  target.append(chart,status);
+  target.append(chart);
   drawActivityModels(chart);
-  if(!workspaceHasServer){
-    status.textContent='Model usage requires a Scout model server.';
-    return;
-  }
+  if(!workspaceHasServer) return;
+  target.append(status);
   try {
     const response=await fetch('/api/assistant/usage?days=30',{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(response.status===401 || response.status===403){
