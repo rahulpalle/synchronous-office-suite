@@ -471,11 +471,12 @@ function renderHome() {
   }
   const date = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
   const eventDate = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
-  const fileRows = items => items.slice(0, 4).map(file => ({
+  const homePreviewLimit = 3;
+  const fileRows = items => items.slice(0, homePreviewLimit).map(file => ({
     title:file.name, icon:types[file.type]?.[0], detail:file.updated ? date.format(file.updated) : '',
     open:() => openWorkspaceFile(file)
   }));
-  const recordRows = items => items.slice(0, 4).map(record => ({
+  const recordRows = items => items.slice(0, homePreviewLimit).map(record => ({
     title:record.title, icon:record.type==='meeting'?'video':record.type==='event'?'calendar':'draft',
     detail:record.when && Number.isFinite(calendarDate(record.when).getTime()) ? eventDate.format(calendarDate(record.when)) : '',
     open:() => editRecord(record)
@@ -496,7 +497,7 @@ function renderHome() {
       return panel;
     }
     const list = element('ul');
-    for (const {title, icon:rowIcon, detail, open} of rows) {
+    for (const {title, icon:rowIcon, detail, open} of rows.slice(0, homePreviewLimit)) {
       const row = element('li');
       const item = button('', open, 'home-item');
       item.append(appIcon(rowIcon || icon));
@@ -513,7 +514,7 @@ function renderHome() {
   let messageDrafts = [];
   try {
     const saved = JSON.parse(workspaceStorage.getItem(messageDraftsKey) || '[]');
-    if (Array.isArray(saved)) messageDrafts = saved.slice(0, 4).map(draft => ({
+    if (Array.isArray(saved)) messageDrafts = saved.slice(0, homePreviewLimit).map(draft => ({
       title:draft.email, detail:'Draft', open:() => navigate('Messages')
     }));
   } catch {}
@@ -535,12 +536,13 @@ function renderHome() {
   const plugins = card('Plugins', 'plug', 'Plugins', []);
   const installed = pluginApps.filter(app => addedPlugins.has(app.name));
   const featured = ['Google Drive', 'Notion', 'GitHub', 'Slack', 'Figma',
-    'Gmail', 'Google Calendar', 'Zoom', 'Dropbox', 'Canva'];
+    'Gmail', 'Google Calendar', 'Zoom', 'Dropbox', 'Canva',
+    'Microsoft Teams', 'Microsoft OneDrive', 'Microsoft Outlook', 'Airtable', 'Miro'];
   const suggested = featured
     .filter(name => !addedPlugins.has(name))
     .map(name => pluginApps.find(app => app.name === name))
     .filter(Boolean);
-  const shownPlugins = [...installed, ...suggested].slice(0, 10);
+  const shownPlugins = [...installed, ...suggested].slice(0, 15);
   const pluginRow = element('div', '', 'home-plugin-row');
   for (const app of shownPlugins) {
     const shortcut = button('', () => {
