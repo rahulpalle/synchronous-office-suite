@@ -424,15 +424,11 @@ function initializeWorkspaceSettings(){
   $('settings-storage-refresh').onclick=()=>{renderSettingsMetrics();loadSettingsStorage();};
   $('settings-close').append(outlineIcon('close'));
   $('settings-timezone').textContent=Intl.DateTimeFormat().resolvedOptions().timeZone || 'Device default';
-  const updateWorkspaceName=()=>{
-    for(const label of document.querySelectorAll('.workspace-name'))label.textContent=workspaceTitle();
-  };
-  updateWorkspaceName();
   $('settings-workspace-form').onsubmit=event=>{
     event.preventDefault();
     const name=$('settings-workspace-name').value.trim(),status=$('settings-workspace-status');
     if(!name){status.textContent='Enter a workspace name.';return;}
-    try{workspaceStorage.setItem(workspaceTitleKey,name);updateWorkspaceName();status.textContent='Workspace name saved.';}
+    try{workspaceStorage.setItem(workspaceTitleKey,name);status.textContent='Workspace name saved.';}
     catch(error){status.textContent=error.message;}
   };
   $('settings-billing-portal').onclick=()=>{

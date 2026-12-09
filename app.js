@@ -1232,8 +1232,7 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   name.setAttribute('aria-label', 'File name');
   name.setAttribute('form', form.id);
   const path = $('file-path');
-  path.replaceChildren(back, element('span',workspaceTitle(),'path-root workspace-name'), element('span','/','path-root'),
-    element('span',types[file.type][1]), element('span','/'), name);
+  path.replaceChildren(back, element('span',types[file.type][1]), element('span','/'), name);
   const sharedSession=sharedEditingSessions.get(file.id);
   if(sharedSession)showSharedBadge(file,sharedSession);
   path.hidden = false;
