@@ -563,46 +563,64 @@ function renderHome() {
     card('Chats', 'scout', 'Chats', byType('Chat')),
     card('Reviews', 'review', null, [], 'Review requests aren’t available yet.'));
   const activity=card('Activity','activity','Recent',[]);
-  const calendar=element('div','','home-activity-grid');
-  calendar.setAttribute('role','group');
-  calendar.setAttribute('aria-label','File activity for the current week and previous '+(homeActivityWeeks-1)+' weeks');
+  const controls=element('div','','home-activity-controls');
+  const monthLabel=element('span','','home-activity-month');
+  const previous=button('‹',()=>showMonth(-1),'home-activity-nav');
+  const next=button('›',()=>showMonth(1),'home-activity-nav');
+  previous.setAttribute('aria-label','Previous month');
+  next.setAttribute('aria-label','Next month');
+  controls.append(previous,monthLabel,next);
+  activity.querySelector('h2').append(controls);
+  activity.classList.add('home-activity-panel');
+  const heatmap=element('div','','home-activity-grid');
+  heatmap.setAttribute('role','group');
+  const detail=element('div','','home-activity-detail');
+  detail.setAttribute('role','status');
+  activity.querySelector('.home-empty').replaceWith(heatmap,detail);
   const counts=readHomeActivity(),today=new Date();
-  const firstDay=new Date(today);
-  const todayWeekday=today.getDay();
-  const daysShown=(homeActivityWeeks-1)*7+todayWeekday+1;
-  firstDay.setDate(today.getDate()-daysShown+1);
-  calendar.style.setProperty('--activity-weeks',homeActivityWeeks);
-  const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
-  const dayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
-  for (const [index,label] of ['Su','M','T','W','Th','F','Sa'].entries()) {
-    const weekday=element('span',label,'home-activity-weekday');
-    weekday.style.gridRow=index+1;
-    weekday.setAttribute('aria-hidden','true');
-    calendar.append(weekday);
-  }
-  const secondWeekEnd=new Date(firstDay);
-  secondWeekEnd.setDate(firstDay.getDate()+13);
-  for(let index=0;index<daysShown;index++){
-    const day=new Date(firstDay);
-    day.setDate(firstDay.getDate()+index);
-    const column=2+Math.floor(index/7);
-    const count=Number(counts[activityDateKey(day)]) || 0;
-    const dot=element('span','','home-activity-dot');
-    dot.style.gridRow=1+index%7;
-    dot.style.gridColumn=column;
-    dot.dataset.level=count===0?'0':count<3?'1':count<6?'2':'3';
-    dot.title=dayFormat.format(day)+' · '+count+(count===1?' file update':' file updates');
-    dot.setAttribute('role','img');
-    dot.setAttribute('aria-label',dot.title);
-    calendar.append(dot);
-    if(day.getDate()===1 || (index===0 && day.getMonth()===secondWeekEnd.getMonth())){
-      const month=element('span',monthFormat.format(day),'home-activity-month');
-      month.style.gridColumn=column;
-      month.setAttribute('aria-hidden','true');
-      calendar.append(month);
+  const month=new Date(today.getFullYear(),today.getMonth(),1);
+  const earliest=new Date(today);
+  earliest.setDate(today.getDate()-(homeActivityWeeks*7-1));
+  earliest.setDate(1);
+  const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short',year:'numeric'});
+  const dayFormat=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'});
+  function showMonth(offset) {
+    month.setMonth(month.getMonth()+offset);
+    monthLabel.textContent=monthFormat.format(month);
+    heatmap.setAttribute('aria-label','File activity for '+monthLabel.textContent);
+    previous.disabled=month<=earliest;
+    next.disabled=month.getFullYear()===today.getFullYear() && month.getMonth()===today.getMonth();
+    heatmap.replaceChildren();
+    detail.textContent='';
+    for (const [row,label] of ['Su','M','T','W','Th','F','Sa'].entries()) {
+      const weekday=element('span',label,'home-activity-weekday');
+      weekday.style.gridRow=row+1;
+      weekday.setAttribute('aria-hidden','true');
+      heatmap.append(weekday);
+    }
+    const daysInMonth=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+    heatmap.style.setProperty('--activity-weeks',Math.ceil((month.getDay()+daysInMonth)/7));
+    for(let number=1;number<=daysInMonth;number++){
+      const day=new Date(month.getFullYear(),month.getMonth(),number);
+      const key=activityDateKey(day);
+      const count=Number(counts[key]) || 0;
+      const label=dayFormat.format(day)+' · '+count+(count===1?' file update':' file updates');
+      const tile=day>today
+        ? element('span','','home-activity-future')
+        : button('',()=>{detail.textContent=label;},'home-activity-dot');
+      const position=month.getDay()+number-1;
+      tile.style.gridRow=1+position%7;
+      tile.style.gridColumn=2+Math.floor(position/7);
+      if(day<=today){
+        tile.dataset.level=count===0?'0':count<3?'1':count<6?'2':'3';
+        tile.title=label;
+        tile.setAttribute('aria-label',label);
+        if(key===activityDateKey(today)) tile.setAttribute('aria-current','date');
+      }
+      heatmap.append(tile);
     }
   }
-  activity.querySelector('.home-empty').replaceWith(calendar);
+  showMonth(0);
   const openNotifications=()=>$('notifications-toggle').click();
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
