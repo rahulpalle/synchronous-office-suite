@@ -511,10 +511,9 @@ function renderHome() {
     plugins.querySelector('.home-empty').replaceWith(row);
   } else plugins.querySelector('.home-empty').textContent = 'No plugins added.';
   const tools = element('div', '', 'home-dashboard');
-  tools.append(plugins, card('Projects', 'project', 'Project', byType('Project')),
+  tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
-    card('Chats', 'scout', 'Chats', byType('Chat')), card('Activity', 'recent', 'Recent',
-    fileRows(available).map(row => ({...row, title:'Updated '+row.title})), 'No recent updates.'));
+    card('Chats', 'scout', 'Chats', byType('Chat')), plugins);
   home.replaceChildren(launcher, communications, libraryCards, tools);
 }
 
