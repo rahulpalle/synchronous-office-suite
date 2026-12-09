@@ -1020,6 +1020,8 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-analytics{display:grid;gap:16px}
 .activity-metrics,.activity-analytics-charts{display:grid;gap:16px}
 .activity-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+.activity-metrics h2{display:flex;align-items:center;gap:7px}
+.activity-metrics h2 .outline-icon{width:17px;height:17px;flex:none;color:var(--muted)}
 .activity-analytics-charts{grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start}
 .activity-tasks-panel{grid-column:1/-1}
 @container(min-width:900px){

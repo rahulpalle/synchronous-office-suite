@@ -132,6 +132,9 @@ const iconPaths = {
   originalSize:'M3 3h18v18H3zM7 14l7-7m-5 0h5v5',
   refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
   chart:'M3 3v18h18M7 16v-5m5 5V6m5 10V9',
+  sessionWindow:'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm-1 4h18m-14 5h4m-4 2h7',
+  activityFlame:'M12 3c1 4-2 5-2 8-1-1-2-2-2-4-2 3-3 5-3 7a7 7 0 0 0 14 0c0-4-2-7-7-11zm0 18c-2-1-3-2-3-4 0-1 1-3 3-4 2 2 3 3 3 4 0 2-1 3-3 4',
+  activityHourglass:'M5 3h14M5 21h14M7 3v3c0 2 2 4 5 6-3 2-5 4-5 6v3m10-18v3c0 2-2 4-5 6 3 2 5 4 5 6v3m-7-3 2-2 2 2',
   wrapText:'M3 6h18M3 11h13a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 16h4',
   mergeCells:'M3 4h18v16H3zM12 4v3m0 10v3m-8-8h5m-2-2 2 2-2 2m13-2h-5m2-2-2 2 2 2',
   textColor:'M5 16 11 3h2l6 13M8 12h8M3 21h18',
@@ -624,13 +627,15 @@ function renderActivityAnalytics(heatmap) {
   }
   const sessionValue=element('strong','','activity-metric-value');
   const peakValue=element('strong','','activity-metric-value');
-  for(const [label,value,detail] of [
-    ['Sessions',sessionValue,'Last 30 days · 30-minute inactivity cutoff'],
-    ['Current streak',element('strong',streak+' '+(streak===1?'day':'days'),'activity-metric-value'),'Consecutive days with commits'],
-    ['Peak hour',peakValue,'Most active time today']
+  for(const [label,icon,value,detail] of [
+    ['Sessions','sessionWindow',sessionValue,'Last 30 days · 30-minute inactivity cutoff'],
+    ['Streak','activityFlame',element('strong',streak+' '+(streak===1?'day':'days'),'activity-metric-value'),'Consecutive days with commits'],
+    ['Peak','activityHourglass',peakValue,'Most active time today']
   ]){
     const card=element('section','','activity-page-panel');
-    card.append(element('h2',label),value,element('small',detail));
+    const heading=element('h2');
+    heading.append(outlineIcon(icon),element('span',label));
+    card.append(heading,value,element('small',detail));
     stats.append(card);
   }
 
