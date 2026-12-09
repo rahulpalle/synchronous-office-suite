@@ -211,7 +211,6 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.home-item-bullet{flex:none;color:var(--muted)}
 .home-activity-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;padding:3px 4px 7px;max-width:260px}
 .home-activity-dot{display:block;aspect-ratio:1;border-radius:3px;background:#303030}
 .home-activity-dot[data-level="1"]{background:#606060}

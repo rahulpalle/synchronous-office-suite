@@ -472,11 +472,12 @@ function renderHome() {
   const date = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
   const eventDate = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
   const fileRows = items => items.slice(0, 4).map(file => ({
-    title:file.name, detail:file.updated ? date.format(file.updated) : '',
+    title:file.name, icon:types[file.type]?.[0], detail:file.updated ? date.format(file.updated) : '',
     open:() => openWorkspaceFile(file)
   }));
   const recordRows = items => items.slice(0, 4).map(record => ({
-    title:record.title, detail:record.when && Number.isFinite(calendarDate(record.when).getTime()) ? eventDate.format(calendarDate(record.when)) : '',
+    title:record.title, icon:record.type==='meeting'?'video':record.type==='event'?'calendar':'draft',
+    detail:record.when && Number.isFinite(calendarDate(record.when).getTime()) ? eventDate.format(calendarDate(record.when)) : '',
     open:() => editRecord(record)
   }));
   function card(title, icon, destination, rows, empty = 'Nothing here yet.') {
@@ -494,12 +495,10 @@ function renderHome() {
       return panel;
     }
     const list = element('ul');
-    for (const {title, detail, open} of rows) {
+    for (const {title, icon:rowIcon, detail, open} of rows) {
       const row = element('li');
       const item = button('', open, 'home-item');
-      const bullet = element('span', '•', 'home-item-bullet');
-      bullet.setAttribute('aria-hidden', 'true');
-      item.append(bullet);
+      item.append(appIcon(rowIcon || icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
       row.append(item);
