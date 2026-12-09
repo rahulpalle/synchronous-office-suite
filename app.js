@@ -499,9 +499,13 @@ function renderHome() {
   );
   const plugins = card('Plugins', 'plug', 'Plugins', []);
   const installed = pluginApps.filter(app => addedPlugins.has(app.name));
-  const featured = ['Google Drive', 'Notion', 'GitHub', 'Slack', 'Figma'];
-  const shownPlugins = installed.length ? installed.slice(0, 5) :
-    featured.map(name => pluginApps.find(app => app.name === name)).filter(Boolean);
+  const featured = ['Google Drive', 'Notion', 'GitHub', 'Slack', 'Figma',
+    'Gmail', 'Google Calendar', 'Zoom', 'Dropbox', 'Canva'];
+  const suggested = featured
+    .filter(name => !addedPlugins.has(name))
+    .map(name => pluginApps.find(app => app.name === name))
+    .filter(Boolean);
+  const shownPlugins = [...installed, ...suggested].slice(0, 10);
   const pluginRow = element('div', '', 'home-plugin-row');
   for (const app of shownPlugins) {
     const shortcut = button('', () => {
