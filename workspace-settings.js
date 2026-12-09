@@ -567,6 +567,47 @@ function initializeWorkspaceSettings(){
   };
   $('settings').onclick=()=>openWorkspaceSettings();
   const accountPanel=$('sidebar-account'),profileTrigger=$('sidebar-profile');
+  function settingsOption(label,section){
+    return button(label,()=>{
+      closeProfilePanel();
+      openWorkspaceSettings(section);
+    },'sidebar-account-option');
+  }
+  function supportLink(){
+    const help=element('a','Help and support','sidebar-account-option');
+    help.href='https://github.com/rahulpalle/synchronous-office-suite#readme';
+    help.target='_blank';
+    help.rel='noopener noreferrer';
+    return help;
+  }
+  function showSignedInProfile(user){
+    const now=new Date();
+    const day=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000;
+    const key='synchronous.profile-streak.'+user;
+    let streak=1;
+    try{
+      const previous=JSON.parse(workspaceStorage.getItem(key));
+      if(previous?.day===day)streak=previous.streak;
+      if(previous?.day===day-1)streak=previous.streak+1;
+      workspaceStorage.setItem(key,JSON.stringify({day,streak}));
+    }catch{
+      // The menu remains available when browser storage is restricted.
+    }
+    const name=workspaceStorage.getItem(displayNameKey) || user;
+    const heading=element('strong',name,'sidebar-account-name');
+    const profile=settingsOption('Profile','account');
+    profile.append(element('small',streak+'d streak'));
+    const usage=settingsOption('Usage','usage');
+    usage.append(element('small','Remaining unavailable'));
+    accountPanel.replaceChildren(heading,element('hr','','sidebar-account-divider'),
+      profile,usage,settingsOption('Storage','storage'),element('hr','','sidebar-account-divider'),
+      settingsOption('Settings','general'),supportLink());
+    accountPanel.hidden=false;
+    profileTrigger.setAttribute('aria-expanded','true');
+    profileTrigger.setAttribute('aria-label','Account menu');
+    $('sidebar-profile-name').textContent=name;
+    $('sidebar-profile-plan').textContent='Signed in';
+  }
   function closeProfilePanel(){
     accountPanel.hidden=true;
     accountPanel.replaceChildren();
@@ -584,29 +625,27 @@ function initializeWorkspaceSettings(){
       closeProfilePanel();
       return;
     }
-    if(window.betaAccount){
-      openWorkspaceSettings('account');
-      return;
-    }
     const trigger=$('sidebar-profile');
+    let user=window.betaAccount?.email;
     trigger.disabled=true;
     try{
-      if(workspaceStaticPreview && (await fileAccountRequest(null,'session')).user){
-        openWorkspaceSettings('account');
-        return;
-      }
+      if(!user && workspaceStaticPreview)user=(await fileAccountRequest(null,'session')).user;
     }catch{
       // Keep the sign-in form available if the session check fails.
     }finally{
       trigger.disabled=false;
     }
     if(document.body.classList.contains('sidebar-collapsed'))$('sidebar-toggle').click();
+    if(user){
+      showSignedInProfile(user);
+      return;
+    }
     function showAccountForm(mode,title){
       if(!workspaceStaticPreview){
         window.location.assign('https://synchronousoffice.vercel.app/');
         return;
       }
-      collabLogin(accountPanel,closeProfilePanel,title,
+      collabLogin(accountPanel,showSignedInProfile,title,
         (action,query,data)=>fileAccountRequest(null,action,query,data),mode);
       accountPanel.append(button('Back',showOptions,'sidebar-account-option'));
       accountPanel.querySelector('input').focus();
@@ -616,11 +655,7 @@ function initializeWorkspaceSettings(){
         button('Log in',()=>showAccountForm('login','Log in'),'sidebar-account-option'),
         button('Sign up',()=>showAccountForm('signup','Sign up'),'sidebar-account-option'),
         element('hr','','sidebar-account-divider'));
-      const help=element('a','Help and support','sidebar-account-option');
-      help.href='https://github.com/rahulpalle/synchronous-office-suite#readme';
-      help.target='_blank';
-      help.rel='noopener noreferrer';
-      accountPanel.append(help);
+      accountPanel.append(supportLink());
       accountPanel.querySelector('button').focus();
     }
     accountPanel.hidden=false;

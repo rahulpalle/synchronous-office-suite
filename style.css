@@ -61,6 +61,8 @@ h1{font-weight:600;letter-spacing:-.055em}
 .sidebar-account-option{display:flex;align-items:center;width:100%;padding:5px 7px;background:transparent;border:0;border-radius:5px;color:var(--text);font:inherit;font-size:13px;text-align:start;text-decoration:none}
 .sidebar-account-option:hover{background:var(--chrome-hover)}
 .sidebar-account-divider{margin:5px 7px;border:0;border-top:1px solid var(--line)}
+.sidebar-account-name{display:block;padding:5px 7px;overflow-wrap:anywhere;font-size:13px}
+.sidebar-account-option small{margin-inline-start:auto;padding-inline-start:5px;text-align:end;color:var(--muted)}
 .sidebar-profile{display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:6px 8px;border:0;border-radius:7px;background:transparent;text-align:start}
 .sidebar-profile:hover{background:var(--chrome-hover)}
 .sidebar-profile-avatar{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:#303030;color:#d2d2d2;font-size:11px;font-weight:650}
