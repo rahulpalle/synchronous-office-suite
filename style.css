@@ -1039,3 +1039,9 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-model-mark{width:7px;height:7px;border-radius:50%}
 @media(max-width:800px){.activity-analytics-charts{grid-template-columns:1fr}}
 @media(max-width:520px){.activity-metrics{grid-template-columns:1fr}}
+
+.activity-task-list{display:grid;gap:9px;list-style:none;padding:0;margin:14px 0 0}
+.activity-task-list li{display:grid;grid-template-columns:66px minmax(0,1fr) 76px;align-items:center;gap:10px;font-size:12px}
+.activity-task-time{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.activity-task-track{height:8px;background:var(--line);border-radius:3px;overflow:hidden}
+.activity-task-track span{display:block;height:100%;border-radius:3px;background:#a1a1a1}

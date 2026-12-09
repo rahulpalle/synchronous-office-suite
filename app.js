@@ -429,6 +429,14 @@ function readHomeActivity() {
 const activityTimingKey='synchronous.activeTime';
 const activitySampleMs=5000;
 const activityIdleMs=60000;
+const activityApps=new Map([
+  ['Docs','Docs'],['Sheets','Sheets'],['Slides','Slides'],['Charts','Charts'],
+  ['Notes','Notes'],['Forms','Forms'],['Drawings','Drawings'],['Chats','Chats'],['Scout','Scout'],
+  ['Email','Mail'],['Drafts','Drafts'],['Messages','Messages'],['Calendar','Calendar'],
+  ['Scheduled','Scheduled'],['Meetings','Meetings'],['Project','Projects'],['Folders','Folders'],['Space','Spaces'],
+  ['Plugins','Plugins']
+]);
+let activeActivityApp='Other';
 let activityLastInput=Date.now();
 let activityLastSample=activityLastInput;
 let activityWasForeground=!document.hidden && document.hasFocus();
@@ -453,7 +461,10 @@ function sampleActivityTime() {
     const remainingHour=3600000-time.getMinutes()*60000-time.getSeconds()*1000-time.getMilliseconds();
     const stop=Math.min(end,cursor+remainingHour);
     const day=days[date] || {hours:Array(24).fill(0),sessions:0};
-    day.hours[time.getHours()]+=stop-cursor;
+    const elapsed=stop-cursor;
+    day.hours[time.getHours()]+=elapsed;
+    day.apps ||= {};
+    day.apps[activeActivityApp]=(day.apps[activeActivityApp] || 0)+elapsed;
     if(cursor===start && (!timing.lastActive || start-timing.lastActive>=30*60000)) day.sessions++;
     days[date]=day;
     cursor=stop;
@@ -469,9 +480,17 @@ function sampleActivityTime() {
   } catch {}
 }
 
+function switchActivityApp(app) {
+  if(app===activeActivityApp) return;
+  sampleActivityTime();
+  activeActivityApp=app;
+}
+
 function listenForActivityInput(target) {
   for(const type of ['pointerdown','pointermove','keydown','wheel','input']){
-    target.addEventListener(type,()=>{
+    target.addEventListener(type,event=>{
+      const app=event.target?.closest?.('#assistant-panel') ? 'Scout' : activityApps.get(activeSidebarPage()) || 'Other';
+      switchActivityApp(app);
       const now=Date.now();
       if(!activityWasForeground || now-activityLastInput>=activityIdleMs) sampleActivityTime();
       activityLastInput=now;
@@ -645,6 +664,21 @@ function renderActivityAnalytics() {
     }
     return [bar,fill];
   });
+  const tasks=element('section','','activity-page-panel');
+  tasks.append(element('h2','Tasks'),element('small','Active time by app · today'));
+  const taskList=element('ul','','activity-task-list');
+  const taskRows=[...new Set(activityApps.values()),'Other'].map(app=>{
+    const row=element('li');
+    const track=element('span','','activity-task-track');
+    track.setAttribute('aria-hidden','true');
+    const fill=element('span');
+    track.append(fill);
+    const time=element('span','','activity-task-time');
+    row.append(element('span',app),track,time);
+    taskList.append(row);
+    return {app,fill,time};
+  });
+  tasks.append(taskList);
   updateActivityTime=()=>{
     const now=new Date(),start=new Date(now);
     start.setDate(now.getDate()-29);
@@ -659,7 +693,17 @@ function renderActivityAnalytics() {
     }
     sessionValue.textContent=sessions.toLocaleString();
     peakValue.textContent=max ? hourLabel(hours.indexOf(max)) : '—';
-    total.textContent=duration(hours.reduce((sum,ms)=>sum+ms,0));
+    const totalMs=hours.reduce((sum,ms)=>sum+ms,0);
+    total.textContent=duration(totalMs);
+    const apps=days[today]?.apps || {};
+    const knownTime=taskRows.reduce((sum,{app})=>app==='Other'?sum:sum+(apps[app] || 0),0);
+    const taskValues=taskRows.map(({app})=>app==='Other'?Math.max(0,totalMs-knownTime):apps[app] || 0);
+    const taskMax=Math.max(1,...taskValues);
+    taskRows.forEach(({fill,time},index)=>{
+      const value=taskValues[index];
+      fill.style.width=(value/taskMax*100)+'%';
+      time.textContent=duration(value);
+    });
     bars.forEach(([bar,fill],hour)=>{
       const value=hours[hour];
       const label=hourLabel(hour)+': '+duration(value);
@@ -678,7 +722,7 @@ function renderActivityAnalytics() {
   models.append(breakdown);
   void loadActivityModelUsage(breakdown);
   charts.append(hourly,models);
-  analytics.append(stats,charts);
+  analytics.append(stats,charts,tasks);
   return analytics;
 }
 
@@ -916,6 +960,7 @@ function activeSidebarPage() {
 }
 function syncSidebarSelection() {
   const current=activeSidebarPage();
+  switchActivityApp(activityApps.get(current) || 'Other');
   for(const link of $('nav').querySelectorAll('[data-view]')) {
     const selected=link.title===current;
     link.classList.toggle('active',selected);
