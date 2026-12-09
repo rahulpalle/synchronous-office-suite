@@ -635,7 +635,8 @@ function renderActivityAnalytics(heatmap) {
     const card=element('section','','activity-page-panel');
     const heading=element('h2');
     heading.append(outlineIcon(icon),element('span',label));
-    card.append(heading,value,element('small',detail));
+    heading.title=detail;
+    card.append(heading,value);
     stats.append(card);
   }
 
@@ -739,7 +740,7 @@ function renderActivityAnalytics(heatmap) {
   updateActivityTime();
   timePanel.append(element('h2','Time'),total,element('small','Active this week · local time'),plot);
 
-  const models=element('section','','activity-page-panel');
+  const models=element('section','','activity-page-panel activity-model-panel');
   models.append(element('h2','Models'),element('small','Share of completed requests · last 30 days'));
   const breakdown=element('div','','activity-model-breakdown');
   models.append(breakdown);
