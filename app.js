@@ -453,7 +453,7 @@ function renderHome() {
     const panel = element('section', '', 'home-panel');
     const heading = element('h2');
     const link = button('', () => navigate(destination), 'home-panel-link');
-    link.append(appIcon(icon), element('span', title), element('span', '›', 'home-panel-arrow'));
+    link.append(outlineIcon(icon), element('span', title), element('span', '›', 'home-panel-arrow'));
     heading.append(link);
     panel.append(heading);
     if (!rows.length) {
@@ -464,7 +464,7 @@ function renderHome() {
     for (const {title, icon, detail, open} of rows) {
       const row = element('li');
       const item = button('', open, 'home-item');
-      if (icon) item.append(appIcon(icon));
+      if (icon) item.append(outlineIcon(icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
       row.append(item);
@@ -498,18 +498,23 @@ function renderHome() {
     card('Scheduled', 'calendar', 'Scheduled', recordRows(upcoming), 'Nothing scheduled.'),
   );
   const plugins = card('Plugins', 'plug', 'Plugins', []);
-  const installed = pluginApps.filter(app => addedPlugins.has(app.name)).slice(0, 5);
-  if (installed.length) {
-    const row = element('div', '', 'home-plugin-row');
-    for (const app of installed) {
-      const shortcut = button('', () => navigate('Plugins'));
-      shortcut.title = app.name;
-      shortcut.setAttribute('aria-label', app.name + ' in Plugins');
-      shortcut.append(pluginIcon(app));
-      row.append(shortcut);
-    }
-    plugins.querySelector('.home-empty').replaceWith(row);
-  } else plugins.querySelector('.home-empty').textContent = 'No plugins added.';
+  const installed = pluginApps.filter(app => addedPlugins.has(app.name));
+  const featured = ['Google Drive', 'Notion', 'GitHub', 'Slack', 'Figma'];
+  const shownPlugins = installed.length ? installed.slice(0, 5) :
+    featured.map(name => pluginApps.find(app => app.name === name)).filter(Boolean);
+  const pluginRow = element('div', '', 'home-plugin-row');
+  for (const app of shownPlugins) {
+    const shortcut = button('', () => {
+      navigate('Plugins');
+      renderPluginDetail(app);
+      $('plugin-detail').showModal();
+    });
+    shortcut.title = app.name;
+    shortcut.setAttribute('aria-label', app.name + ' in Plugins');
+    shortcut.append(pluginIcon(app));
+    pluginRow.append(shortcut);
+  }
+  plugins.querySelector('.home-empty').replaceWith(pluginRow);
   const tools = element('div', '', 'home-dashboard');
   tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
