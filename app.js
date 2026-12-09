@@ -724,10 +724,55 @@ function renderActivityAnalytics() {
   return analytics;
 }
 
+const activityModelLabels=new Map([
+  ['gpt6luna','GPT-6 Luna'],['opus55','Opus 5.5'],
+  ['gpt56sol','GPT-5.6 Sol'],['fable52','Fable 5.2']
+]);
+
+function drawActivityModels(target,rows) {
+  const counts=new Map([...activityModelLabels.values()].map(name=>[name,0]));
+  for(const {model,requests} of rows || []){
+    if(!Number.isFinite(requests) || requests<=0) continue;
+    const id=String(model).toLowerCase().replace(/^.*[/:]/,'').replace(/-\d{4}-?\d{2}-?\d{2}$/,'').replace(/[^a-z0-9]/g,'');
+    const name=activityModelLabels.get(id.replace(/^claude/,'')) ||
+      (id==='gptsol56' ? 'GPT-5.6 Sol' : 'Other models');
+    counts.set(name,(counts.get(name)||0)+requests);
+  }
+  const total=[...counts.values()].reduce((sum,count)=>sum+count,0);
+  const shades=['#efefef','#b6b6b6','#828282','#545454','#363636'];
+  const percent=new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:1});
+  const legend=element('ul','','activity-model-legend');
+  const stops=[];
+  let offset=0,index=0;
+  for(const [name,count] of counts){
+    const shade=shades[index++];
+    const share=total ? count/total : 0;
+    if(share){
+      const end=offset+share*100;
+      stops.push(shade+' '+offset+'% '+end+'%');
+      offset=end;
+    }
+    const row=element('li');
+    const bullet=element('span','','activity-model-mark');
+    bullet.style.backgroundColor=shade;
+    row.append(bullet,element('span',name),element('strong',rows ? count.toLocaleString() : '—'),
+      element('small',rows ? percent.format(share) : '—'));
+    legend.append(row);
+  }
+  const donut=element('div','','activity-model-donut');
+  if(stops.length) donut.style.backgroundImage='conic-gradient('+stops.join(',')+')';
+  const center=element('div');
+  center.append(element('strong',rows ? total.toLocaleString() : '—'),element('small','requests'));
+  donut.append(center);
+  target.replaceChildren(donut,legend);
+}
+
 async function loadActivityModelUsage(target) {
+  const chart=element('div','','activity-model-chart');
   const status=element('p','Loading model usage…','activity-analytics-status');
   status.setAttribute('role','status');
-  target.append(status);
+  target.append(chart,status);
+  drawActivityModels(chart);
   if(!workspaceHasServer){
     status.textContent='Model usage requires a Scout model server.';
     return;
@@ -740,41 +785,10 @@ async function loadActivityModelUsage(target) {
     }
     if(!response.ok) throw Error('Could not load model usage.');
     const {rows,scope}=await response.json();
-    const models=new Map();
-    for(const {model,requests} of rows){
-      if(requests>0) models.set(model,(models.get(model)||0)+requests);
-    }
-    if(!models.size){
-      status.textContent='No Scout model requests recorded in this period.';
-      return;
-    }
-    const sorted=[...models].sort((a,b)=>b[1]-a[1]);
-    const slices=sorted.length>6
-      ? [...sorted.slice(0,5),['Other models',sorted.slice(5).reduce((sum,[,count])=>sum+count,0)]]
-      : sorted;
-    const total=slices.reduce((sum,[,count])=>sum+count,0);
-    const colors=['#7496eb','#61c595','#df946e','#b7a0e8','#66bec9','#828282'];
-    const legend=element('ul','','activity-model-legend');
-    let offset=0;
-    const stops=slices.map(([model,count],index)=>{
-      const color=colors[index], end=offset+count/total*100;
-      const stop=color+' '+offset+'% '+end+'%';
-      offset=end;
-      const item=element('li');
-      const mark=element('span','','activity-model-mark');
-      mark.style.backgroundColor=color;
-      item.append(mark,element('span',model),element('strong',count.toLocaleString()),
-        element('small',new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:1}).format(count/total)));
-      legend.append(item);
-      return stop;
-    });
-    const donut=element('div','','activity-model-donut');
-    donut.style.backgroundImage='conic-gradient('+stops.join(',')+')';
-    const center=element('div');
-    center.append(element('strong',total.toLocaleString()),element('small','requests'));
-    donut.append(center);
-    target.replaceChildren(donut,legend);
-    if(scope==='server-session') target.append(element('small','Requests recorded since the server started.'));
+    drawActivityModels(chart,rows);
+    status.textContent=rows.length && scope==='server-session' ? 'Requests recorded since the server started.' :
+      !rows.length ? 'No Scout model requests recorded in this period.' : '';
+    status.hidden=!status.textContent;
   } catch {
     status.textContent='Could not load model usage.';
   }
