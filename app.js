@@ -413,8 +413,10 @@ function renderHome() {
   const home = $('home-grid');
   const available = files.filter(file => !file.trash).sort((a, b) => b.updated - a.updated);
   const apps = [
-    ...providerViews.map(label => [label, connectors[label]]),
+    ['Email', 'mail'],
     ['Messages', 'message'],
+    ['Meetings', 'video'],
+    ['Calendar', 'calendar'],
     ...sidebarTypes.map(type => [types[type][1], types[type][0]])
   ];
   function appIcon(name) {
@@ -430,10 +432,11 @@ function renderHome() {
   }
   const launcher = element('section', '', 'home-launcher');
   const shortcuts = element('div', '', 'home-shortcuts');
-  launcher.append(element('h2', 'Applications'), shortcuts);
+  launcher.setAttribute('aria-label', 'Application shortcuts');
+  launcher.append(shortcuts);
   for (const [label, icon] of apps) {
     const shortcut = button('', () => navigate(label), 'home-shortcut');
-    shortcut.append(appIcon(icon), element('span', label === 'Project' ? 'Projects' : label));
+    shortcut.append(appIcon(icon), element('span', label === 'Email' ? 'Mail' : label === 'Project' ? 'Projects' : label));
     shortcuts.append(shortcut);
   }
   const date = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
@@ -480,19 +483,19 @@ function renderHome() {
     }));
   } catch {}
   const byType = type => fileRows(available.filter(file => file.type === type));
-  const dashboard = element('div', '', 'home-dashboard');
-  dashboard.append(
-    card('Email', 'mail', 'Email', [], 'Open Email to view your mail.'),
+  const communications = element('div', '', 'home-dashboard');
+  communications.append(
+    card('Mail', 'mail', 'Email', [], 'Open Mail to view your mail.'),
     card('Messages', 'message', 'Messages', messageDrafts, 'Open Messages to view conversations.'),
-    card('Calendar', 'calendar', 'Calendar', recordRows(upcoming.filter(record => record.type === 'event' && calendarDate(record.when).toDateString() === new Date().toDateString())), 'No upcoming events today.'),
     card('Meetings', 'video', 'Meetings', recordRows(upcoming.filter(record => record.type === 'meeting')), 'No upcoming meetings.'),
-    card('Projects', 'project', 'Project', byType('Project')),
-    card('Recent files', 'recent', 'Recent', fileRows(available.filter(file => !isContainer(file)))),
-    card('Drafts', 'draft', 'Drafts', drafts, 'No email drafts.'),
+    card('Calendar', 'calendar', 'Calendar', recordRows(upcoming.filter(record => record.type === 'event' && calendarDate(record.when).toDateString() === new Date().toDateString())), 'No upcoming events today.'),
+  );
+  const libraryCards = element('div', '', 'home-dashboard');
+  libraryCards.append(
+    card('Recents', 'recent', 'Recent', fileRows(available.filter(file => !isContainer(file)))),
     card('Starred', 'star', 'Starred', fileRows(available.filter(file => file.starred))),
-    card('Folders', 'folder', 'Folders', byType('Folder')),
+    card('Drafts', 'draft', 'Drafts', drafts, 'No email drafts.'),
     card('Scheduled', 'calendar', 'Scheduled', recordRows(upcoming), 'Nothing scheduled.'),
-    card('Chats', 'scout', 'Chats', byType('Chat'))
   );
   const plugins = card('Plugins', 'plug', 'Plugins', []);
   const installed = pluginApps.filter(app => addedPlugins.has(app.name)).slice(0, 5);
@@ -507,9 +510,12 @@ function renderHome() {
     }
     plugins.querySelector('.home-empty').replaceWith(row);
   } else plugins.querySelector('.home-empty').textContent = 'No plugins added.';
-  dashboard.append(plugins, card('Activity', 'recent', 'Recent',
+  const tools = element('div', '', 'home-dashboard');
+  tools.append(plugins, card('Projects', 'project', 'Project', byType('Project')),
+    card('Folders', 'folder', 'Folders', byType('Folder')),
+    card('Chats', 'scout', 'Chats', byType('Chat')), card('Activity', 'recent', 'Recent',
     fileRows(available).map(row => ({...row, title:'Updated '+row.title})), 'No recent updates.'));
-  home.replaceChildren(launcher, dashboard);
+  home.replaceChildren(launcher, communications, libraryCards, tools);
 }
 
 function fileMatchesQuery(file, query) {
