@@ -453,7 +453,7 @@ function renderHome() {
     const panel = element('section', '', 'home-panel');
     const heading = element('h2');
     const link = button('', () => navigate(destination), 'home-panel-link');
-    link.append(outlineIcon(icon), element('span', title), element('span', '›', 'home-panel-arrow'));
+    link.append(appIcon(icon), element('span', title), element('span', '›', 'home-panel-arrow'));
     heading.append(link);
     panel.append(heading);
     if (!rows.length) {
@@ -464,7 +464,7 @@ function renderHome() {
     for (const {title, icon, detail, open} of rows) {
       const row = element('li');
       const item = button('', open, 'home-item');
-      if (icon) item.append(outlineIcon(icon));
+      if (icon) item.append(appIcon(icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
       row.append(item);
