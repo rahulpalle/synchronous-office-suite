@@ -611,7 +611,7 @@ function renderActivityHeatmap(target) {
   target.append(calendar);
 }
 
-function renderActivityAnalytics() {
+function renderActivityAnalytics(heatmap) {
   const analytics=element('div','','activity-analytics');
   const stats=element('div','','activity-metrics');
   const counts=readHomeActivity();
@@ -662,7 +662,7 @@ function renderActivityAnalytics() {
     }
     return [bar,fill];
   });
-  const tasks=element('section','','activity-page-panel');
+  const tasks=element('section','','activity-page-panel activity-tasks-panel');
   tasks.append(element('h2','Tasks'),element('small','Active time by app · today'));
   const taskList=element('ul','','activity-task-list');
   const taskRows=[...new Set(activityApps.values()),'Other'].map(app=>{
@@ -719,8 +719,8 @@ function renderActivityAnalytics() {
   const breakdown=element('div','','activity-model-breakdown');
   models.append(breakdown);
   void loadActivityModelUsage(breakdown);
-  charts.append(hourly,models);
-  analytics.append(stats,charts,tasks);
+  charts.append(hourly,models,tasks);
+  analytics.append(stats,heatmap,charts);
   return analytics;
 }
 
@@ -800,7 +800,7 @@ function renderActivityPage(target) {
   heatmap.append(element('h2','Commits'));
   renderActivityHeatmap(heatmap);
 
-  page.append(renderActivityAnalytics(),heatmap);
+  page.append(renderActivityAnalytics(heatmap));
   target.append(page);
 }
 
