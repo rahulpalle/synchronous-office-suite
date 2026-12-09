@@ -566,7 +566,24 @@ function initializeWorkspaceSettings(){
     finally{submit.disabled=false;}
   };
   $('settings').onclick=()=>openWorkspaceSettings();
+  const accountPanel=$('sidebar-account'),profileTrigger=$('sidebar-profile');
+  function closeProfilePanel(){
+    accountPanel.hidden=true;
+    accountPanel.replaceChildren();
+    profileTrigger.setAttribute('aria-expanded','false');
+  }
+  $('sidebar-toggle').addEventListener('click',closeProfilePanel);
+  $('sidebar-footer').addEventListener('keydown',event=>{
+    if(event.key==='Escape' && !accountPanel.hidden){
+      closeProfilePanel();
+      profileTrigger.focus();
+    }
+  });
   $('sidebar-profile').onclick=async()=>{
+    if(!accountPanel.hidden){
+      closeProfilePanel();
+      return;
+    }
     if(window.betaAccount){
       openWorkspaceSettings('account');
       return;
@@ -583,21 +600,17 @@ function initializeWorkspaceSettings(){
     }finally{
       trigger.disabled=false;
     }
-    const accountDialog=element('dialog','','office-file-dialog access-dialog');
-    accountDialog.setAttribute('aria-label','Synchronous account');
-    const area=element('div','','access-controls');
+    if(document.body.classList.contains('sidebar-collapsed'))$('sidebar-toggle').click();
     if(workspaceStaticPreview){
-      collabLogin(area,()=>accountDialog.close(),'Sign in or sign up',
+      collabLogin(accountPanel,closeProfilePanel,'Sign in or sign up',
         (action,query,data)=>fileAccountRequest(null,action,query,data));
     }else{
       const link=element('a','Sign in or sign up on Synchronous Office');
       link.href='https://synchronousoffice.vercel.app/';
-      area.append(link);
+      accountPanel.append(link);
     }
-    accountDialog.append(area,button('Close',()=>accountDialog.close()));
-    accountDialog.addEventListener('close',()=>accountDialog.remove(),{once:true});
-    document.body.append(accountDialog);
-    accountDialog.showModal();
+    accountPanel.hidden=false;
+    profileTrigger.setAttribute('aria-expanded','true');
   };
   $('settings-open-assistant').onclick=()=>{
     dialog.close();
