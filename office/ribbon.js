@@ -4,7 +4,10 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   if (!response.ok) throw Error('Office command catalog unavailable.');
   const { modules, commands, palettes } = await response.json();
   const commandGroups = palettes[moduleName];
-  const fonts=[...new Set(['Arial','Calibri','Courier New','Georgia','Times New Roman','Carlito','Liberation Sans','Liberation Serif',...installedFonts])];
+  // Window font enumeration is optional in the browser runtime. Keep the packaged
+  // families available even when the window returns no font descriptors.
+  const fonts = [...new Set([...officeFontFamilies, ...installedFonts])].sort((a,b) => a.localeCompare(b));
+  const fontSizes=[8,9,10,11,12,14,16,18,20,24,28,32,36,48,60,72,96];
   const panes = modules[moduleName];
   const tabs = document.getElementById('tabs');
   const controls = document.getElementById('commands');
@@ -61,7 +64,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   };
   const drawingPalettes = new Set(['BasicShapes','SymbolShapes','ArrowShapes','StarShapes','CalloutShapes',
     'FlowChartShapes','ArrowsToolbox','LineToolbox','Objects3DToolbox','ConnectorToolbox'].map(name=>'.uno:'+name));
-  const primary = ['Home', 'Insert', 'Table', 'Layout', 'Page', 'Draw', 'Arrange', 'Formulas', 'Data', 'References', 'Transitions', 'Animations', 'Slide Show', 'Review', 'View'];
+  const primary = ['Home', 'Insert', 'Text format', 'Table', 'Layout', 'Page', 'Draw', 'Arrange', 'Formulas', 'Data', 'References', 'Transitions', 'Animations', 'Slide Show', 'Review', 'View'];
   const secondary = Object.keys(panes).filter(name => !primary.includes(name));
   const more = document.createElement('select');
   const workspaceIcons={Cut:'cut',Copy:'copy',Paste:'paste',Undo:'undo',Redo:'redo',Bold:'bold',Italic:'italic',Underline:'underline',Strikeout:'strike',
@@ -78,7 +81,15 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     InsertDropdownContentControl:'dropdownField',InsertComboBoxContentControl:'comboField',InsertDateContentControl:'calendar',
     InsertPictureContentControl:'picture',ContentControlProperties:'sliders',
     LeftPaneDraw:'panel',LeftPaneImpress:'panel',DrawingLayout:'layout',InsertLayer:'addLayer',ModifyLayer:'editLayer',
-    'BasicShapes.rectangle':'rectangle','BasicShapes.ellipse':'ellipse',AssignLayout:'layout',FormatArea:'fillColor'};
+    'BasicShapes.rectangle':'rectangle','BasicShapes.ellipse':'ellipse',AssignLayout:'layout',FormatArea:'fillColor',
+    UnderlineDouble:'doubleUnderline',Overline:'overline',ChangeCaseToLower:'lowerCase',ChangeCaseToUpper:'upperCase',SmallCaps:'smallCaps',SelectAll:'selectAll',
+    Grow:'textLarger',Shrink:'textSmaller',Shadowed:'textShadow',OutlineFont:'textOutline',CellVertTop:'verticalTop',CellVertCenter:'verticalMiddle',CellVertBottom:'verticalBottom',
+    ParagraphDialog:'lineSpacing',ParaspaceIncrease:'verticalBottom',ParaspaceDecrease:'verticalTop',TextdirectionTopToBottom:'verticalType',
+    TextdirectionLeftToRight:'type',ParaLeftToRight:'indent',ParaRightToLeft:'outdent',FontDialog:'type',SetDefault:'clear',
+    DataDataPilotRun:'pivot',Insert:'sheet',InsertCell:'grid',InsertObjectChart:'chart',FunctionBox:'functionFx',Gallery:'picture',
+    AddName:'tag',DefineName:'namedRange',VerticalText:'verticalType',Polygon_Unfilled:'polygon',Bezier_Unfilled:'curve',ArrowsToolbox:'arrowLine',
+    DrawCaption:'message',LineToolbox:'drawing',BasicShapes:'shapes',SymbolShapes:'smile',ArrowShapes:'arrowLine',StarShapes:'star',
+    CalloutShapes:'message',FlowChartShapes:'connector',InsertDraw:'shapes'};
   const homeOrder={
     swriter:['Bold','Italic','Underline','Strikeout','LeftPara','CenterPara','RightPara','JustifyPara','DefaultBullet','DefaultNumbering','IncrementIndent','DecrementIndent','InsertGraphic','InsertAnnotation'],
     scalc:['Bold','Italic','Underline','AlignLeft','AlignHorizontalCenter','AlignRight','WrapText','ToggleMergeCells','NumberFormatPercent','NumberFormatIncDecimals','NumberFormatDecDecimals','AutoSum','DataSort','DataFilterAutoFilter','InsertRowsBefore','InsertColumnsBefore'],
@@ -97,7 +108,15 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   let tableHint;
   let tableRequest;
   let pointerRequest=0;
+  let insertingSheetShape=false;
+  if(moduleName==='scalc'){
+    canvas.addEventListener('dblclick',()=>{insertingSheetShape=false;},true);
+    canvas.addEventListener('keydown',event=>{
+      if(event.key==='F2' || (event.key.length===1 && !event.ctrlKey && !event.metaKey && !event.altKey))insertingSheetShape=false;
+    },true);
+  }
   function activateTool(id,pointerTool) {
+    if(moduleName==='scalc')insertingSheetShape=pointerTool && !['.uno:Text','.uno:DrawText','.uno:SelectObject'].includes(id);
     if(pointerTool)canvas.setAttribute('aria-busy','true');
     port.postMessage({kind:'command',id,generation,pointerTool,request:pointerTool ? ++pointerRequest : undefined});
   }
@@ -156,21 +175,52 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     picker.className=label==='Font family' ? 'font-picker' : 'size-picker';
     picker.add(new Option(label==='Font family'?'Font':'Size',''));
     for (const value of values) picker.add(new Option(String(value),value));
-    picker.onchange=()=>{send(picker.value);canvas.focus();};
+    picker.onchange=()=>{canvas.focus();send(picker.value);};
     return picker;
   }
   function separator() {const line=document.createElement('span');line.className='command-separator';line.setAttribute('aria-hidden','true');return line;}
-  function colorPicker(label,glyph,initial,change) {
+  function appendFontPickers(){
+    controls.append(formatPicker('Font family',fonts,font=>port.postMessage({kind:'font-format',font})),
+      formatPicker('Font size',fontSizes,size=>port.postMessage({kind:'font-format',size:Number(size)})),separator());
+  }
+  const colorOptions=document.createElement('div');
+  colorOptions.className='ribbon-color-options';colorOptions.popover='auto';
+  document.body.append(colorOptions);
+  function colorPicker(label,glyph,initial,change,resetLabel='No fill') {
+    const group=document.createElement('span');group.className='ribbon-color';
     const control=document.createElement('label');
     control.className='color-picker';control.title=label;
     const input=document.createElement('input');
     input.type='color';input.value=initial;input.setAttribute('aria-label',label);
-    input.onchange=()=>{
-      change(input.value);
+    control.style.setProperty('--swatch',initial);
+    const apply=value=>{
+      if(value)input.value=value;
+      control.style.setProperty('--swatch',value || 'transparent');
       canvas.focus();
+      change(value);
     };
+    input.onchange=()=>apply(input.value);
     control.append(parent.outlineIcon(glyph),input);
-    return control;
+    const moreColors=document.createElement('button');moreColors.type='button';moreColors.className='color-options-trigger';
+    moreColors.setAttribute('aria-label',label+' options');moreColors.title=label+' options';
+    moreColors.setAttribute('aria-haspopup','dialog');moreColors.append(parent.outlineIcon('down'));
+    moreColors.onclick=()=>{
+      colorOptions.replaceChildren();colorOptions.setAttribute('role','dialog');colorOptions.setAttribute('aria-label',label+' options');
+      const choose=(name,value)=>{
+        const option=document.createElement('button');option.type='button';option.title=name;
+        option.setAttribute('aria-label',name);
+        if(value){option.className='color-sample';option.style.backgroundColor=value;}else option.textContent=name;
+        option.onclick=()=>{colorOptions.hidePopover();apply(value);};return option;
+      };
+      const samples=document.createElement('div');samples.className='ribbon-color-samples';
+      for(const [name,value] of [['Black','#000000'],['Gray','#808080'],['White','#ffffff'],['Red','#d44b48'],['Orange','#ee913f'],['Yellow','#ffdc62'],['Green','#41a66b'],['Blue','#4584db'],['Purple','#9a69ca'],['Pink','#de76a0']])samples.append(choose(name,value));
+      colorOptions.append(samples,choose(resetLabel,null));colorOptions.showPopover();
+      const rect=group.getBoundingClientRect();
+      colorOptions.style.left=Math.max(4,Math.min(rect.left,innerWidth-colorOptions.offsetWidth-4))+'px';
+      colorOptions.style.top=Math.max(4,Math.min(rect.bottom+4,innerHeight-colorOptions.offsetHeight-4))+'px';
+      samples.firstElementChild.focus();
+    };
+    group.append(control,moreColors);return group;
   }
   function showFormulaReport(data) {
     const dialog = document.getElementById('formula-report');
@@ -201,6 +251,23 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   const insertStatus = document.getElementById('insert-status');
   const insertCommit = document.getElementById('insert-commit');
   let insertMode;
+  const notation = document.getElementById('equation-notation');
+  const latexTemplates = {
+    Fraction:'\\frac{a}{b}', 'Square root':'\\sqrt{x}', Power:'x^{n}',
+    Sum:'\\sum_{i=1}^{n} i', Integral:'\\int_{a}^{b} f(x)\\,dx',
+    Matrix:'\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}', 'Nth root':'\\sqrt[n]{x}',
+    Limit:'\\lim_{x\\to 0} f(x)', Product:'\\prod_{i=1}^{n} a_i',
+    Derivative:'\\frac{df}{dx}', 'Partial derivative':'\\frac{\\partial f}{\\partial x}',
+    'Binomial coefficient':'\\binom{n}{k}', Vector:'\\vec{v}',
+    'Quadratic formula':'x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}'
+  };
+  notation.onchange = () => {
+    const latex = notation.value === 'latex';
+    document.getElementById('insert-label').textContent = latex ? 'LaTeX equation' : 'Equation in StarMath notation';
+    insertValue.placeholder = latex ? latexTemplates.Fraction : 'x = {a} over {b}';
+    insertStatus.textContent = '';
+    insertValue.focus();
+  };
   function browseCharacters(choices) {
     const ranges = [
       ['Math operators',0x2200,0x22ff],['Arrows',0x2190,0x21ff],['Greek',0x370,0x3ff],
@@ -246,6 +313,8 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   function openInsertion(mode) {
     insertMode = mode;
     const math = mode === 'equation';
+    notation.hidden = !math;
+    notation.value = 'starmath';
     const comment = mode === 'comment';
     const commentValue = document.getElementById('comment-value');
     commentValue.value = '';
@@ -271,7 +340,11 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     const options = math ? [
       ['Fraction','{a} over {b}'], ['Square root','sqrt {x}'], ['Power','x^{n}'],
       ['Sum','sum from {i=1} to {n} i'], ['Integral','int from {a} to {b} f(x) dx'],
-      ['Matrix','left ( matrix {a # b ## c # d} right )']
+      ['Matrix','left ( matrix {a # b ## c # d} right )'], ['Nth root','nroot {n} {x}'],
+      ['Limit','lim from {x toward 0} f(x)'], ['Product','prod from {i=1} to {n} a_i'],
+      ['Derivative','{d f} over {d x}'], ['Partial derivative','{partial f} over {partial x}'],
+      ['Binomial coefficient','left ( binom {n} {k} right )'], ['Vector','vec v'],
+      ['Quadratic formula','x = {-b +- sqrt {b^2 - 4 a c}} over {2 a}']
     ] : [
       ['Plus or minus','±'],['Multiply','×'],['Divide','÷'],['Not equal','≠'],['Approximately equal','≈'],
       ['Less than or equal','≤'],['Greater than or equal','≥'],['Infinity','∞'],['Pi','π'],['Alpha','α'],
@@ -283,7 +356,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       option.textContent = math ? label : value;
       option.title = label;
       option.setAttribute('aria-label', label);
-      option.onclick = () => { insertValue.value = value; insertValue.focus(); };
+      option.onclick = () => { insertValue.value = math && notation.value === 'latex' ? latexTemplates[label] : value; insertValue.focus(); };
       choices.append(option);
     }
     if (mode === 'symbol') {
@@ -294,22 +367,39 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       browse.onclick = () => browseCharacters(choices);
       choices.append(browse);
     }
-    if (math && moduleName === 'scalc') port.postMessage({kind:'equation-selection'});
+    if (math && moduleName !== 'swriter') port.postMessage({kind:'equation-selection'});
     insertDialog.showModal();
     (comment ? commentValue : insertValue).focus();
   }
   document.getElementById('insert-cancel').onclick = () => insertDialog.close();
   insertDialog.oncancel = event => { if (insertCommit.disabled) event.preventDefault(); };
   insertDialog.onclose = () => canvas.focus();
-  document.getElementById('insert-form').onsubmit = event => {
+  document.getElementById('insert-form').onsubmit = async event => {
     event.preventDefault();
     const value = insertMode === 'comment' ? document.getElementById('comment-value').value : insertValue.value;
     if (!value.trim() || insertCommit.disabled) return;
     insertCommit.disabled = true;
     document.getElementById('insert-cancel').disabled = true;
-    port.postMessage({kind:'insert-content', mode:insertMode, value});
+    try {
+      let mathML;
+      if (insertMode === 'equation' && notation.value === 'latex') {
+        await loadEquationRenderer();
+        mathML = MathJax.tex2mml(value, {display:true});
+        const parsed = new DOMParser().parseFromString(mathML,'application/xml');
+        if (parsed.querySelector('parsererror,merror')) throw Error('Check the LaTeX equation.');
+        if (mathML.length > 128000) throw Error('This equation is too large to insert.');
+      }
+      if (insertDialog.open) port.postMessage({kind:'insert-content', mode:insertMode, value, mathML});
+    } catch (error) {
+      insertStatus.textContent = error.message || 'Could not read the equation.';
+      document.getElementById('insert-cancel').disabled = false;
+      insertCommit.disabled = false;
+    }
   };
+  let activeTitle,previousTextTab,selectedTextShape=false;
   function select(title) {
+    activeTitle=title;
+    if(title!=='Text format'){previousTextTab=undefined;selectedTextShape=false;}
     buttons.clear();
     tableHint = null;
     controls.replaceChildren();
@@ -320,6 +410,11 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     }
     more.value = secondary.includes(title) ? title : '';
     let ids = panes[title] || [];
+    if(title==='Text format'){
+      appendFontPickers();
+      const frequent=['Bold','Italic','Underline','Strikeout','Color','CharBackColor','FormatArea','AlignLeft','AlignHorizontalCenter','AlignRight','AlignBlock','LeftPara','CenterPara','RightPara','JustifyPara','ParagraphDialog'];
+      ids=[...new Set([...frequent.map(name=>'.uno:'+name).filter(id=>ids.includes(id)),...ids])].filter(id=>id!=='.uno:CharFontName' && id!=='.uno:FontHeight');
+    }
     if(title==='Form' && !floatingForms){
       // Without the forms service the native designer draws empty boxes that disappear on save.
       ids=ids.filter(id=>id.includes('ContentControl') || id==='.uno:Validation');
@@ -345,6 +440,11 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       const ordered=['Undo','Redo',...(homeOrder[moduleName] || [])].map(name=>'.uno:'+name).filter(id=>commands[id]);
       ids=[...new Set([...ordered,...ids])];
     }
+    if (!parent.betaAccount && ((moduleName==='scalc' && title==='Data') || (moduleName==='simpress' && title==='Animations'))) {
+      const timeline=moduleName==='simpress',tool=document.createElement('button');
+      tool.type='button';tool.textContent=timeline?'Animation timeline':'Power Query M editor';tool.setAttribute('aria-haspopup','dialog');
+      tool.onclick=()=>notify({kind:'file-action',action:timeline?'timeline':'power-query'});controls.append(tool,separator());
+    }
     if (moduleName === 'simpress' && title === 'Transitions') {
       const effects = document.createElement('select');
       effects.setAttribute('aria-label', 'Apply transition to current slide');
@@ -356,6 +456,10 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
         canvas.focus();
       };
       controls.append(effects);
+    }
+    if(moduleName==='scalc' && title==='Data'){
+      const goal=document.createElement('button');goal.type='button';goal.textContent='Goal Seek';
+      goal.setAttribute('aria-haspopup','dialog');goal.onclick=()=>updateNavigation?.({kind:'open-goal-seek'});controls.append(goal);
     }
     if (moduleName === 'scalc' && title === 'Formulas') {
       const library = document.createElement('button');
@@ -370,6 +474,13 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       controls.append(library,check);
     }
     if (title==='View') {
+      if(moduleName==='swriter'){
+        const outline=document.createElement('button');
+        outline.type='button';outline.textContent='Document outline';
+        outline.setAttribute('aria-controls','document-outline');
+        outline.setAttribute('aria-expanded',String(!document.getElementById('document-outline').hidden));
+        outline.onclick=()=>updateNavigation?.({kind:'toggle-outline'});controls.append(outline);
+      }
       const zoom=document.createElement('select');
       zoom.title='Zoom';zoom.setAttribute('aria-label','Zoom');
       zoom.add(new Option('Zoom…',''));
@@ -388,6 +499,12 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       notes.textContent = 'Present with notes';
       notes.onclick = () => startSlideShow(false, false);
       controls.append(animated,notes);
+      if(canRecordSlides){
+        const record=document.createElement('button');
+        record.type='button';record.textContent='Record slide show';
+        record.onclick=()=>startSlideShow(false,false,false,true);
+        controls.append(record);
+      }
     }
     ids.forEach((command, index) => {
       const [nativeLabel, png, id] = commands[command];
@@ -410,9 +527,10 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
         controls.append(picker);
         return;
       }
-      if (id === '.uno:BackgroundColor') {
-        const picker = colorPicker(label,'fillColor','#222222',
-          color=>port.postMessage({kind:'command',id,generation,color}));
+      if (['.uno:BackgroundColor','.uno:Color','.uno:CharBackColor'].includes(id)) {
+        const foreground=id==='.uno:Color',highlight=id==='.uno:CharBackColor';
+        const picker = colorPicker(foreground?'Text color':highlight?'Highlight color':label,foreground?'textColor':highlight?'paint':'fillColor',foreground?'#ffffff':'#333333',
+          color=>port.postMessage({kind:'command',id,generation,color}),foreground?'Automatic text color':highlight?'No highlight':'No fill');
         const input = picker.querySelector('input');
         input.disabled = true;
         buttons.set(id,input);
@@ -453,10 +571,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       button.dataset.command = id;
       button.title = id === '.uno:TableDialog' ? 'Table properties, borders, and shading' : label;
       button.setAttribute('aria-label', label);
-      if(title==='Home' && (moduleName==='sdraw' ? id==='.uno:Text' : index===2)) controls.append(separator(),
-        formatPicker('Font family',fonts,
-          font=>port.postMessage({kind:'font-format',font})),
-        formatPicker('Font size',[8,9,10,11,12,14,16,18,20,24,28,32,36,48,60,72,96],size=>port.postMessage({kind:'font-format',size:Number(size)})),separator());
+      if(title==='Home' && (moduleName==='sdraw' ? id==='.uno:Text' : index===2)){controls.append(separator());appendFontPickers();}
       const glyph=workspaceIcons[command.slice(5)];
       if(glyph) button.append(parent.outlineIcon(glyph));
       else if (png) {
@@ -467,6 +582,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       }
       if (pencil || (!glyph && !png) || (ids.length < 5 && title!=='Home')) button.append(label);
       if (commandGroups[command] || id === '.uno:InsertTable') button.setAttribute('aria-haspopup','dialog');
+      button.addEventListener('mousedown',event=>{if(event.button===0)event.preventDefault();});
       button.addEventListener('click', async () => {
         if(moduleName==='sdraw' && (id==='.uno:InsertLayer' || id==='.uno:ModifyLayer')){
           return port.postMessage({kind:'read-layer',create:id==='.uno:InsertLayer'});
@@ -524,8 +640,8 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       }
       if(title==='Home' && id==='.uno:Underline' && ['swriter','scalc'].includes(moduleName)) {
         const applyColor = property => value => port.postMessage({kind:'selection-color',property,value});
-        controls.append(colorPicker('Text color','textColor','#ffffff',applyColor('CharColor')),
-          moduleName==='scalc' ? colorPicker('Cell fill','fillColor','#333333',applyColor('CellBackColor')) : colorPicker('Highlight color','paint','#454545',applyColor('CharBackColor')),separator());
+        controls.append(colorPicker('Text color','textColor','#ffffff',applyColor('CharColor'),'Automatic text color'),
+          moduleName==='scalc' ? colorPicker('Cell fill','fillColor','#333333',applyColor('CellBackColor')) : colorPicker('Highlight color','paint','#454545',applyColor('CharBackColor'),'No highlight'),separator());
       }
     });
     ribbonIds = [...buttons.keys()].filter(id=>!browserCommands.has(id));
@@ -534,7 +650,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       ribbonIds=ribbonIds.filter(id=>id!=='.uno:DistributeSelection');
       ribbonIds.push('.uno:DistributeHorzLeft');
     }
-    if(title==='Home') ribbonIds.push('.uno:CharFontName','.uno:FontHeight');
+    if(title==='Home' || title==='Text format') ribbonIds.push('.uno:CharFontName','.uno:FontHeight');
     watch(ribbonIds);
     controls.scrollLeft=0;
     requestAnimationFrame(()=>{refreshTabs();refreshCommands();});
@@ -575,7 +691,19 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   document.getElementById('ribbon').hidden = false;
   select('Home');
   return data => {
+    if(data.kind==='text-format-context'){
+      // Calc also shows its text toolbar when a newly drawn shape is selected.
+      if(!insertingSheetShape && panes['Text format'] && activeTitle!=='Text format'){
+        previousTextTab=activeTitle;
+        select('Text format');
+      }
+      return;
+    }
     if (data.kind === 'navigation-state') {
+      if(moduleName==='scalc' && previousTextTab && activeTitle==='Text format'){
+        if(data.address==='')selectedTextShape=true;
+        else if(selectedTextShape && data.address)select(previousTextTab);
+      }
       const picker = buttons.get('.uno:AssignLayout');
       if (picker && data.layout !== undefined) picker.value = String(data.layout);
       return;
@@ -596,7 +724,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       return;
     }
     if (data.kind === 'equation-selection') {
-      if (data.source && insertDialog.open && insertMode === 'equation' && !insertValue.value) {
+      if (data.source && insertDialog.open && insertMode === 'equation' && notation.value === 'starmath' && !insertValue.value) {
         insertValue.value = data.source;
         document.getElementById('insert-title').textContent = 'Edit equation';
         insertCommit.textContent = 'Update';
@@ -629,6 +757,18 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
     const button = !paletteButtons && data.id==='.uno:DistributeHorzLeft' && buttons.has('.uno:DistributeSelection')
       ? buttons.get('.uno:DistributeSelection') : (paletteButtons || buttons).get(data.id);
     if (!button) return;
+    if(button.type==='color'){
+      const group=button.closest('.ribbon-color');
+      group.hidden=data.supported===false;
+      group.querySelector('.color-options-trigger').disabled=!data.enabled;
+      button.disabled=!data.enabled;
+      if(Number.isInteger(data.display)){
+        const value=data.display>=0 && data.display<=0xffffff?'#'+data.display.toString(16).padStart(6,'0'):'transparent';
+        if(value!=='transparent')button.value=value;
+        button.parentElement.style.setProperty('--swatch',value);
+      }
+      return;
+    }
     button.hidden = data.supported === false;
     button.disabled = !data.enabled;
     if (nativeChoices[data.id] && button.tagName === 'SELECT') {

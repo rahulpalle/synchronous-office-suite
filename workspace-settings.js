@@ -83,7 +83,7 @@ function setPersonalModelOption(model){
 async function loadAssistantModels() {
   const request=++modelRequest;
   const status=$('settings-model-state'),refresh=$('settings-model-refresh');
-  if(location.protocol==='file:'){status.textContent='Built-in actions are available offline. Open the server workspace for connected models.';refresh.hidden=true;$('settings-personal-model').hidden=true;return;}
+  if(!workspaceHasServer){status.textContent='Built-in actions are available. Connected models require a workspace server.';refresh.hidden=true;$('settings-personal-model').hidden=true;return;}
   refresh.disabled=true;
   try{
     const response=await fetch('/api/assistant/models',{cache:'no-store',signal:AbortSignal.timeout(10000)});
@@ -116,7 +116,7 @@ const settingsProviders=[
 async function loadSettingsConnections() {
   const target=$('settings-providers'),refresh=$('settings-connections-refresh');
   const generation=++connectionsRequest;
-  if(location.protocol==='file:'){target.textContent='Open the server workspace to connect an account.';refresh.hidden=true;return;}
+  if(!workspaceHasServer){target.textContent='Account connections require a workspace server.';refresh.hidden=true;return;}
   target.textContent='Checking connections…';refresh.disabled=true;
   try{
     const response=await fetch('/api/accounts/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});
@@ -189,7 +189,7 @@ async function loadSettingsUsage() {
   const daily=$('settings-usage-days');
   exportButton.hidden=table.hidden=daily.hidden=true;
   $('settings-usage-metrics').replaceChildren();
-  if (location.protocol==='file:') {status.textContent='Open the workspace server to view AI usage.';return;}
+  if (!workspaceHasServer) {status.textContent='AI usage requires a workspace server.';return;}
   status.textContent='Loading AI usage…';
   const days=$('settings-usage-range').value;
   try {
@@ -251,27 +251,41 @@ function renderSettingsPlugins() {
   if (!added.length) list.append(element('p','No plugins added yet.','settings-hint'));
 }
 
+let storageRequest=0;
 async function loadSettingsStorage() {
+  const request=++storageRequest;
   const status = $('settings-storage-quota');
   const meter=$('settings-storage-meter'), table=$('settings-storage-files');
+  const percent=$('settings-storage-percent'),scope=$('settings-storage-scope');
   const refresh=$('settings-storage-refresh');
-  if(refresh.disabled)return;
   meter.hidden=table.hidden=true;
-  if(!window.betaAccount){
-    status.textContent='Cloud storage is available in a signed-in workspace. This workspace stores its files on this device.';
-    return;
-  }
+  const hosted=Boolean(window.betaAccount);
+  $('settings-storage-title').textContent=hosted?'Cloud storage':'Workspace storage';
+  scope.textContent=hosted?'Includes saved versions and files in Trash.':'Files are stored on this device. Available space depends on your browser.';
+  percent.textContent='';
   refresh.hidden=false;
   refresh.disabled=true;
-  status.textContent='Checking cloud storage…';
+  status.textContent='Checking storage…';
   try {
-    const {used,quota,revisions}=await (await betaRequest('/beta/storage?details=1',{signal:AbortSignal.timeout(10000)})).json();
-    const format = new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
-    const display = bytes=>bytes<1024 ? format.format(bytes)+' B' : bytes<1024*1024
-      ? format.format(bytes/1024)+' KiB' : format.format(bytes/(1024*1024))+' MiB';
-    status.textContent=display(used)+' used of '+display(quota)+'. Includes saved Office versions and files in Trash.';
+    if(hosted)await betaFlush();
+    const {used,quota,revisions}=hosted
+      ? await (await betaRequest('/beta/storage?details=1',{signal:AbortSignal.timeout(10000)})).json()
+      : await localFileStorage();
+    if(request!==storageRequest)return;
+    const format=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+    const display=bytes=>{
+      const units=['B','KB','MB','GB'];
+      let unit=0;
+      while(bytes>=1000 && unit<units.length-1){bytes/=1000;unit++;}
+      return format.format(bytes)+' '+units[unit];
+    };
+    const tenths=Math.floor(used/quota*1000);
+    percent.textContent=used>0 && tenths===0?'<0.1%':format.format(tenths/10)+'%';
+    status.textContent=display(used)+' of '+display(quota)+' used';
     meter.max=quota;
     meter.value=used;
+    meter.classList.toggle('has-usage',used>0);
+    meter.setAttribute('aria-valuetext',status.textContent);
     meter.hidden=false;
     const sizes=new Map((revisions || []).map(({key,bytes})=>[key,bytes]));
     const largest=files.map(file=>({file,bytes:[...new Set(officeBlobKeys(file))].reduce((sum,key)=>sum+(sizes.get(key)||0),0)}))
@@ -287,9 +301,9 @@ async function loadSettingsStorage() {
     }));
     table.hidden=!largest.length;
   } catch {
-    status.textContent='Could not load storage usage.';
+    if(request===storageRequest)status.textContent='Storage usage is unavailable. Use Refresh storage to try again.';
   } finally {
-    refresh.disabled=false;
+    if(request===storageRequest)refresh.disabled=false;
   }
 }
 
@@ -469,6 +483,9 @@ function initializeWorkspaceSettings(){
   };
   $('settings-view').value=workspacePreference('defaultFileView');
   window.addEventListener('storage',event=>{
+    if(dialog.open && !$('settings-storage').hidden && ['synchronous.files','synchronous.records'].includes(event.key)){
+      renderSettingsMetrics();loadSettingsStorage();
+    }
     if(event.key===workspaceTitleKey)updateWorkspaceName();
     if(event.key===displayNameKey)renderAccountIdentity();
     const name=event.key?.replace(/^synchronous\./,'');
@@ -515,7 +532,7 @@ function initializeWorkspaceSettings(){
     const name=workspaceStorage.getItem(displayNameKey);
     const email=window.betaAccount?.email;
     const accountName=name || email || 'User';
-    const accountMode=email ? 'Hosted beta' : 'Free plan';
+    const accountMode=email ? 'Hosted beta' : workspaceStaticPreview ? 'Browser preview' : 'Free plan';
     const avatar=$('sidebar-profile-avatar');
     const initials=(name || email?.split('@')[0] || '').trim().split(/[\s._-]+/).filter(Boolean).slice(0,2)
       .map(part=>[...part][0].toLocaleUpperCase()).join('');

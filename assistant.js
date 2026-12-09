@@ -260,6 +260,10 @@ function renderAssistantTabs() {
     return group;
   }));
   const active = bar.querySelector('[aria-selected=true]');
+  if (!active) {
+    $('assistant-chat').removeAttribute('aria-labelledby');
+    return;
+  }
   $('assistant-chat').setAttribute('aria-labelledby',active.id);
   if (focusedTab) active.focus({preventScroll:true});
   const group = active.closest('.assistant-tab');
@@ -272,14 +276,23 @@ async function closeAssistantTab(id) {
   const draft = id === assistantThreadId ? {prompt:$('assistant-prompt').value,attachments:[...assistantAttachments]} : assistantDrafts.get(id);
   if (assistantNewTabs.has(id) && (draft?.prompt.trim() || draft?.attachments.length) &&
       !await workspaceConfirm('Discard this unsent chat?', 'Discard')) return;
+  if (!assistantOpenTabs.has(id)) return;
   const tabs = [...assistantOpenTabs];
   const replacement = tabs[tabs.indexOf(id)+1] || tabs[tabs.indexOf(id)-1];
   assistantOpenTabs.delete(id);
-  if (id === assistantThreadId) openAssistantThread(replacement || null, true);
+  if (!assistantOpenTabs.size) {
+    toggleAssistant(false);
+    renderAssistantTabs();
+  }
+  else if (id === assistantThreadId) openAssistantThread(replacement, true);
   else renderAssistantTabs();
   if (assistantNewTabs.delete(id)) {
     assistantDrafts.delete(id);
     assistantDraftParents.delete(id);
+    if (id === assistantThreadId) {
+      $('assistant-prompt').value = '';
+      assistantAttachments.clear();
+    }
   }
 }
 
@@ -305,6 +318,10 @@ function syncAssistantConversation() {
       const role = message.role === 'assistant' ? 'assistant' : 'user';
       const entry = element('article','','assistant-message assistant-'+role);
       entry.append(element('strong',role === 'user' ? 'You' : 'Scout'),element('p',message.text));
+      if(/^[0-9a-f-]{36}$/.test(message.sharedFileId)){
+        const url=new URL(location.pathname,location.origin);url.searchParams.set('sharedFile',message.sharedFileId);
+        const link=element('a','Open restricted link','assistant-file-link');link.href=url.href;entry.append(link);
+      }
       const detail=[message.contextLabel,...(Array.isArray(message.attachmentNames)?message.attachmentNames:[])].filter(Boolean);
       for (const link of message.links || []) {
         const target = link.record ? workspaceRecords.find(r=>r.id===link.id) : files.find(file => file.id === link.id && !file.trash);
@@ -406,12 +423,55 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
   return sections.join('\n\n') || 'There is no content in the selected context yet.';
 }
 
+function scoutPivotPlan(prompt, sources) {
+  if(!/^(?:(?:please|can you|could you)\s+)*(?:build|create|make|generate|insert|add)\b/i.test(prompt) ||
+      !/\bpivot\s*(?:table|chart)/i.test(prompt) || !/\bcharts?\b/i.test(prompt))return;
+  if(sources.length!==1 || !sources[0].matrix)
+    throw Error('Attach one CSV or worksheet with a header row for the pivot charts.');
+  const matrix=sources[0].matrix,headers=matrix[0]?.map(v=>String(v).trim());
+  if(!headers?.length || headers.some(h=>!h) || new Set(headers.map(h=>h.toLowerCase())).size!==headers.length ||
+      matrix.length<2 || matrix.length>10001 || headers.length>128 || matrix.some(row=>row.length!==headers.length))
+    throw Error('Use a rectangular table with unique headers, up to 128 columns and 10,000 data rows.');
+  const field=s=>headers.findIndex(h=>h.toLowerCase()===s.trim().replace(/^["“]|["”]$/g,'').toLowerCase());
+  const group=prompt.match(/\bgroup(?:ed)? by\s+(.+?)(?=\s+and\s+(?:sum|aggregate)|[,.;\n]|$)/i);
+  const sum=prompt.match(/\bsum\s+(.+?)(?=[.;\n]|$)/i);
+  const dimension=group?field(group[1]):0;
+  const measures=sum?sum[1].split(/\s*,\s*|\s+and\s+/i).filter(Boolean).map(field):headers.map((_,i)=>i).filter(i=>i!==dimension);
+  if(dimension<0 || !measures.length || measures.includes(-1) || measures.includes(dimension) || new Set(measures).size!==measures.length)
+    throw Error('Name a grouping column and the columns to sum using their exact headers.');
+  if(/\b(?:average|median|count|minimum|maximum)\b/i.test(prompt))throw Error('This pivot chart action supports sums. Specify the columns to sum.');
+  let chartWords=prompt.replace(/\bcolumn[ -]+(?:and|with)[ -]+line(?:\s+combination)?\b/gi,'combination');
+  // Match chart names in the request, keeping the source header and update clauses separate.
+  const typeClause=chartWords.match(/\b(?:create|add|insert|include|make|build)\s+([^.;\n]*?)\bcharts?\b/gi)?.at(-1) || chartWords;
+  const families={Column:'Column',Bar:'Bar',Line:'Line',Pie:'Pie',Area:'Area',Radar:'NetLine',Combination:'ColumnWithLine',Scatter:'ScatterSymbol',Bubble:'Bubble',Stock:'StockLowHighClose'};
+  const all=/\b(?:all|every)\s+(?:chart\s+(?:types|families)|(?:pivot\s*)?charts)\b/i.test(chartWords);
+  const types=Object.keys(families).filter(n=>all || new RegExp('\\b'+n+'\\b','i').test(typeClause));
+  if(!types.length)throw Error('Specify a chart type, for example pie, column, scatter, or all chart types.');
+  if(types.includes('Stock') && (measures.length!==3 || !['high','low','close'].every(k=>measures.includes(field(k)))))throw Error('For a high–low–close stock chart, select the three measures High, Low and Close.');
+  if(types.includes('Bubble') && measures.length<2)throw Error('A bubble chart needs a height measure and a size measure.');
+  if(types.includes('Combination') && measures.length<2)throw Error('A combination chart needs at least two measures.');
+  const decimal=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  const rows=matrix.slice(1).map((r,i)=>r.map((raw,c)=>{
+    const value=String(raw??'').trim();
+    if(measures.includes(c) && value!=='' && (!decimal.test(value) || !Number.isFinite(Number(value))))throw Error('Expected a number in '+headers[c]+' on row '+(i+2)+'.');
+    return decimal.test(value) && Number.isFinite(Number(value)) && (measures.includes(c) || !/^[+-]?0\d/.test(value))?Number(value):String(raw??'');
+  }));
+  const match=prompt.match(/\b(?:change|update|set)\s+(?:the\s+)?first\s+(.+?)\s+from\s+([-+\d.e]+)\s+to\s+([-+\d]+(?:\.\d+)?)/i);
+  let change;
+  if(match){
+    const column=field(match[1]),from=Number(match[2]),to=Number(match[3]);
+    if(!measures.includes(column) || !Number.isFinite(to) || rows[0][column]!==from)throw Error('The requested starting value does not match the first row of the selected measure.');
+    change={column,from,to};
+  }else if(/\b(?:change|update|set)\b/i.test(prompt))throw Error('Specify the source edit as “change the first High from 125 to 175”, using your field and values.');
+  return {headers,rows,dimension,measures,types:types.map(n=>[n,families[n]]),change,download:/\b(?:export|download)\b/i.test(prompt)};
+}
+
 function assistantArtifactType(prompt) {
   const command=prompt.match(/^(?:(?:please|can you|could you|would you|help me)\s+)*(?:create|make|build|generate|draft|turn|convert|combine|merge|transform|prepare|write|put together)\b(?:\s+me\b)?(.+)/i);
   if (!command) return null;
   const request=command[1].split(/\b(?:into|as)\s+(?:an?\s+)?/i).at(-1).split(/\b(?:from|based on|using)\b/i)[0];
   if(/^\s*(?:an? |some |new )*(?:tasks?|projects?|folders?|events?|meetings?|emails?)\b/i.test(request))return null;
-  const match=request.match(/\b(presentation|slide deck|deck|slides|powerpoint|document|doc|brief|memo|note|report|dashboard|charts?|form|survey|questionnaire|spreadsheet|workbook|sheet)\b/i);
+  const match=request.match(/\b(presentations?|slide deck|deck|slides|powerpoints?|document|doc|brief|memo|note|report|dashboard|charts?|form|survey|questionnaire|spreadsheet|workbook|sheet)\b/i);
   if (!match) return null;
   const name=match[0].toLowerCase();
   if (/presentation|deck|slides|powerpoint/.test(name)) return 'Slide';
@@ -463,6 +523,93 @@ function assistantSampleFinancialReport() {
   return report;
 }
 
+// Build a reconciled project from a named or attached table. Its generated files share one save.
+async function scoutDataProject(prompt,source,parent,thread,request){
+  if(!assistantActionsEnabled())throw Error('Enable workspace actions to build the project.');
+  const priorSource=source.file,sourceName=source.name;
+  const named=prompt.match(/\bproject(?:\s+(?:called|named))?\s+["“]([^"”]+)["”]/i);
+  const title=(named?.[1] || sourceName.replace(/\.csv$/i,'')+' review').trim();
+  const parentId=parent || null;
+  const prior=files.find(f=>!f.trash && f.type==='Project' && f.parent===parentId && f.name===title);
+  if(prior && (!prior.scoutData || prior.scoutData.source!==(priorSource?.id || sourceName)))throw Error('Choose a new project name so existing work is preserved.');
+  let matrix=source.matrix,tab;
+  if(!matrix && priorSource?.type==='Sheet'){
+    if(activeEditor?.readFile?.()?.id===priorSource.id && activeEditor.dirty())throw Error('Save the source worksheet before building the project.');
+    const workbook=await chartWorkbook(priorSource);
+    tab=prompt.match(/(?:worksheet|tab)\s+["“]([^"”]+)["”]/i)?.[1] || prior?.scoutData.tab || workbook.names[0];
+    if(!workbook.names.includes(tab))throw Error('The requested source tab is unavailable.');
+    matrix=workbook.read(tab);
+  }
+  if(!matrix?.length)throw Error('Attach a CSV or a saved worksheet with headings and data.');
+  const {columns,rows}=chartDataset(matrix);
+  const lower=prompt.toLowerCase(),quoted=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const group=columns.slice().sort((a,b)=>b.length-a.length).find(c=>new RegExp('\\bby\\s+["“]?'+quoted(c)+'(?=["”,.\\s]|$)','i').test(prompt)) || prior?.scoutData.group || columns.find((_,i)=>rows.some(r=>r[i] && chartNumber(r[i])===null));
+  const candidates=columns.filter((c,i)=>c!==group && rows.some(r=>chartNumber(r[i])!==null));
+  const metric=candidates.slice().sort((a,b)=>b.length-a.length).find(c=>lower.includes(c.toLowerCase())) || prior?.scoutData.metric || candidates[0];
+  if(!columns.includes(group) || !columns.includes(metric))throw Error('Choose a category and numeric measure from the source. For example, ask for total Units by Station.');
+  const g=columns.indexOf(group),m=columns.indexOf(metric),totals=new Map(),exceptions=[],accepted=[];
+  for(const [i,row] of rows.entries()){
+    const key=row[g].trim(),amount=chartNumber(row[m]);
+    if(!key || amount===null){exceptions.push([i+1,row[g],row[m],!key?'Missing '+group:'Invalid '+metric]);continue;}
+    const normalized=row.slice();normalized[g]=key;normalized[m]=amount;accepted.push(normalized);
+    const entry=totals.get(key) || {amount:0,count:0};entry.amount+=amount;entry.count++;totals.set(key,entry);
+  }
+  if(!accepted.length)throw Error('No rows have both a category and a numeric measure.');
+  const breakdown=[...totals].map(([key,v])=>[key,v.amount,v.count]).sort((a,b)=>b[1]-a[1]);
+  const total=breakdown.reduce((sum,r)=>sum+r[1],0),fmt=n=>new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(n);
+  const summary=fmt(total)+' total '+metric+' from '+fmt(accepted.length)+' of '+fmt(rows.length)+' nonblank records. '+fmt(exceptions.length)+' need review.';
+  const evidence=[[group,metric,'Records'],...breakdown],examples=breakdown.slice(0,8);
+  const project=prior || {...create('Project',title),parent:parentId};
+  const fingerprint=await queryRowsHash([columns,...rows,...[[group,metric]]]);
+  const previous=prior?.scoutData,outputs=[];
+  const linkReply=message=>{
+    const links=[project,...outputs].map(({id,name})=>({id,name}));
+    if(!writeAssistantMessage(assistantConversation(thread),'assistant',message,{links}))throw Error('The project was saved. Reopen it from Projects.');
+  };
+  if(previous){
+    for(const item of previous.outputs){
+      const f=files.find(v=>v.id===item.id && !v.trash && v.parent===project.id);
+      if(!f || f.updated!==item.updated || (activeEditor?.readFile?.()?.id===f.id && activeEditor.dirty()))throw Error('A project output has manual edits or was moved. Use a new project name to preserve those changes.');
+      outputs.push(f);
+    }
+    if(previous.fingerprint===fingerprint){linkReply('The saved project already matches this source. '+summary);return;}
+  }
+  function asset(index,type,name,content){
+    const f=outputs[index] || {...create(type,name),parent:project.id};
+    return outputs[index]={...f,content,updated:Date.now()};
+  }
+  const book=asset(0,'Sheet',title+' · Analysis',{worksheets:[
+    {name:'Accepted',rows:[columns,...accepted]}, {name:'Summary',rows:evidence},
+    {name:'Exceptions',rows:[['Source record',group,metric,'Reason'],...exceptions]}]});
+  for(const sheet of book.content.worksheets){
+    // Preserve identifiers and literal strings from CSV when building the native workbook.
+    sheet.literalCells={};
+    for(const [r,row] of sheet.rows.entries())for(const [c,value] of row.entries()){
+      if(typeof value==='string' && (value.startsWith('=') || /^-?[0-9.]+$/.test(value)))sheet.literalCells[columnName(c)+(r+1)]=value;
+    }
+  }
+  const report=Object.assign(newChartReport(),chartDataset([columns,...accepted]),{source:{name:book.name,sheetId:book.id,tab:'Accepted',stamp:String(book.updated)},refreshSeconds:60});
+  report.pages[0].name='Overview';
+  for(const [kind,aggregate,y,label] of [['kpi','Sum',metric,'Total '+metric],['column','Sum',metric,metric+' by '+group],['bar','Count','','Contributing records by '+group]]){
+    report.pages[0].visuals.push({...newReportVisual(report,kind),x:group,y,aggregate,title:label});
+  }
+  asset(1,'Chart',title+' · Dashboard',report);
+  const table=[evidence[0],...examples].map(r=>'<tr>'+r.map(v=>'<td>'+xml(String(v))+'</td>').join('')+'</tr>').join('');
+  const doc=asset(2,'Doc',title+' · Findings',{chapterPages:true,html:'<h1>'+xml(title)+'</h1><p>'+xml(summary)+'</p><h2>Largest groups</h2><table>'+table+'</table><h1>Reconciliation</h1><p>'+xml(sourceName+(tab?' / '+tab:''))+'</p><p>'+xml('Accepted and exception records together account for all '+rows.length+' nonblank records. The Exceptions worksheet lists each rejected record and reason.')+'</p>'});
+  doc.documentPageColor='000000';
+  const style={background:'000000',color:'F5F5F5',accent:'BDBDBD',font:'Arial'};
+  const chart={kind:'column',title:metric+' by '+group,matrix:[[group,metric],...examples.map(([k,v])=>[k,v])],colors:['#B2C8E0'],format:'Number'};
+  asset(3,'Slide',title+' · Review',[[title,summary,'cover','',style],[chart.title,'','standard','',{...style,composition:[{kind:'chart',name:chart.title,x:38,y:38,w:880,h:450,chart}],speakerNotes:'Largest eight groups by '+metric}],
+    ['Data quality',accepted.length+' accepted\n'+exceptions.length+' require review\nSource: '+sourceName,'standard','',style]]);
+  request.signal.throwIfAborted();
+  if(!assistantConversation(thread) || !assistantActionsEnabled())throw Error('The project request is no longer active.');
+  if(priorSource && files.find(v=>v.id===priorSource.id)?.updated!==priorSource.updated)throw Error('The source changed during the build. Run the request again.');
+  if(prior && files.find(f=>f.id===prior.id)?.updated!==prior.updated)throw Error('The project changed during the build. Run the request again.');
+  const ids=new Set(outputs.map(f=>f.id)),updated={...project,updated:Date.now(),scoutData:{source:priorSource?.id || sourceName,tab,group,metric,fingerprint,outputs:outputs.map(({id,updated})=>({id,updated}))}};
+  request.committing=true;
+  if(!save([...files.filter(f=>f.id!==project.id && !ids.has(f.id)),updated,...outputs]))throw Error('The workspace could not save the project.');
+  linkReply((prior?'Updated':'Built')+' the workbook, dashboard, findings and review deck. '+summary);
+}
 async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, sampleFinancialDashboard) {
   const charts=[],reports=[],tables=new Map();
   for (const source of sources) {
@@ -705,6 +852,70 @@ async function runAssistantMessage(value) {
   let committed=false;
   try {
     const actionsEnabled=assistantActionsEnabled();
+    if(!useSelection && /\b(?:build|create|make|refresh|update|rebuild)\s+(?:(?!from\b|into\b|in\b|for\b|with\b)[\w-]+\s+){0,5}project\b/i.test(prompt)){
+      const sources=(await assistantSources(prompt,scope,attached)).filter(s=>s.matrix || s.file?.type==='Sheet');
+      if(sources.length>1)throw Error('Choose one source worksheet or CSV for the project.');
+      if(sources.length){
+        await scoutDataProject(prompt,sources[0],parent,id,request);
+        if(assistantThreadId===id)$('assistant-status').textContent='';
+        return;
+      }
+    }
+    if(!useSelection && !attached.length && scoutFinanceIntent(prompt)){
+      if(assistantThreadId===id)$('assistant-status').textContent='Building the financial project…';
+      await buildScoutFinanceProject(prompt,parent,id,request);
+      if(assistantThreadId===id)$('assistant-status').textContent='';
+      return;
+    }
+    const grant=scoutGrantCommand(prompt);
+    const chartDeck=artifactType==='Slide' && /\bcharts?\b/i.test(prompt);
+    if(chartDeck && !useSelection && contextEditor?.type==='Sheet' && scope?.item?.type==='Sheet' && !attached.length){
+      if(!actionsEnabled)throw Error('Enable workspace actions in Settings to create a presentation.');
+      const current=contextEditor.readFile();
+      const source=contextEditor.dirty() || !current.officeBlob?await contextEditor.saveForInsertion():current;
+      if(source.officeExtension==='xlsx'){
+        const worksheet=prompt.match(/(?:tab|worksheet)\s+["“]([^"”]+)["”]/i)?.[1];
+        const visuals=await workbookSlideCharts(await savedOfficeBlob(source),worksheet);
+        if(visuals.length){
+          request.signal.throwIfAborted();
+          if(!assistantConversation(id) || !assistantActionsEnabled())return;
+          request.committing=true;request.artifactId=crypto.randomUUID();syncAssistantConversation();
+          if(assistantThreadId===id)$('assistant-status').textContent='Building slides from workbook charts…';
+          const name=source.name+' chart review', subtitle=visuals.length+' editable '+(visuals.length===1?'chart':'charts')+' from '+(worksheet || source.name);
+          const record={...create('Slide',name,[[name,subtitle,'cover','',{background:'#000000',color:'#F3F3F3'}]]),id:request.artifactId,parent};
+          const deck=await saveReportArtifact(record,undefined,visuals);
+          committed=true;
+          if(/\b(export|download)\b/i.test(prompt))downloadFile(deck.name+'.pptx',officeMime+nativeExport.Slide[2],await savedOfficeBlob(deck));
+          const reply='Created “'+name+'” with a cover and '+visuals.length+' editable chart '+(visuals.length===1?'slide':'slides')+'.';
+          if(!writeAssistantMessage(assistantConversation(id),'assistant',reply,{links:[{id:deck.id,name:deck.name}]}))throw Error('Could not save the reply.');
+          if(assistantThreadId===id)$('assistant-status').textContent='';
+          return;
+        }
+      }
+    }
+    const pivotPlan=!chartDeck && !useSelection && contextEditor?.type==='Sheet' && scoutPivotPlan(prompt,attached);
+    if(pivotPlan){
+      if(!actionsEnabled || !contextEditor.buildScoutPivot)throw Error('Enable workspace actions and open the workbook for editing to build pivot charts.');
+      request.signal.throwIfAborted();
+      request.committing=true;syncAssistantConversation();
+      if(assistantThreadId===id)$('assistant-status').textContent='Building pivot charts in Sheets…';
+      const {file,result}=await contextEditor.buildScoutPivot(pivotPlan);
+      committed=true;
+      const change=pivotPlan.change;
+      const totals=change?' The '+pivotPlan.headers[change.column]+' total changed from '+result.before+' to '+result.after+'.':'';
+      const reply='Built '+result.count+' pivot '+(result.count===1?'chart':'charts')+' in “'+file.name+'” and refreshed the PivotTable.'+totals+(pivotPlan.download?' Exported the XLSX workbook.':'');
+      if(!writeAssistantMessage(assistantConversation(id),'assistant',reply,{links:[{id:file.id,name:file.name}]}))throw Error('Could not save the reply.');
+      if(assistantThreadId===id)$('assistant-status').textContent='';
+      return;
+    }
+    if(!useSelection && boardPackIntent(prompt)){
+      await runScoutBoard({scope,attached,prompt,request,id,grant});
+      return;
+    }
+    if(!useSelection && grant){
+      await runScoutGrant(grant,scope,attached,request,id);
+      return;
+    }
     if(useSelection){
       if(!contextEditor?.readScoutSelection)throw Error('Open a supported Office editor and select the content you want Scout to work on.');
       const target=await contextEditor.readScoutSelection(request.signal);
@@ -776,7 +987,7 @@ async function runAssistantMessage(value) {
     if(!assistantConversation(id))return;
     if((actions || artifactType) && !assistantActionsEnabled())throw Error('Workspace actions are turned off in Settings.');
     if(actions) {
-      const attachMeetingRooms=location.protocol!=='file:' && actions.some(action=>action.action==='schedule_meeting');
+      const attachMeetingRooms=workspaceHasServer && actions.some(action=>action.action==='schedule_meeting');
       if(attachMeetingRooms)await loadSynchronousMeetingOrigin(request.signal);
       request.signal.throwIfAborted();
       if(!assistantConversation(id))return;
@@ -955,7 +1166,7 @@ function initializeAssistant() {
   });
   $('assistant-history-toggle').append(outlineIcon('sidebar'));
   $('assistant-history-toggle').onclick = () => showAssistantHistory($('assistant-library').hidden);
-  $('assistant-library-new').prepend(outlineIcon('draft'));
+  $('assistant-library-new').prepend(creationIcon('scout'));
   $('assistant-library-new').onclick = () => openAssistantThread(null);
   $('assistant-history-find').append(outlineIcon('find'));
   $('assistant-history-find').onclick = () => {

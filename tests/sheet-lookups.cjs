@@ -35,6 +35,14 @@ async function check(page,url) {
   });
   assert.deepEqual(light.result,['b','c','d','#N/A','Check A1','a','#N/A','a']);
   assert.deepEqual(light.approx,['400','300']);
+  const spills=await page.evaluate(()=>{
+    const rows=[['=F2+1','Name','Old','New'],['','Revenue','42','45','=XLOOKUP(B2,B2:B3,C2:D3)'],['','Cost','30','35']];
+    const success=evaluateSheet(rows);
+    rows[1][5]='keep';
+    const blocked=evaluateSheet(rows);
+    return [success[0][0],success[1].slice(4),blocked[1].slice(4)];
+  });
+  assert.deepEqual(spills,['46',['42','45'],['#SPILL!','keep']]);
   assert.equal(light.moved,'=XLOOKUP("A1",A2:A5,B2:B5,"B2")');
 
   await page.locator('#nav [data-view="Sheets"]').click();
@@ -55,7 +63,7 @@ async function check(page,url) {
     return page.evaluate(async title=>{
       const zip=await readOfficeArchive(await savedOfficeBlob(files.find(f=>f.name===title)));
       const doc=new DOMParser().parseFromString(await (await zip.read('xl/worksheets/sheet1.xml',4000000)).text(),'application/xml');
-      return Object.fromEntries(Array.from({length:15},(_,i)=>'M'+(3+i)).map(ref=>{
+      return Object.fromEntries([...Array.from({length:15},(_,i)=>'M'+(3+i)),'Q2','R2','Q3','Q4'].map(ref=>{
         const c=doc.querySelector('c[r="'+ref+'"]');
         return [ref,[c?.querySelector('f')?.textContent,c?.querySelector('v')?.textContent]];
       }));
@@ -93,7 +101,12 @@ async function check(page,url) {
   await dialog.getByLabel('Return range').fill('C2:C4');
   await dialog.getByLabel('Match',{exact:true}).selectOption('2');await dialog.getByLabel('Search order').selectOption('-1');
   await dialog.getByRole('button',{name:'Insert',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  const across='=XLOOKUP("Revenue",A2:A4,B2:C4)';
+  await enter('Q2',across);
+  const down='=XLOOKUP("Last week",A1:C1,A2:C3)';
+  await enter('Q3',down);
   let cells=await savedCells();
+  assert.deepEqual([cells.Q2[1],cells.R2[1],cells.Q3[1],cells.Q4[1]],['42800','45100','42800','320']);
   assert.deepEqual(cells.M3,['ROUND(1.236,2)','1.24']);
   assert.deepEqual(cells.M4,['_xlfn.'+formula.slice(1),'45100']);
   assert.deepEqual(cells.M5,['_xlfn.'+missing.slice(1),'#N/A']);
@@ -105,6 +118,7 @@ async function check(page,url) {
   await page.getByRole('button',{name:'Back to files'}).click();await open();await ready();
   await enter('C2','55555');cells=await savedCells();
   assert.deepEqual(cells.M4,['_xlfn.'+formula.slice(1),'55555']);
+  assert.equal(cells.R2[1],'55555');
   await select('M4');
   await input.evaluate((el,expected)=>new Promise((done,fail)=>{
     const end=Date.now()+3000;

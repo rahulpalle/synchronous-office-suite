@@ -61,3 +61,8 @@ footer {justify-content:center}footer button {height:42px;min-width:44px;display
 #downloads:not(:has(> :not([hidden]))){display:none}
 button:disabled{opacity:.55;cursor:default}
 #enable-meeting-audio{align-self:center}
+
+.tile-pin {position:absolute;z-index:4;top:8px;left:8px;display:grid;place-items:center;width:32px;height:32px;padding:6px;border:0;border-radius:6px;background:#181818;color:#eee}
+.tile-pin svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tile-pin[aria-pressed="true"] {background:#444}
+#tiles:has(.tile-pin[aria-pressed="true"]) .tile:not(:has(.tile-pin[aria-pressed="true"])) {display:none}

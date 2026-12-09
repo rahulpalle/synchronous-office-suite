@@ -93,11 +93,11 @@ const {chromium} = require('playwright');
       assert.equal(rows[p].size,0);
     }
     await page.locator('#nav').getByRole('button',{name:'Notes',exact:true}).click();
-    const imports = page.locator('.notes-import');
-    await imports.locator('summary').click(); await btn(imports,'OneNote pages').click();
+    const imports = page.getByRole('group',{name:'Import',exact:true});
+    await btn(page,'Import').click(); await btn(imports,'OneNote pages').click();
     await btn(dialog,'Connect OneNote').click();
     await page.locator('#crumb').getByText('Notes',{exact:true}).waitFor();
-    await imports.locator('summary').click(); await btn(imports,'OneNote pages').click();
+    await btn(page,'Import').click(); await btn(imports,'OneNote pages').click();
     await btn(dialog,'OneNote fixture').click();
     assert.equal(await page.getByLabel('Content',{exact:true}).inputValue(),'Meeting text');
     assert.ok(await page.getByLabel('Completed',{exact:true}).isChecked());

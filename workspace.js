@@ -62,7 +62,7 @@ function manageFile(file, action) {
       try {await revokeDeletedShares(targets);}
       catch(e) {workspaceAlert('The file is still in Trash. Its shared link could not be revoked. '+e.message);return;}
       finally {submit.disabled=false;}
-      const keys = new Set(files.filter(item => item.trash?.root === file.id && item.officeBlob).flatMap(officeBlobKeys));
+      const keys = new Set(targets.flatMap(officeBlobKeys));
       if (!save(files.filter(item => item.trash?.root !== file.id))) return;
       keys.forEach(key => removeUnusedOfficeBlob(key).catch(console.error));
     } else {
@@ -75,11 +75,15 @@ function manageFile(file, action) {
 }
 
 function pickWorkspaceFile(title, excluded, choose) {
+  chooseLibraryItem(title,files.filter(f=>!f.trash && !excluded.has(f.id)),choose);
+}
+
+function chooseLibraryItem(title, candidates, choose) {
   const dialog=$('file-action-dialog'), area=$('file-action-body');
   $('file-action-title').textContent=title;area.replaceChildren();
   const query=field('Find file','input','',area), list=element('div','','note-file-picker');area.append(list);
   function draw() {
-    const matches=files.filter(f=>!f.trash && !excluded.has(f.id) && f.name.toLowerCase().includes(query.value.toLowerCase()));
+    const matches=candidates.filter(f=>f.name.toLowerCase().includes(query.value.toLowerCase()));
     list.replaceChildren(...matches.map(f=>ribbonTool(f.name,types[f.type][0],()=>{
       dialog.close();choose(f);
     },true)));
@@ -96,6 +100,7 @@ function duplicateFile(file) {
     id: ids.get(item.id),
     name: item === file ? item.name + ' copy' : item.name,
     parent: ids.get(item.parent) ?? item.parent,
+    ...(item.responseSourceForm ? {responseSourceForm:ids.get(item.responseSourceForm) || item.responseSourceForm} : {}),
     source: item.source && { ...item.source, id: ids.get(item.source.id) ?? item.source.id },
     ...(item.type==='Chat' ? {content:item.content.map(m=>typeof m==='string'?m:{...m,links:m.links.map(l=>({...l,id:ids.get(l.id) || l.id}))})} : {}),
     ...(item.type==='Chart' ? {content:remapChartSource(item.content,ids)} : {}),
@@ -148,7 +153,7 @@ async function exportFile(file, useOriginal = false) {
     try {
       for (const item of fileTree(file)) {
         if (!item.officeBlob) { manifest.push(exportRecord(item)); continue; }
-        const { officeBlob, officeVersions, officeOriginal, ...record } = item;
+        const { officeBlob, officeVersions, officeOriginal, officeVersionNames, ...record } = item;
         const safeName = (item.name || 'Untitled').replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(0, 120);
         const path = 'documents/' + manifest.length + '/' + safeName + '.' + item.officeExtension;
         parts[path] = new Uint8Array(await (await savedOfficeBlob(item)).arrayBuffer());
@@ -179,7 +184,7 @@ function documentContent(file) {
     content.append(...file.content.split('\n').map(line => element('div', line)));
     return content;
   }
-  const allowed = new Set(['DIV', 'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'H1', 'H2', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'H3', 'A', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TH', 'TD', 'HR', 'S', 'STRIKE', 'SPAN']);
+  const allowed = new Set(['DIV', 'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'H1', 'H2', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'H3', 'H4', 'H5', 'H6', 'A', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TH', 'TD', 'HR', 'S', 'STRIKE', 'SPAN', 'SUP', 'SUB']);
   const template = document.createElement('template');
   template.innerHTML = file.content?.html ?? '';
   function copy(nodes, target) {
@@ -187,6 +192,7 @@ function documentContent(file) {
       if (node.nodeType === Node.TEXT_NODE) target.append(node.textContent);
       else if (allowed.has(node.tagName)) {
         const child = element(node.tagName.toLowerCase());
+        if(node.tagName==='OL' && /^[1-9]\d{0,8}$/.test(node.getAttribute('start')))child.start=node.start;
         const href = node.getAttribute('href');
         if (node.tagName === 'A' && documentLink(href)) child.setAttribute('href', href);
         preserveDocumentStyle(node, child);
@@ -208,7 +214,7 @@ function documentContent(file) {
   return content;
 }
 
-const documentFonts = ['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana'];
+const documentFonts = officeFontFamilies;
 const documentSizes = [8, 10, 12, 14, 18, 24, 36];
 
 function preserveDocumentStyle(node, child) {
@@ -626,24 +632,79 @@ function localRecordsFor(page) {
   return upcoming.sort(byStart);
 }
 
+function emailImportButton(openDraft, allowAttachments = false) {
+  const input = element('input');
+  input.type = 'file';
+  input.accept = '.eml,.txt,message/rfc822,text/plain';
+  const trigger = ribbonTool('Import email', 'import', () => input.click());
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    trigger.disabled = true;
+    try {
+      if (file.size > 16 * 1024 * 1024) throw Error('Choose an email file under 16 MiB.');
+      if (/\.txt$/i.test(file.name)) {
+        const body = await file.text();
+        if (trigger.isConnected) openDraft({subject:file.name.slice(0,-4), body});
+        return;
+      }
+      const mail = await PostalMimeLibrary.default.parse(await file.arrayBuffer());
+      if (!mail.headers.length) throw Error('Choose an EML email or a plain text file.');
+      if (mail.attachments.length && !allowAttachments &&
+          !await workspaceConfirm('Local drafts support message text only. Import this email without its attachments?', 'Import text')) return;
+      const recipients = mail.to || [];
+      if (trigger.isConnected) openDraft({
+        subject:mail.subject || '',
+        to:recipients.flatMap(entry => entry.group || [entry]).map(entry => entry.address).filter(Boolean).join(', '),
+        body:mail.text || plainMail({html:true, body:mail.html}),
+        attachments:allowAttachments ? mail.attachments.map(part => new File([part.content],part.filename || 'Attachment',{type:part.mimeType})) : []
+      });
+    } catch (error) { workspaceAlert(error.message || 'Could not import this email.'); }
+    finally { trigger.disabled = false; }
+  };
+  return trigger;
+}
+
+function toolbarChoiceMenu(label, glyph, choices, onChange) {
+  const {trigger,panel} = libraryPopup(label,glyph);
+  const options = choices.map((choice,index) => {
+    const option = button(choice, () => {
+      options.forEach(other => other.setAttribute('aria-pressed',String(other === option)));
+      trigger.classList.toggle('is-filtered',index !== 0);
+      trigger.title = label + ' · ' + choice;
+      panel.hidePopover();
+      onChange(index);
+    });
+    option.setAttribute('aria-pressed',String(index === 0));
+    return option;
+  });
+  panel.append(...options);
+  return [trigger,panel];
+}
+
 function renderLocalWorkspace(page, host) {
   const email = isDraftView(page);
   if (page === 'Meetings') { renderMeetings(host); return; }
   if (page === 'Email' && activeMailbox) {renderMailbox(activeMailbox,host);return;}
-  const title = email ? (window.betaAccount?'Workspace drafts':'Local drafts') : (window.betaAccount?'Workspace schedule':'Local schedule');
-  const toolbar = element('div', '', 'app-ribbon');
+  const toolbar = element('div', '', 'library-toolbar records-toolbar');
   const list = element('div');
   const search = element('input');
   search.type = 'search';
   search.placeholder = email ? 'Search drafts' : 'Search schedule';
   search.setAttribute('aria-label',search.placeholder);
   const records = localRecordsFor(page);
-  const order = ribbonSelect('Sort records',email ? ['Subject A–Z','Subject Z–A'] : ['Earliest first','Latest first'],renderList);
-  function renderList() {
+  let recipientFilter = 0, subjectOrder = 0;
+  let scheduleOrder=0, scheduleType=0;
+  function visibleRecords() {
     const term = search.value.trim().toLowerCase();
-    const matches = records.filter(item => [item.title,item.body,item.recipient,item.when].some(value => value?.toLowerCase().includes(term)));
+    const matches = records.filter(item => (!scheduleType || item.type === (scheduleType===1?'event':'meeting')) && (!recipientFilter || Boolean(item.recipient?.trim()) === (recipientFilter === 1)) && [item.title,item.body,item.recipient,item.when].some(value => value?.toLowerCase().includes(term)));
     if (email) matches.sort((a,b) => a.title.localeCompare(b.title));
-    if (order.selectedIndex === 1) matches.reverse();
+    if (email ? subjectOrder === 1 : scheduleOrder === 1) matches.reverse();
+    return matches;
+  }
+  function renderList() {
+    const matches = visibleRecords();
     list.replaceChildren(...matches.map(record => {
       const row = button('',() => editRecord(record),'record-row');
       row.append(element('strong',record.title || (email ? 'Untitled draft' : 'Untitled event')));
@@ -651,13 +712,27 @@ function renderLocalWorkspace(page, host) {
       if (record.recipient) row.append(element('span',record.recipient));
       return row;
     }));
-    if (!matches.length) list.append(element('p',term ? 'No matches.' : (email ? 'No drafts yet.' : 'No upcoming events.')));
+    if (!matches.length) list.append(element('p',search.value.trim() || recipientFilter || scheduleType ? 'No matches.' : (email ? 'No drafts yet.' : 'No upcoming events.')));
   }
   search.oninput = renderList;
-  const newItem = ribbonTool(email ? 'Compose' : 'New event',email ? 'mail' : 'calendar',
-    () => editRecord({type:email ? 'draft' : 'event'}),true);
-  toolbar.append(ribbonGroup(title,newItem),ribbonGroup('Search',search),ribbonGroup('Sort',order));
-  if (page === 'Email' && location.protocol !== 'file:') toolbar.prepend(mailboxSelector(null));
+  const newItem = pageCreate(page === 'Email' ? 'New email' : email ? 'New draft' : 'New event', connectors[page],
+    () => editRecord({type:email ? 'draft' : 'event'}));
+  toolbar.append(toolbarSearch(search),newItem);
+  if (page === 'Email' && workspaceHasServer) toolbar.append(mailboxSelector(null));
+  if (email) {
+    toolbar.append(emailImportButton(mail => editRecord({type:'draft', title:mail.subject, recipient:mail.to, body:mail.body})),
+      ...toolbarChoiceMenu('Filter email','filter',['All drafts','With recipients','Without recipients'],index => {recipientFilter=index;renderList();}),
+      ...toolbarChoiceMenu('Sort email','sort',['Subject A–Z','Subject Z–A'],index => {subjectOrder=index;renderList();}));
+  } else toolbar.append(...toolbarChoiceMenu('Filter schedule','filter',['All items','Events','Meetings'],index=>{scheduleType=index;renderList();}),
+    ...toolbarChoiceMenu('Sort schedule','sort',['Earliest first','Latest first'],index=>{scheduleOrder=index;renderList();}));
+  toolbar.append(...toolbarMore(email ? 'More email actions' : 'More schedule actions', [
+    email ? [page==='Drafts'?'Export list':'Export drafts', () => chartExportCsv('Email drafts', [
+      ['Subject','To','Body'], ...visibleRecords().map(r=>[r.title,r.recipient,r.body])])]
+      : ['Export as CSV', () => chartExportCsv('Schedule', [
+        ['Title','Start','End','Location'], ...visibleRecords().map(r=>[r.title,r.when,r.end,r.location])])],
+    ...(email && workspaceHasServer ? [['Manage accounts',()=>openWorkspaceSettings('connections')]] : []),
+    ...(!email ? [['Open calendar',()=>navigate('Calendar')]] : [])
+  ]));
   host.append(toolbar,list);
   renderList();
 }
@@ -737,7 +812,7 @@ function editRecord(record, occurrence = null) {
     meetingLink.value = record.url ?? '';
     meetingLink.placeholder = 'https://';
     meetingLink.oninput = () => meetingLink.setCustomValidity('');
-    if (location.protocol !== 'file:') {
+    if (workspaceHasServer) {
       const addRoom = button('Add Synchronous meeting', async () => {
         addRoom.disabled=true;
         try {
@@ -770,7 +845,7 @@ function editRecord(record, occurrence = null) {
   if (email) {
     const id = record.id || crypto.randomUUID();
     const draft = () => ({...record, id, title:title.value.trim(), recipient:extra.value, body:body.value});
-    let baseline = JSON.stringify(draft()), timer;
+    let baseline = !record.id && (record.title || record.recipient || record.body) ? '' : JSON.stringify(draft()), timer;
     const feedback = element('span','','draft-save-status');
     feedback.setAttribute('role','status');
     function saveDraft() {
@@ -890,7 +965,7 @@ function editRecord(record, occurrence = null) {
       meetingLink.reportValidity();
       return;
     }
-    if(record.type==='meeting' && !record.id && !meetingLink.value.trim() && location.protocol!=='file:'){
+    if(record.type==='meeting' && !record.id && !meetingLink.value.trim() && workspaceHasServer){
       creatingRoom=true;
       const submit=event.submitter;
       if(submit)submit.disabled=true;

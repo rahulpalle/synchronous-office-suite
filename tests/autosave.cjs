@@ -13,8 +13,8 @@ async function verify(browser,url) {
   const toggle=page.getByRole('switch',{name:'Autosave',exact:true});
   const button=name=>page.getByRole('button',{name,exact:true});
   const back=()=>button('Back to files').click();
-  const openNew=(type,name,lightweight=true)=>page.evaluate(([type,name,lightweight])=>
-    openWorkspaceFile(create(type,name),true,{lightweight,blank:true}),[type,name,lightweight]);
+  const openNew=(type,name)=>page.evaluate(([type,name])=>
+    openWorkspaceFile(create(type,name),true,{blank:true}),[type,name]);
   const read=name=>page.evaluate(name=>JSON.parse(localStorage.getItem('synchronous.files')).find(f=>f.name===name),name);
   const waitSaved=name=>page.waitForFunction(name=>JSON.parse(localStorage.getItem('synchronous.files')).some(f=>f.name===name),name);
   const peer=await context.newPage();
@@ -39,27 +39,15 @@ async function verify(browser,url) {
   assert.equal((await read('Autosave note')).content,'saved by closing');
   await peer.close();
 
-  for(const type of ['Doc','Sheet','Slide','Drawing','Form','Chart','Chat']){
+  for(const type of ['Form','Chart','Chat']){
     const title='Autosave '+type;
     await openNew(type,title);
-    if(type==='Doc') await page.getByRole('textbox',{name:'Document content'}).fill('A draft');
-    if(type==='Sheet') await button('Add worksheet').click();
-    if(type==='Slide') await button('New slide').click();
-    if(type==='Drawing'){
-      const canvas=page.locator('.drawing-canvas');
-      await canvas.scrollIntoViewIfNeeded();const r=await canvas.boundingBox();
-      await page.mouse.move(r.x+12,r.y+12);await page.mouse.down();await page.mouse.move(r.x+35,r.y+44);await page.mouse.up();
-    }
     if(type==='Form') await page.getByLabel('Question',{exact:true}).fill('A question');
     if(type==='Chart') await page.getByLabel('File name',{exact:true}).fill(title+' report');
     if(type==='Chat') await page.getByRole('textbox',{name:'Message',exact:true}).fill('unfinished');
     const name=type==='Chart'?title+' report':title;
     await waitSaved(name);
     const file=await read(name);
-    if(type==='Doc') assert.match(file.content.html,/A draft/);
-    if(type==='Sheet') assert.equal(file.content.worksheets.length,2);
-    if(type==='Slide') assert.equal(file.content.length,2);
-    if(type==='Drawing') assert.ok(file.content[0].points.length>=2);
     if(type==='Form') assert.equal(file.content.fields[0].label,'A question');
     if(type==='Chat'){
       assert.deepEqual(file.content,[]);assert.equal(file.chatDraft.text,'unfinished');
@@ -79,18 +67,18 @@ async function verify(browser,url) {
   await page.reload();await openNew('Note','Reopened');assert.equal(await toggle.getAttribute('aria-checked'),'false');
   await toggle.click();await back();
   await page.locator('#nav').getByRole('button',{name:'Drafts',exact:true}).click();
-  await button('Compose').click();
+  await button('New draft').click();
   const modal=page.locator('#file-action-dialog');
   await modal.getByLabel('Message',{exact:true}).fill('Unfinished email');
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('synchronous.records')||'[]').some(r=>r.body==='Unfinished email'));
   await modal.getByLabel('Subject',{exact:true}).fill('One draft');
   await modal.getByRole('button',{name:'Close draft'}).click();
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('synchronous.records')).filter(r=>r.type==='draft').map(r=>r.title)),['One draft']);
-  console.log('Lightweight file editors, chat drafts, email drafts, cross-tab preferences, manual save, discard and reopening passed.');
+  console.log('Forms, reports, chat drafts, email drafts, cross-tab preferences, manual save, discard and reopening passed.');
 
   for(const type of ['Doc','Sheet','Slide','Drawing']){
     const title='Native '+type;
-    await openNew(type,title,false);
+    await openNew(type,title);
     const frame=page.frameLocator('.office-frame');
     await frame.getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:120000});
     await page.waitForFunction(()=>!document.querySelector('.native-file-actions [aria-label="Save"]').disabled);
@@ -101,6 +89,15 @@ async function verify(browser,url) {
       await address.fill('A1');await address.press('Enter');
       const formula=frame.getByRole('textbox',{name:'Cell value or formula'});
       await formula.fill('8493');await formula.press('Enter');
+    }
+    if(type==='Sheet')await frame.getByRole('button',{name:'Add worksheet'}).click();
+    if(type==='Slide')await frame.locator('#commands [data-command=".uno:InsertPage"]').click();
+    if(type==='Drawing'){
+      await frame.getByRole('tab',{name:'Draw',exact:true}).click();
+      await frame.getByRole('button',{name:'Insert Rectangle',exact:true}).click();
+      const r=await frame.locator('canvas[aria-busy="false"]').boundingBox();
+      await page.mouse.move(r.x+r.width*.45,r.y+r.height*.46);await page.mouse.down();
+      await page.mouse.move(r.x+r.width*.55,r.y+r.height*.55,{steps:12});await page.mouse.up();
     }
     if(type==='Doc'){
       await frame.locator('canvas').first().focus();await page.keyboard.type('Saved with autosave');
@@ -117,6 +114,16 @@ async function verify(browser,url) {
     if(type==='Doc'){
       await page.locator('.office-frame').waitFor({state:'detached'});
       assert.match((await read(title+' edited')).officeExcerpt,/and a final change/);
+    }
+    if(type!=='Doc'){
+      const count=await page.evaluate(async({file,type})=>{
+        const archive=await readOfficeArchive(await savedOfficeBlob(file));
+        if(type==='Sheet')return archive.names.filter(path=>/^xl\/worksheets\/sheet\d+\.xml$/.test(path)).length;
+        if(type==='Slide')return archive.names.filter(path=>/^ppt\/slides\/slide\d+\.xml$/.test(path)).length;
+        const xml=await (await archive.read('content.xml',8000000)).text();
+        return new DOMParser().parseFromString(xml,'application/xml').getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:drawing:1.0','rect').length;
+      },{file,type});
+      assert.equal(count,type==='Drawing'?1:2,'Autosaved '+type+' content');
     }
     if(type==='Sheet') assert.match(file.officeExcerpt,/8493/);
     if(type==='Sheet') {

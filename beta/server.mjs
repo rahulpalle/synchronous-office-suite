@@ -12,7 +12,9 @@ import {createSmsSettings} from './sms-settings.mjs';
 import {createReportSources} from '../report-data-sources.mjs';
 import {createReportRefresh} from './report-refresh.mjs';
 import {meetingNetwork} from '../meeting-service.mjs';
-import {accountFileSizes,accountFileStorage,assistantUsageSince,authenticate,body,changeAccountPassword,filesOf,hash,issueInvite,issueRecovery,openBetaDatabase,putBlob,readState,recordAssistantUsage,requireValue,send,token,transaction,writeState} from './database.mjs';
+import {sharedFileAction} from '../deploy/shared-files.mjs';
+import {handleMessages} from './messages.mjs';
+import {accountFileSizes,accountFileStorage,assistantUsageSince,authenticate,body,changeAccountPassword,checkAccountFileQuota,filesOf,hash,issueInvite,issueRecovery,openBetaDatabase,putBlob,readState,recordAssistantUsage,requireValue,send,token,transaction,writeState} from './database.mjs';
 
 const publicFile=new Map([['/beta/login',['login.html','text/html']],['/beta/login.js',['login.js','text/javascript']],['/beta/login.css',['login.css','text/css']],['/beta/client.js',['client.js','text/javascript']],['/beta/merge.js',['merge.js','text/javascript']],['/beta/sheet-equation.js',['sheet-equation.js','text/javascript']]]);
 const guestMeetingAssets=new Set(['/call.html','/call.css','/call.js','/call-recorder.js','/workspace-dialog.js','/workspace-dialog.css','/zip-store.js']);
@@ -112,6 +114,26 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         requireValue(redirect && method==='GET' || call || path==='/beta/session.js' && method==='GET',409,'This tab belongs to a different account. Reload to continue.');
       }
       req.workspaceAccount=person.id;
+      if(path==='/beta/shared-files'){
+        const action=uri.searchParams.get('action'), id=uri.searchParams.get('id');
+        requireValue(method==='GET'?action==='file-open':method==='POST' && ['file-save','file-access','file-create'].includes(action),405,'Unknown file action.');
+        const store={
+          validUser:email=>typeof email==='string' && email.length<=254 && /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email),
+          read(key){
+            if(key.startsWith('users/'))return db.prepare('SELECT id FROM accounts WHERE email=?').get(key.slice(6));
+            const row=db.prepare('SELECT value, revision FROM shared_file_versions WHERE key=?').get(key);
+            return row && {value:JSON.parse(row.value),etag:row.revision};
+          },
+          write(key,record,options){
+            if(!options)return db.prepare('INSERT INTO shared_file_versions VALUES(?,?,?)').run(key,record.revision,JSON.stringify(record));
+            const result=db.prepare('UPDATE shared_file_versions SET revision=?,value=? WHERE key=? AND revision=?').run(record.revision,JSON.stringify(record),key,options.ifMatch);
+            requireValue(result.changes===1,409,'The shared file changed. Reopen it.');
+          }
+        };
+        const data=method==='POST'?JSON.parse(await body(req,3*1024*1024)):undefined;
+        return send(res,200,await sharedFileAction(store,person.email,action,id,data));
+      }
+      if(path==='/beta/messages')return await handleMessages(db,req,res,uri,person.id,countAttempt);
       if(path==='/beta/sms' || path.startsWith('/beta/sms/'))return await sms.handle(req,res,path,person.id);
       if(path==='/beta/account/sessions' && method==='GET'){
         const {count}=db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE account=? AND expires>? AND key<>?').get(person.id,Date.now(),hash(key));
@@ -177,6 +199,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
           for(const c of changes)writeState(db,person.id,c.key,mergeWorkspaceState(c.key,c.before,c.after,readState(db,person.id,c.key)));
           const {used}=db.prepare('SELECT COALESCE(SUM(length(value)),0) AS used FROM state WHERE account=?').get(person.id);
           requireValue(used<=16*1024*1024,413,'Workspace metadata has reached its limit.');
+          checkAccountFileQuota(db,person.id);
         });
         return send(res,200,snapshot(db,person.id),{ETag:stateTag(db,person.id)});
       }
@@ -186,7 +209,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
           const b=db.prepare('SELECT data FROM blobs WHERE account=? AND key=?').get(person.id,blob[1]);requireValue(b,404,'File revision unavailable.');
           res.setHeader('Content-Type','application/octet-stream');return res.end(b.data);
         }
-        if(method==='PUT'){const bytes=await body(req,32*1024*1024);putBlob(db,person.id,blob[1],bytes);return send(res,200,{ok:true});}
+        if(method==='PUT'){const bytes=await body(req,32*1024*1024);transaction(db,()=>putBlob(db,person.id,blob[1],bytes));return send(res,200,{ok:true});}
         if(method==='DELETE'){
           if(!filesOf(db,person.id).some(f=>[f.officeBlob,f.officeOriginal?.key,...(f.officeVersions || []).map(v=>v.key),f.meetingArchiveKey].includes(blob[1])))db.prepare('DELETE FROM blobs WHERE account=? AND key=?').run(person.id,blob[1]);
           return send(res,200,{ok:true});
@@ -198,24 +221,25 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         const converted=await fetcher(new URL('/cool/convert-to/odg',discoveryOrigin || editorOrigin),{method:'POST',body:form,signal:AbortSignal.timeout(60000),redirect:'error'});
         requireValue(converted.ok,422,'The editor could not convert this diagram.');res.setHeader('Content-Type','application/vnd.oasis.opendocument.graphics');return res.end(Buffer.from(await converted.arrayBuffer()));
       }
-      if(/^\/beta\/preview\/(docx?|xlsx?|pptx?|odt|ods|odp)$/.test(path) && method==='POST'){
+      if((/^\/beta\/preview\/(docx?|xlsx?|pptx?|odt|ods|odp|odg|rtf)$/.test(path) || path==='/beta/recalculate/xlsx') && method==='POST'){
+        const excel=path==='/beta/recalculate/xlsx';
         const ext=path.split('/').at(-1),content=await body(req,8*1024*1024),form=new FormData();
         form.set('data',new Blob([content]),'preview.'+ext);
-        const converted=await fetcher(new URL('/cool/convert-to/pdf',discoveryOrigin || editorOrigin),{
+        const converted=await fetcher(new URL('/cool/convert-to/'+(excel?'xlsx':'pdf'),discoveryOrigin || editorOrigin),{
           method:'POST',body:form,signal:AbortSignal.timeout(60000),redirect:'error'
         });
         requireValue(converted.ok,422,'The editor could not render this attachment.');
         requireValue(converted.body,422,'The editor returned an empty preview.');
         const pdf=await body(converted.body,48*1024*1024);
-        requireValue(pdf.subarray(0,5).toString()==='%PDF-',422,'The editor did not return a PDF.');
-        res.setHeader('Content-Type','application/pdf');return res.end(pdf);
+        requireValue(excel?pdf.subarray(0,2).toString()==='PK':pdf.subarray(0,5).toString()==='%PDF-',422,'The editor returned an invalid document.');
+        res.setHeader('Content-Type',excel?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/pdf');return res.end(pdf);
       }
       if(path.startsWith('/beta/office/'))return await office.api(req,res,path,person);
       if(method==='GET' && (path==='/' || path==='/index.html')){
         const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
         res.setHeader('Content-Type','text/html; charset=utf-8');res.setHeader('X-Frame-Options','DENY');
         res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src blob: "+editorOrigin+"; form-action 'self' "+editorOrigin+"; connect-src 'self' https:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-        return res.end(html.replace('<script src="account-storage.js"', '<script src="/beta/session.js" defer></script><script src="/beta/merge.js" defer></script><script src="/beta/sheet-equation.js" defer></script><script src="/beta/client.js" defer></script><script src="account-storage.js"'));
+        return res.end(html.replace('<script src="account-storage.js"', '<script src="/beta/session.js" defer></script><script src="/beta/merge.js" defer></script><script src="/vendor/math/load-renderer.js" defer></script><script src="/beta/sheet-equation.js" defer></script><script src="/beta/client.js" defer></script><script src="account-storage.js"'));
       }
       return await base(req,res);
     }catch(e){if(!res.headersSent)send(res,e.status || (e instanceof SyntaxError?400:500),{error:e.status?e.message:e instanceof SyntaxError?'Invalid request.':'The beta service could not complete this request.'});else res.end();}

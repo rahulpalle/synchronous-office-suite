@@ -12,11 +12,11 @@
 .shared-report-cards h2{font-size:16px;margin:0 0 10px}.shared-report-cards strong{font-size:28px}
 .shared-report-cards details{overflow:auto;font-size:13px;margin-top:8px}
 .shared-report-cards table{width:100%;border-collapse:collapse}.shared-report-cards td,.shared-report-cards th{text-align:left;padding:5px;border-bottom:1px solid #292929}
-.shared-report-cards td button{font:inherit;padding:2px 4px;background:transparent;text-decoration:underline}.shared-plot{height:240px}
+.shared-report-cards td button{font:inherit;padding:2px 4px;background:transparent;text-decoration:underline}.shared-plot{height:calc(240px + var(--report-key-height,0px))}
 .shared-report-facets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(185px,calc((100% + 8px) / var(--report-columns,2) - 8px))),1fr));gap:8px}
 .shared-report-facet{border:1px solid #292929;border-radius:6px;min-width:0;overflow:hidden}
 .shared-report-facet h3,.shared-report-facet p{font-size:13px;margin:8px 10px;overflow-wrap:anywhere}
-.shared-report-facet .shared-plot{height:200px}
+.shared-report-facet .shared-plot{height:calc(200px + var(--report-key-height,0px))}
 .shared-plot-message{font-size:12px;color:#bbb}
 @media(max-width:720px){.shared-report-facets{grid-template-columns:1fr}}
 .shared-calendar-agenda{display:grid;gap:14px}
@@ -28,7 +28,8 @@
 .shared-calendar-agenda time{font-size:13px;color:#aaa}
 .shared-calendar-agenda strong{font-size:14px;font-weight:600;overflow-wrap:anywhere}
 @media(max-width:480px){.shared-calendar-agenda li{grid-template-columns:1fr;gap:4px}}
-nav[aria-label="Report pages"]{display:flex;gap:6px;flex-wrap:wrap}
+nav[aria-label="Report pages"]{position:sticky;bottom:0;display:flex;gap:4px;overflow-x:auto;padding:5px;background:#080808;border-top:1px solid #303030}
+nav[aria-label="Report pages"] button{flex:none;white-space:nowrap}
 nav[aria-label="Report pages"] button[aria-pressed=true]{background:#393939;color:#fff}
 
 .form-grid-scroll{max-width:100%;overflow-x:auto;margin-block:8px}
@@ -39,3 +40,8 @@ nav[aria-label="Report pages"] button[aria-pressed=true]{background:#393939;colo
 .form-scale{display:flex;flex-wrap:wrap;gap:8px;margin-block:8px}
 .form-scale label{display:flex;align-items:center;gap:5px}
 #file-loading{color:#aaa;text-align:center;font-size:14px}
+
+:root{accent-color:#c6c6c6;-webkit-tap-highlight-color:rgba(255,255,255,.12)}
+::selection{background:#555;color:#fff}
+.form-brand-heading{display:flex;align-items:center;gap:1rem;border-inline-start:4px solid;padding:1rem;border-radius:.35rem}
+.form-brand-heading img{width:6rem;max-width:25%;height:auto}

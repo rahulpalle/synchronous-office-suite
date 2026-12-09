@@ -2,6 +2,7 @@
   "name": "synchronous-workspace",
   "private": true,
   "scripts": {
+    "build:query-worker": "esbuild deploy/query-browser.cjs --bundle --platform=browser --minify --outfile=vendor/query/worker.js",
     "office:install": "node office/install.mjs",
     "prestart": "npm run office:install",
     "start": "node server.mjs",
@@ -9,24 +10,40 @@
     "test:assistant": "node tests/assistant-actions-settings.cjs && node tests/assistant-artifacts.cjs && node tests/assistant-selection.cjs",
     "test:autosave": "node tests/autosave.cjs",
     "test:office-bars": "node tests/docs-sheets-toolbar.cjs",
+    "test:editor-navigation": "node tests/editor-navigation.cjs",
     "test:sheet-functions": "node tests/sheet-function-library.cjs",
     "test:office-gallery": "node tests/office-gallery.cjs",
+    "test:workflow-builder": "node tests/workflow-builder.cjs",
+    "test:financial-planning": "node tests/financial-planning.cjs",
     "test:webkit": "node tests/webkit-pilot.cjs",
-    "test": "node tests/beta-smoke.cjs && node tests/file-library.cjs && npm run test:autosave && node tests/charts-chats.cjs && npm run test:assistant && node tests/calendar-workspace.cjs && node tests/shared-workspace.cjs && node tests/workspace-recovery.cjs && node tests/meeting-notes.cjs && node tests/meeting-room.cjs && node tests/calendar-providers.cjs && node tests/connected-apps.cjs && node tests/office-workspace.cjs && node tests/office-insertion.cjs && node tests/office-commands.cjs && npm run test:office-bars && node tests/slides-drawings-clipboard.cjs && node tests/office-file-actions.cjs && node tests/office-shape-controls.cjs && node tests/sheet-validation.cjs && node tests/sheet-lookups.cjs && npm run test:sheet-functions && node tests/workspace-control-actions.cjs && npm run test:hosted",
+    "test": "node tests/beta-smoke.cjs && node tests/file-library.cjs && npm run test:autosave && node tests/charts-chats.cjs && npm run test:assistant && node tests/calendar-workspace.cjs && node tests/shared-workspace.cjs && node tests/workspace-recovery.cjs && node tests/meeting-notes.cjs && node tests/meeting-room.cjs && node tests/calendar-providers.cjs && node tests/connected-apps.cjs && node tests/office-workspace.cjs && node tests/office-insertion.cjs && node tests/document-mail-merge.cjs && node tests/brand-workflow.cjs && node tests/sheet-data-exchange.cjs && node tests/slide-recording.cjs && node tests/connected-editors.cjs && node tests/office-commands.cjs && npm run test:office-bars && npm run test:editor-navigation && node tests/slides-drawings-clipboard.cjs && node tests/office-file-actions.cjs && node tests/office-shape-controls.cjs && node tests/sheet-validation.cjs && node tests/sheet-lookups.cjs && npm run test:sheet-functions && node tests/workspace-control-actions.cjs && npm run test:hosted && npm run test:messages",
     "beta:start": "node beta/server.mjs",
     "beta:invite": "node beta/server.mjs invite",
     "test:hosted": "node --test tests/hosted-beta.mjs",
+    "test:messages": "node tests/message-replies.cjs",
     "test:hosted-office": "node tests/hosted-office.cjs",
     "test:hosted-scout": "node tests/hosted-scout-bridge.cjs",
     "test:hosted-meeting": "node tests/hosted-meeting.cjs",
     "test:turn": "node tests/turn-relay.cjs",
     "beta:recover": "node beta/server.mjs recover",
-    "test:deployed": "node tests/deployed-beta.cjs"
+    "test:deployed": "node tests/deployed-beta.cjs",
+    "test:public-messages": "node tests/public-messages.cjs"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "playwright": "1.62.1"
+  },
+  "dependencies": {
+    "@microsoft/powerquery-parser": "^6.1.0",
+    "@vercel/blob": "2.9.0",
+    "@vercel/functions": "^3.12.2"
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "4.6.6"
+    }
   }
 }

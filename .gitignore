@@ -2,6 +2,7 @@ office/runtime/
 node_modules/
 .synchronous-data/
 deploy/.env
+supabase/.temp/
 *.partial
 .DS_Store
 /dist/*.tar.gz

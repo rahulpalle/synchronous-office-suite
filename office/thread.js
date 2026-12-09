@@ -4,6 +4,7 @@ Module.zetajs.then(bridge => {
   const desktop = css.frame.Desktop.create(bridge.getUnoComponentContext());
   const port = bridge.mainPort;
   const prop = (Name, Value) => new css.beans.PropertyValue({ Name, Value });
+  let sheetCharts;
   const formats = {
     docx: ['swriter', 'Office Open XML Text'],
     xlsx: ['scalc', 'Calc MS Excel 2007 XML'],
@@ -20,6 +21,32 @@ Module.zetajs.then(bridge => {
     const compiled=standaloneLookup(formula);
     if(compiled!==formula)hasLookupFallbacks=true;
     return compiled;
+  }
+  function setLookupArray(sheet,target,raw,compiled){
+    const shape=lookupSpillShape(raw);
+    if(!shape || raw===compiled)return false;
+    const {Row:r,Column:c}=target.getCellAddress();
+    if(c+shape.cols>sheet.getColumns().getCount() || r+shape.rows>sheet.getRows().getCount())
+      throw Error('The lookup result extends beyond the worksheet.');
+    const range=sheet.getCellRangeByPosition(c,r,c+shape.cols-1,r+shape.rows-1);
+    if(sheet.isProtected())throw Error('Unprotect the sheet before inserting an array formula.');
+    // A merged cell consumes neighboring addresses even when they contain no text.
+    const merged=sheet.createCursorByRange(range);
+    merged.collapseToMergedArea();
+    const extent=merged.getRangeAddress();
+    if(range.getIsMerged() || extent.StartRow!==r || extent.StartColumn!==c ||
+      extent.EndRow!==r+shape.rows-1 || extent.EndColumn!==c+shape.cols-1)
+      throw Error('Unmerge the cells where the lookup result would appear.');
+    const contents=range.getFormulaArray();
+    if(contents.some((row,y)=>row.some((formula,x)=>(x || y) && formula!=='')))
+      throw Error('Clear the cells where the lookup result would appear.');
+    // Convert the visible Excel syntax to Calc API syntax before creating the array.
+    const original=target.getFormula();
+    try{
+      target.setPropertyValue('FormulaLocal',compiled);
+      range.setArrayFormula(target.getFormula());
+    }catch(error){target.setFormula(original);throw error;}
+    return true;
   }
   function repairUnsupportedLookups(){
     if(!model || formats[extension][0]!=='scalc' || checkedLookupRevision===revision || model.isReadonly())return;
@@ -43,7 +70,11 @@ Module.zetajs.then(bridge => {
               if(sheet.isProtected() && target.getPropertyValue('CellProtection').IsLocked)continue;
               const local=target.getPropertyValue('FormulaLocal');
               const compiled=compatibleFormula(local.replace(/^=com\.microsoft\.xlookup\(/i,'=XLOOKUP('));
-              if(compiled!==local && compiled.includes(lookupMarker))target.setPropertyValue('FormulaLocal',compiled);
+              if(compiled!==local && compiled.includes(lookupMarker)){
+                try{
+                  if(!setLookupArray(sheet,target,local,compiled))target.setPropertyValue('FormulaLocal',compiled);
+                }catch(error){port.postMessage({kind:'view-feedback',message:error.message || 'Could not expand the lookup result.'});}
+              }
             }
           }
         }
@@ -275,7 +306,7 @@ Module.zetajs.then(bridge => {
   // Complete these edits in order even if the user immediately changes ribbon tabs.
   const orderedEdits = new Set(['.uno:Undo','.uno:Redo','.uno:Cut','.uno:Copy','.uno:InsertRowsBefore','.uno:InsertRowsAfter',
     '.uno:InsertColumnsBefore','.uno:InsertColumnsAfter','.uno:DeleteRows','.uno:DeleteColumns',
-    '.uno:SelectTable','.uno:EntireRow','.uno:EntireColumn',
+    '.uno:SelectAll','.uno:Bold','.uno:Italic','.uno:Underline','.uno:SelectTable','.uno:EntireRow','.uno:EntireColumn',
     '.uno:NextTrackedChange','.uno:PreviousTrackedChange','.uno:AcceptTrackedChange','.uno:RejectTrackedChange',
     '.uno:AcceptTrackedChangeToNext','.uno:RejectTrackedChangeToNext','.uno:AcceptAllTrackedChanges','.uno:RejectAllTrackedChanges',
     '.uno:InsertContentControl','.uno:InsertPlainTextContentControl','.uno:InsertCheckboxContentControl',
@@ -413,6 +444,7 @@ Module.zetajs.then(bridge => {
           const value = bridge.fromAny(event.State);
           entry.state = { kind: 'command-state', id, enabled: event.IsEnabled,
             display: id==='.uno:CharFontName' ? value?.Name : id==='.uno:FontHeight' ? value?.Height :
+              ['.uno:Color','.uno:CharBackColor','.uno:BackgroundColor'].includes(id) && Number.isInteger(value) ? value :
               id==='.uno:AssignLayout' ? controller.getCurrentPage?.()?.getPropertyValue('Layout') :
               shapeSettings.has(id) ? value : undefined,
             checked: typeof value === 'boolean' ? value : undefined };
@@ -426,6 +458,75 @@ Module.zetajs.then(bridge => {
       port.postMessage({kind:'command-state', id, generation, supported:false, enabled:false});
       console.warn('Unavailable office command', id, error?.message || error?.Message || String(error));
     }
+  }
+  function buildPivotCharts(plan){
+    if(formats[extension][0]!=='scalc' || !canChangeWorksheets())throw Error('This workbook does not allow Scout to add worksheets.');
+    const {headers,rows,dimension,measures,change,types}=plan;
+    const sheets=model.getSheets(),controller=model.getCurrentController(),previous=controller.getActiveSheet();
+    const added=[];
+    function addSheet(base){
+      let name=base;
+      for(let i=2;sheets.hasByName(name);i++)name=base+' '+i;
+      sheets.insertNewByName(name,sheets.getCount());added.push(name);return sheets.getByName(name);
+    }
+    const ctx=bridge.getUnoComponentContext(),services=ctx.getServiceManager();
+    const createChartService=name=>services.createInstanceWithContext('com.sun.star.chart2.'+name,ctx);
+    const anyCell=v=>typeof v==='number'?new bridge.Any(bridge.type.double,v):v;
+    let destination,result;
+    model.lockControllers();
+    try{
+      const source=addSheet('Source data'),output=addSheet('Pivot charts');
+      const range=source.getCellRangeByPosition(0,0,headers.length-1,rows.length);
+      range.setDataArray([headers,...rows.map(r=>r.map(anyCell))]);
+      const tables=output.getDataPilotTables(),descriptor=tables.createDataPilotDescriptor();
+      descriptor.setSourceRange(range.getRangeAddress());
+      const fields=descriptor.getDataPilotFields();
+      fields.getByIndex(dimension).setPropertyValue('Orientation',css.sheet.DataPilotFieldOrientation.ROW);
+      for(const col of measures){
+        const f=fields.getByIndex(col);
+        f.setPropertyValue('Orientation',css.sheet.DataPilotFieldOrientation.DATA);
+        f.setPropertyValue('Function',css.sheet.GeneralFunction.SUM);
+      }
+      descriptor.getDataLayoutField().setPropertyValue('Orientation',css.sheet.DataPilotFieldOrientation.COLUMN);
+      descriptor.setPropertyValue('ShowFilterButton',false);
+      const pivotName=output.getName().replaceAll(' ','')+'Summary';
+      tables.insertNewByName(pivotName,output.getCellByPosition(0,0).getCellAddress(),descriptor);
+      const pivot=tables.getByName(pivotName),bounds=pivot.getOutputRange();
+      function total(){
+        if(!change)return;
+        return output.getCellByPosition(bounds.StartColumn+1+measures.indexOf(change.column),bounds.EndRow).getValue();
+      }
+      const before=total(),charts=output.getPivotCharts(),chartLeft=output.getCellByPosition(bounds.EndColumn+2,0).getPropertyValue('Position').X;
+      for(const [i,[label,template]] of types.entries()){
+        const rect=new css.awt.Rectangle({X:chartLeft,Y:i*8100,Width:14500,Height:7700});
+        charts.addNewByName('',rect,pivotName);
+        const page=output.getDrawPage(),doc=page.getByIndex(page.getCount()-1).getPropertyValue('Model');
+        const manager=doc.getChartTypeManager();
+        const chartTemplate=manager.createInstance('com.sun.star.chart2.template.'+template);
+        if(!chartTemplate)throw Error('The chart engine could not create '+label+'.');
+        const diagram=doc.getFirstDiagram();
+        chartTemplate.changeDiagram(diagram);
+        if(!diagram.getLegend())diagram.setLegend(createChartService('Legend'));
+        diagram.getLegend().setPropertyValue('Show',true);
+        const title=createChartService('Title'),text=createChartService('FormattedString');
+        text.setString(label+' by '+headers[dimension]);title.setText([text]);doc.setTitleObject(title);
+      }
+      if(change)source.getCellByPosition(change.column,1).setValue(change.to);
+      pivot.refresh();
+      const after=total();
+      if(change && Math.abs((after-before)-(change.to-change.from))>1e-8*Math.max(1,Math.abs(after),Math.abs(before)))
+        throw Error('The pivot total did not reconcile after refreshing the source.');
+      sheetCharts.sync();
+      destination=output;
+      result={count:charts.getCount(),before,after};
+    }catch(error){
+      controller.setActiveSheet(previous);
+      for(const name of added.reverse())if(sheets.hasByName(name))sheets.removeByName(name);
+      throw error;
+    }finally{model.unlockControllers();}
+    controller.setActiveSheet(destination);
+    controller.select(destination.getCellByPosition(0,0));
+    return result;
   }
   function chartSource(worksheet) {
     const sheets = model.getSheets();
@@ -537,14 +638,30 @@ Module.zetajs.then(bridge => {
     const advanceAfter=page.getPropertyValue('Change')===1 ? page.getPropertyValue('HighResDuration') : null;
     port.postMessage({kind:'show-slide',output,index,pageIndex:visible[index],count:visible.length,sequence:request.sequence,notes:notes.join('\n'),effect,advanceAfter});
   }
-  function selectionState(pickId,addressRequest,editCell=false,focusSlide=false) {
+  let statistic='SUM',outlineRanges=[],outlineRevision=-1;
+  function sendDocumentOutline(){
+    const headings=[],ranges=[];
+    const paragraphs=model.getText().createEnumeration();
+    while(paragraphs.hasMoreElements()){
+      const paragraph=paragraphs.nextElement();
+      if(!paragraph.supportsService?.('com.sun.star.text.Paragraph'))continue;
+      const level=paragraph.getPropertyValue('OutlineLevel');
+      if(level<1 || level>10)continue;
+      const title=paragraph.getString().trim();
+      if(!title)continue;
+      headings.push({title,level});ranges.push(paragraph.getStart());
+    }
+    outlineRanges=ranges;outlineRevision=revision;
+    port.postMessage({kind:'document-outline',headings,revision});
+  }
+  function selectionState({pickId,addressRequest,editCell=false,focusSlide=false,goalSeek=false,browseFunctions=false}={}) {
     const controller=model.getCurrentController(),factory=formats[extension][0];
     if (factory==='scalc') {
       const sheet=controller.getActiveSheet(), selection=controller.getSelection();
       const range=selection?.getRangeAddress?.() || selection?.getRangeAddresses?.()[0];
       const sheets=model.getSheets();
       const visible=visibleWorksheets(sheets);
-      const view={kind:'navigation-state',pickId,addressRequest,editCell,sheet:sheet.getName(),canAddSheet:canChangeWorksheets(),
+      const view={kind:'navigation-state',pickId,addressRequest,editCell,goalSeek,browseFunctions,sheet:sheet.getName(),canAddSheet:canChangeWorksheets(),
         sheets:visible,hiddenSheets:sheets.getElementNames().filter(name=>!visible.includes(name)),
         sheetDetails:worksheetDetails(sheets,visible),canProtectSheet:!model.isReadonly()};
       if (!range){port.postMessage({...view,address:'',value:''});return;}
@@ -555,10 +672,16 @@ Module.zetajs.then(bridge => {
         return letters+(row+1);
       }
       const start=cellAddress(range.StartColumn,range.StartRow),end=cellAddress(range.EndColumn,range.EndRow);
+      if(start!==end || (selection.getRangeAddresses?.()?.length || 0)>1){
+        try{
+          const result=selection.computeFunction(css.sheet.GeneralFunction[statistic]);
+          view.statistic=Number.isFinite(result)?result:null;
+        }catch{view.statistic=null;}
+      }
       port.postMessage({...view,address:start,range:start===end?start:start+':'+end,value:displayedLookup(cell.getPropertyValue('FormulaLocal'))});
     } else if (['simpress','sdraw'].includes(factory)) {
       const page=controller.getCurrentPage();
-      const view={kind:'navigation-state',count:model.getDrawPages().getCount(),index:page.getPropertyValue('Number')-1,
+      const view={kind:'navigation-state',count:model.getDrawPages().getCount(),index:page.getPropertyValue('Number')-1,canReorder:!model.isReadonly(),revision,
         pageRatio:page.getPropertyValue('Width')/page.getPropertyValue('Height'),focusSlide};
       if (factory === 'simpress') view.layout = page.getPropertyValue('Layout');
       if(factory==='sdraw'){
@@ -622,7 +745,12 @@ Module.zetajs.then(bridge => {
     const selection = model.getCurrentController().getSelection();
     if (!selection?.getCount || selection.getCount() !== 1) return;
     const shape = selection.getByIndex(0);
-    if (shape.getShapeType?.() !== 'com.sun.star.drawing.GraphicObjectShape') return;
+    if (shape.getShapeType?.() === 'com.sun.star.drawing.OLE2Shape' &&
+        shape.getPropertyValue('CLSID')?.toUpperCase() === mathClass) {
+      const formula = shape.getPropertyValue('Model');
+      return {shape, formula, value:formula.getPropertyValue('Formula')};
+    }
+    if (formats[extension][0] !== 'scalc' || shape.getShapeType?.() !== 'com.sun.star.drawing.GraphicObjectShape') return;
     const source = shape.getPropertyValue('Description');
     if (source?.startsWith(equationPrefix)) return {shape, value:source.slice(equationPrefix.length)};
   }
@@ -712,6 +840,40 @@ Module.zetajs.then(bridge => {
       try{source?.dispose();}finally{if(files.exists(url))files.kill(url);}
     }
   }
+  // Calc's XLSX writer omits the DrawingML highlight from text runs.
+  // Read the native portions so two colors in the same text box stay distinct.
+  function worksheetTextHighlights() {
+    const result=[];
+    const sheets=model.getSheets();
+    for(let i=0;i<sheets.getCount();i++){
+      const occurrences=new Map();
+      function visit(shapes){
+        for(let j=0;j<shapes.getCount();j++){
+          const shape=shapes.getByIndex(j);
+          if(shape.supportsService?.('com.sun.star.drawing.GroupShape')){visit(shape);continue;}
+          if(!shape.getString?.() || !shape.createEnumeration)continue;
+          const paragraphs=shape.createEnumeration(),ranges=[];
+          let text='';
+          while(paragraphs.hasMoreElements()){
+            const paragraph=paragraphs.nextElement(),parts=paragraph.createEnumeration?.();
+            if(!parts){text+=paragraph.getString?.() || '';continue;}
+            while(parts.hasMoreElements()){
+              const part=parts.nextElement(),start=text.length;
+              text+=part.getString();
+              const color=part.getPropertySetInfo?.()?.hasPropertyByName('CharBackColor') ? part.getPropertyValue('CharBackColor') : undefined;
+              if(text.length>start && Number.isInteger(color) && color>=0 && color<=0xffffff)
+                ranges.push({start,end:text.length,color:color.toString(16).padStart(6,'0')});
+            }
+          }
+          const occurrence=occurrences.get(text) || 0;
+          occurrences.set(text,occurrence+1);
+          if(ranges.length)result.push({sheet:i+1,text,occurrence,ranges});
+        }
+      }
+      visit(sheets.getByIndex(i).getDrawPage());
+    }
+    return result;
+  }
   function exportExcelCopy(output, options) {
     if (!workbookMath(model).length) return model.storeToURL(output,options);
     // Convert equations on a disposable copy, preserving native math and the
@@ -733,6 +895,26 @@ Module.zetajs.then(bridge => {
       copy.storeToURL(output,options);
     } finally {
       try { copy?.dispose(); } finally { if (files.exists(source)) files.kill(source); }
+    }
+  }
+  function readMathML(xml) {
+    if (typeof xml !== 'string' || xml.length > 128000 || /<!DOCTYPE/i.test(xml)) throw Error('Invalid equation.');
+    const url = 'file:///tmp/insert-equation.mml';
+    const files = css.ucb.SimpleFileAccess.create(bridge.getUnoComponentContext());
+    let math;
+    try {
+      if (files.exists(url)) files.kill(url);
+      const stream = files.openFileWrite(url);
+      try { stream.writeBytes(Array.from(new Int8Array(new TextEncoder().encode(xml).buffer))); }
+      finally { stream.closeOutput(); }
+      math = desktop.loadComponentFromURL(url,'_blank',0,[prop('Hidden',true),prop('FilterName','MathML XML (Math)'),
+        prop('MacroExecutionMode',new bridge.Any(bridge.type.short,css.document.MacroExecMode.NEVER_EXECUTE)),
+        prop('UpdateDocMode',new bridge.Any(bridge.type.short,css.document.UpdateDocMode.NO_UPDATE))]);
+      const value = math?.getPropertyValue('Formula');
+      if (!value?.trim()) throw Error('The editor could not convert this LaTeX equation.');
+      return value;
+    } finally {
+      try { math?.dispose(); } finally { if (files.exists(url)) files.kill(url); }
     }
   }
   function insertContent(mode, value) {
@@ -762,10 +944,17 @@ Module.zetajs.then(bridge => {
     }
     const selection = controller.getSelection();
     let sheet, cell, page, position, previous;
+    const existing = math && selectedEquation();
+    if (existing?.formula) {
+      existing.formula.setPropertyValue('Formula',value);
+      const size = existing.formula.getVisualAreaSize?.(css.embed.Aspects.MSOLE_CONTENT);
+      if (size?.Width > 0 && size.Height > 0) existing.shape.setSize(size);
+      return;
+    }
     if (moduleName === 'scalc') {
       sheet = controller.getActiveSheet();
       const range = selection?.getRangeAddress?.();
-      previous = math && selectedEquation()?.shape;
+      previous = existing?.shape;
       if (!range && !previous) throw Error('Select a cell first.');
       cell = range ? sheet.getCellByPosition(range.StartColumn, range.StartRow) : previous.getPropertyValue('Anchor');
       if (!math) {
@@ -878,6 +1067,9 @@ Module.zetajs.then(bridge => {
         if (data.blank || data.csv || data.drawingType) model.storeAsURL(url, [prop('FilterName', filter), prop('Overwrite', true)]);
         const frame = model.getCurrentController().getFrame();
         if (factory==='scalc') {
+          sheetCharts=sheetChartModels(model,css,bridge,prop,message=>port.postMessage({kind:'view-feedback',message}));
+          sheetCharts.open(data.pivotCharts);
+          hasLookupFallbacks=Boolean(data.compiledArrays);
           preserveStructureLock=Boolean(data.lockStructure && !model.isProtected());
           const controller=model.getCurrentController();
           workbookView=['HasSheetTabs','HasVerticalScrollBar','HasHorizontalScrollBar'].map(key=>[key,controller.getPropertyValue(key)]);
@@ -887,7 +1079,7 @@ Module.zetajs.then(bridge => {
         try { choiceDialogs=connectChoiceDialogs(css,bridge,model,port); }
         catch(error){console.warn('Office dialog theme',error.Message || error.message);}
         try {styleEditorWindows(frame);} catch(error) {console.warn('Workspace colors',error?.Message || error?.message || String(error));}
-        try {desktopControls=hideDesktopControls(frame);} catch(error) {console.warn('Desktop controls',error?.Message || error?.message || String(error));}
+        try {desktopControls=hideDesktopControls(frame,css,bridge,factory,()=>port.postMessage({kind:'text-format-context'}));} catch(error) {console.warn('Desktop controls',error?.Message || error?.message || String(error));}
 
         try {setCompactView();} catch(error) {console.warn('Editor view',error?.Message || error?.message || String(error));}
         repairUnsupportedLookups();
@@ -919,6 +1111,14 @@ Module.zetajs.then(bridge => {
           form?.dispose?.();
         }
         port.postMessage({ kind: 'ready', module: factory,fonts:[...fonts].sort(),preserveStructureLock,floatingForms });
+      } else if(data.kind==='presentation-audio' && extension==='pptx'){
+        let output='document.pptx';
+        if(model.isModified()){
+          output='narration-'+data.show+'.pptx';
+          try{model.storeToURL('file:///tmp/'+output,[prop('FilterName',formats.pptx[1]),prop('Overwrite',true)]);}
+          catch{return;}
+        }
+        port.postMessage({kind:'presentation-package',show:data.show,output});
       } else if (data.kind === 'animated-show' && formats[extension][0] === 'simpress') {
         const output = 'animated-' + data.sequence + '.svg';
         exportSlideShow(output);
@@ -965,7 +1165,8 @@ Module.zetajs.then(bridge => {
           port.postMessage({kind:'sheet-functions',name:data.name,error:'The function library could not be loaded. Try again.'});
         }
       } else if(data.kind==='navigation-state') {
-        selectionState(data.pickId,undefined,data.editCell===true);
+        sheetCharts?.themeActive(revision);
+        selectionState(data);
       } else if(data.kind==='rename-sheet' && formats[extension][0]==='scalc'){
         const sheets=model.getSheets(),name=data.name.trim();
         let problem;
@@ -1013,11 +1214,28 @@ Module.zetajs.then(bridge => {
         const sheet=data.kind==='select-cell' ? controller.getActiveSheet() : model.getSheets().getByName(data.sheet);
         if(data.kind==='select-sheet') controller.setActiveSheet(sheet);
         else if(data.kind==='select-cell') {
-          const target=sheet.getCellRangeByName(data.address.toUpperCase());
+          const address=data.address.trim();
+          const qualified=/^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(address);
+          const reference=qualified?qualified[3]:address;
+          const names=model.getPropertyValue('NamedRanges');
+          let targetSheet=sheet,target;
+          if(qualified){
+            const name=qualified[1]?.replaceAll("''","'") || qualified[2];
+            const match=model.getSheets().getElementNames().find(value=>value.toLowerCase()===name.toLowerCase());
+            if(!match)throw Error('Worksheet not found.');
+            targetSheet=model.getSheets().getByName(match);
+          }else if(names.hasByName(reference)){
+            target=names.getByName(reference).getReferredCells();
+            if(!target)throw Error('This name does not refer to cells.');
+            targetSheet=target.getSpreadsheet();
+          }
+          if(!targetSheet.getPropertyValue('IsVisible'))throw Error('Unhide the worksheet before navigating to it.');
+          target=target || targetSheet.getCellRangeByName(reference.toUpperCase());
+          if(targetSheet.getName()!==sheet.getName())controller.setActiveSheet(targetSheet);
           // Selecting a range alone can leave Calc in drawing-object mode after editing an equation.
           if(!controller.getSelection()?.getRangeAddress?.()){
             const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
-            dispatcher.executeDispatch(nativeDispatchProvider,'.uno:GoToCell','_self',0,[prop('ToPoint',data.address.toUpperCase()),prop('SynchronMode',true)]);
+            dispatcher.executeDispatch(nativeDispatchProvider,'.uno:GoToCell','_self',0,[prop('ToPoint',target.getPropertyValue('AbsoluteName')),prop('SynchronMode',true)]);
           }
           controller.select(target);
         }
@@ -1034,7 +1252,7 @@ Module.zetajs.then(bridge => {
           const formula=compatibleFormula(data.value);
           const validation=target.getPropertyValue('Validation');
           if (validation.getPropertyValue('Type')===css.sheet.ValidationType.ANY) {
-            target.setPropertyValue('FormulaLocal',formula);
+            if(!setLookupArray(sheet,target,data.value,formula))target.setPropertyValue('FormulaLocal',formula);
           } else {
             controller.setActiveSheet(sheet);controller.select(target);
             const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
@@ -1044,7 +1262,74 @@ Module.zetajs.then(bridge => {
           }
           if (data.returnToCell) {controller.setActiveSheet(sheet);controller.select(target);}
         }
-        selectionState(undefined,data.addressRequest);
+        selectionState({addressRequest:data.addressRequest});
+      } else if(data.kind==='goal-seek' && formats[extension][0]==='scalc'){
+        const sheet=model.getSheets().getByName(data.sheet);
+        const cell=address=>{
+          if(!/^\$?[a-z]{1,3}\$?[1-9]\d*$/i.test(address))throw Error('Enter a single cell on the active worksheet.');
+          return sheet.getCellRangeByName(address.toUpperCase()).getCellByPosition(0,0);
+        };
+        const formula=cell(data.formula),variable=cell(data.variable);
+        if(model.isReadonly() || sheet.isProtected() && variable.getPropertyValue('CellProtection').IsLocked)
+          throw Error('The changing cell is read only.');
+        if(!formula.getFormula().startsWith('='))throw Error(data.sheet+'!'+data.formula+' must contain a formula.');
+        if(![css.table.CellContentType.VALUE,css.table.CellContentType.EMPTY].includes(variable.getType()))
+          throw Error('The changing cell must contain a number or be empty.');
+        if(!Number.isFinite(data.target))throw Error('Enter a numeric target.');
+        if(data.preview && data.preview.revision!==revision)throw Error('The worksheet changed. Calculate again.');
+        const answer=model.seekGoal(formula.getCellAddress(),variable.getCellAddress(),String(data.target));
+        if(!Number.isFinite(answer.Result) || !Number.isFinite(answer.Divergence) || answer.Divergence>=Number.MAX_VALUE)
+          throw Error('No solution was found. Check the formula and starting value.');
+        if(!data.preview){
+          port.postMessage({kind:'goal-result',id:data.id,preview:{result:answer.Result,revision}});return;
+        }
+        if(answer.Result!==data.preview.result)throw Error('The solution changed. Calculate again.');
+        if(variable.getPropertyValue('Validation').getPropertyValue('Type')!==css.sheet.ValidationType.ANY)
+          throw Error('Apply the proposed value through the cell’s validation rule.');
+        variable.setValue(answer.Result);
+        selectionState();port.postMessage({kind:'goal-result',id:data.id,applied:true});
+      } else if(data.kind==='selection-statistic' && formats[extension][0]==='scalc'){
+        if(['SUM','AVERAGE','COUNT','COUNTNUMS','MIN','MAX'].includes(data.statistic))statistic=data.statistic;
+        selectionState();
+      } else if(data.kind==='read-outline' && formats[extension][0]==='swriter'){
+        sendDocumentOutline();
+      } else if(data.kind==='jump-heading' && formats[extension][0]==='swriter'){
+        if(revision!==outlineRevision || data.revision!==outlineRevision){sendDocumentOutline();return;}
+        const range=outlineRanges[data.index];
+        if(range)model.getCurrentController().getViewCursor().gotoRange(range,false);
+      } else if(data.kind==='reorder-page' && ['simpress','sdraw'].includes(formats[extension][0])){
+        const pages=model.getDrawPages(),controller=model.getCurrentController(),count=pages.getCount();
+        if(model.isReadonly() || data.revision!==revision || ![data.from,data.to].every(i=>Number.isInteger(i) && i>=0 && i<count)){
+          throw Error('The page order changed. Select the page again.');
+        }
+        const page=pages.getByIndex(data.from);
+        const ctx=bridge.getUnoComponentContext(),framework=css.drawing.framework;
+        const config=controller.getConfigurationController(),prior=config.getRequestedConfiguration();
+        const sorter=framework.ResourceId.createWithAnchorURL(ctx,'private:resource/view/SlideSorter','private:resource/pane/CenterPane');
+        const toolkit=css.awt.Toolkit.create(ctx);
+        const update=()=>{config.update();toolkit.processEventsToIdle();};
+        const step=Math.sign(data.to-data.from),undo=model.getUndoManager();
+        const dispatch=css.frame.DispatchHelper.create(ctx);
+        try{
+          config.requestResourceActivation(sorter,framework.ResourceActivationMode.REPLACE);
+          update();
+          const view=config.getResource(sorter);
+          if(!view)throw Error('The page sorter could not be opened.');
+          undo.enterUndoContext('Reorder pages');
+          let moved=false,complete=false;
+          try{
+            for(let index=data.from;index!==data.to;index+=step){
+              controller.setCurrentPage(page);
+              dispatch.executeDispatch(nativeDispatchProvider,step<0?'.uno:MovePageUp':'.uno:MovePageDown','_self',0,[prop('SynchronMode',true)]);
+              if(page.getPropertyValue('Number')!==index+step+1)throw Error('The editor could not move the selected page.');
+              moved=true;
+            }
+            complete=true;
+          }finally{undo.leaveUndoContext();if(moved && !complete)undo.undo();}
+        }finally{
+          config.restoreConfiguration(prior);update();controller.setCurrentPage(page);
+        }
+        selectionState({focusSlide:true});
       } else if (data.kind==='select-page') {
         model.getCurrentController().setCurrentPage(model.getDrawPages().getByIndex(data.index));
         selectionState();
@@ -1074,7 +1359,7 @@ Module.zetajs.then(bridge => {
           controller.setCurrentPage(target);
           throw Error('The editor could not paste after the selected slide.');
         }
-        selectionState(undefined,undefined,false,true);
+        selectionState({focusSlide:true});
       } else if (data.kind==='select-layer' && formats[extension][0]==='sdraw') {
         const layers=model.getLayerManager();
         if (layers.hasByName(data.name)) model.getCurrentController().setPropertyValue('ActiveLayer',layers.getByName(data.name));
@@ -1148,18 +1433,19 @@ Module.zetajs.then(bridge => {
         const moduleName=formats[extension][0];
         const controller=model.getCurrentController();
         const allowed=moduleName==='swriter' ? ['CharColor','CharBackColor'] : moduleName==='scalc' ? ['CharColor','CellBackColor'] : [];
-        if (!allowed.includes(data.property) || !/^#[0-9a-f]{6}$/i.test(data.value)) return;
+        if (!allowed.includes(data.property) || (data.value!==null && !/^#[0-9a-f]{6}$/i.test(data.value))) return;
         const range=moduleName==='swriter' ? controller.getViewCursor() : controller.getSelection();
         if (!range?.getPropertySetInfo?.()?.hasPropertyByName(data.property)) {
           port.postMessage({kind:'view-feedback',message:'Select text or cells to apply a color.'});return;
         }
-        range.setPropertyValue(data.property,new bridge.Any(bridge.type.long,parseInt(data.value.slice(1),16)));
+        const value=data.value===null?-1:parseInt(data.value.slice(1),16);
+        range.setPropertyValue(data.property,new bridge.Any(bridge.type.long,value));
       } else if (data.kind === 'font-format') {
         const d=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
         if (typeof data.font==='string' && data.font.trim() && data.font.length<=128 && !/[\x00-\x1f]/.test(data.font))
-          d.executeDispatch(nativeDispatchProvider,'.uno:CharFontName','_self',0,[prop('CharFontName.FamilyName',data.font)]);
+          d.executeDispatch(nativeDispatchProvider,'.uno:CharFontName','_self',0,[prop('CharFontName.FamilyName',data.font),prop('SynchronMode',true)]);
         if (Number.isFinite(data.size) && data.size >= 1 && data.size <= 200)
-          d.executeDispatch(nativeDispatchProvider,'.uno:FontHeight','_self',0,[prop('FontHeight.Height',new bridge.Any(bridge.type.float,data.size))]);
+          d.executeDispatch(nativeDispatchProvider,'.uno:FontHeight','_self',0,[prop('FontHeight.Height',new bridge.Any(bridge.type.float,data.size)),prop('SynchronMode',true)]);
       } else if (data.kind === 'hide-startup-toolbars') {
         // Impress and Draw create a second native toolbar when their first page view activates.
         desktopControls?.(false);
@@ -1184,7 +1470,7 @@ Module.zetajs.then(bridge => {
         const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
         dispatcher.executeDispatch(nativeDispatchProvider,'.uno:'+data.command,'_self',0,
           data.command==='SearchDialog' ? [] : [prop('SynchronMode',true)]);
-        if(data.focusSlide && formats[extension][0]==='simpress')selectionState(undefined,undefined,false,true);
+        if(data.focusSlide && formats[extension][0]==='simpress')selectionState({focusSlide:true});
         else port.postMessage({kind:'navigation-dirty'});
       } else if (data.kind === 'watch') {
         try { watchCommands(data); }
@@ -1242,8 +1528,10 @@ Module.zetajs.then(bridge => {
           const dispatcher = css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
           dispatcher.executeDispatch(nativeDispatchProvider,data.id,'_self',0,[
             prop(data.id.slice(5),new bridge.Any(shapeSettings.get(data.id),data.value))]);
-        } else if (data.id === '.uno:BackgroundColor' && /^#[0-9a-f]{6}$/i.test(data.color)) {
-          tool.dispatch.dispatch(tool.url,[prop(data.id.slice(5),new bridge.Any(bridge.type.long,parseInt(data.color.slice(1),16)))]);
+        } else if (['.uno:Color','.uno:CharBackColor','.uno:BackgroundColor'].includes(data.id) && (data.color===null || /^#[0-9a-f]{6}$/i.test(data.color))) {
+          const color=data.color===null?-1:parseInt(data.color.slice(1),16);
+          const dispatcher=css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
+          dispatcher.executeDispatch(nativeDispatchProvider,data.id,'_self',0,[prop(data.id.slice(5),new bridge.Any(bridge.type.long,color)),prop('SynchronMode',true)]);
         } else if (data.id === '.uno:AssignLayout' && formats[extension][0] === 'simpress' && Number.isInteger(data.layout)) {
           const page = model.getCurrentController().getCurrentPage();
           const dispatcher = css.frame.DispatchHelper.create(bridge.getUnoComponentContext());
@@ -1271,14 +1559,14 @@ Module.zetajs.then(bridge => {
       } else if (data.kind === 'choice-action') {
         choiceDialogs?.apply(data);
       } else if (data.kind === 'equation-selection') {
-        const source = formats[extension][0] === 'scalc' ? selectedEquation()?.value : '';
+        const source = formats[extension][0] !== 'swriter' ? selectedEquation()?.value : '';
         port.postMessage({kind:'equation-selection', source:source || ''});
       } else if (data.kind === 'insert-content') {
         const undo = model.getUndoManager();
         undo.enterUndoContext('Insert ' + data.mode);
         try {
           if (data.mode === 'comment') insertComment(data.value);
-          else insertContent(data.mode, data.value);
+          else insertContent(data.mode, data.mode === 'equation' && data.mathML ? readMathML(data.mathML) : data.value);
           port.postMessage({kind:'insertion-result'});
           port.postMessage({kind:'navigation-dirty'});
         } finally { undo.leaveUndoContext(); }
@@ -1400,6 +1688,16 @@ Module.zetajs.then(bridge => {
             [prop('FileName', 'file:///tmp/' + data.filename), prop('AsLink', false)]);
         } finally { port.postMessage({ kind: 'picture-consumed', filename: data.filename }); }
       } else if (data.kind === 'convert') {
+        if(data.recalculate && formats[extension][0]==='scalc')model.calculateAll();
+        if(['png-zip','svg-zip'].includes(data.format) && ['sdraw','simpress'].includes(formats[extension][0])){
+          const pages=model.getDrawPages(),pageCount=pages.getCount(),pageIndex=data.pageIndex ?? 0;
+          if(data.snapshotRevision!==undefined && revision!==data.snapshotRevision)throw Error('The file changed during export. Try again.');
+          if(pageCount>65535)throw Error('This file has too many pages for a ZIP export.');
+          const vector=data.format==='svg-zip',output='export-page-'+pageIndex+(vector?'.svg':'.png');
+          renderPageImage(pages.getByIndex(pageIndex),output,vector?'image/svg+xml':'image/png',1920,3840);
+          port.postMessage({kind:'converted',output,pageIndex,pageCount,revision});
+          return;
+        }
         if (['png', 'jpg'].includes(data.format) && ['sdraw', 'simpress'].includes(formats[extension][0])) {
           const output = 'page.' + data.format;
           renderPageImage(model.getCurrentController().getCurrentPage(), output, data.format === 'png' ? 'image/png' : 'image/jpeg', 1920);
@@ -1409,6 +1707,7 @@ Module.zetajs.then(bridge => {
         const format = { pdf: formats[extension][0].slice(1) + '_pdf_Export',
           csv: 'Text - txt - csv (StarCalc)', svg: formats[extension][0].slice(1) + '_svg_Export' }[data.format] || formats[data.format]?.[1];
         if (!format) throw Error('Unknown export format');
+        const pivotCharts=data.format==='xlsx' ? sheetCharts?.sync() : undefined;
         const output = 'export.' + data.format;
         const options = [prop('FilterName', format), prop('Overwrite', true)];
         if (data.format === 'csv') options.push(prop('FilterOptions', '44,34,76,1'));
@@ -1417,22 +1716,42 @@ Module.zetajs.then(bridge => {
         } else if (extension === 'ods' && ['xlsx','xls'].includes(data.format)) {
           writeOffice(()=>exportExcelCopy('file:///tmp/' + output,options));
         } else writeOffice(()=>model.storeToURL('file:///tmp/' + output, options));
-        port.postMessage({ kind: 'converted', output,hasLookupFallbacks });
+        port.postMessage({ kind: 'converted', output,pivotCharts,hasLookupFallbacks,highlights:data.format==='xlsx'?worksheetTextHighlights():undefined });
       } else if (data.kind === 'save') {
         if (data.reuse && data.revision === revision && !model.isModified()) {
           port.postMessage({ kind: 'unchanged', revision });
           return;
         }
+        const pivotCharts=extension==='xlsx' ? sheetCharts?.sync() : undefined;
         writeOffice(()=>model.store(),true);
         let text;
         try { text = contextText(); } catch { /* A text preview is optional for binary documents. */ }
-        port.postMessage({ kind: 'saved', revision, text, sheetPreview,hasLookupFallbacks });
+        port.postMessage({ kind: 'saved', revision, text, sheetPreview,pivotCharts,hasLookupFallbacks,highlights:extension==='xlsx'?worksheetTextHighlights():undefined });
+      } else if (data.kind==='query-view'){
+        if(!['xlsx','xls','ods'].includes(extension)){
+          port.postMessage({kind:'query-view',id:data.id,modified:model.isModified(),revision});return;
+        }
+        try{
+          const controller=model.getCurrentController(),selection=controller.getSelection(),r=selection.getRangeAddress();
+          port.postMessage({kind:'query-view',id:data.id,modified:model.isModified(),revision,tab:controller.getActiveSheet().getName(),range:[r.StartColumn,r.StartRow,r.EndColumn,r.EndRow]});
+        }catch{port.postMessage({kind:'query-view',id:data.id,modified:true});}
+      } else if(data.kind==='restore-query-view'){
+        const {tab,range}=data.view,sheets=model.getSheets();
+        if(sheets.hasByName(tab) && range?.length===4 && range.every(Number.isInteger)){
+          const sheet=sheets.getByName(tab),controller=model.getCurrentController();
+          controller.setActiveSheet(sheet);controller.select(sheet.getCellRangeByPosition(...range));
+        }
       } else if (data.kind === 'check-edits') {
         // Check the live model on its own queue. A modify notification may still be in transit.
         port.postMessage({kind:'edit-state',modified:model.isModified(),revision,check:data.check});
       } else if (data.kind === 'chart-source') {
         try { port.postMessage({kind:'chart-source',id:data.id,...chartSource(data.worksheet)}); }
         catch(error){port.postMessage({kind:'chart-source',id:data.id,error:error.message || 'Could not read the active worksheet.'});}
+      } else if (data.kind==='scout-pivot') {
+        try{
+          const result=buildPivotCharts(data.replacement);
+          port.postMessage({kind:'scout-result',id:data.id,selection:result});
+        }catch(error){port.postMessage({kind:'scout-result',id:data.id,error:error?.Message || error?.message || 'Could not build the pivot charts.'});}
       } else if (data.kind === 'scout-selection' || data.kind === 'scout-apply') {
         try {
           const selection=data.kind==='scout-selection' ? readScoutSelection(data.id) : applyScoutSelection(data.id,data.replacement);
@@ -1455,13 +1774,20 @@ Module.zetajs.then(bridge => {
       if (['navigation-state','page-thumb','select-cell','select-sheet','add-sheet','rename-sheet','cell-entry','select-page','select-layer','desktop-controls'].includes(data.kind)) {
         if(data.kind==='rename-sheet')port.postMessage({kind:'view-feedback',message:'The worksheet could not be renamed.'});
         if(data.kind==='add-sheet')port.postMessage({kind:'view-feedback',message:'Could not add a worksheet to this workbook.'});
-        if(data.kind==='select-cell' && data.addressRequest)selectionState(undefined,data.addressRequest);
+        if(data.kind==='select-cell' && data.addressRequest)selectionState({addressRequest:data.addressRequest});
         console.warn('Editor view',data.kind,error?.Message || error?.message || String(error));
-        if (data.kind==='select-cell' || data.kind==='cell-entry') port.postMessage({kind:'view-feedback',message:'Check the cell reference and whether the sheet allows editing.'});
+        if (data.kind==='select-cell' || data.kind==='cell-entry') port.postMessage({kind:'view-feedback',message:error instanceof Error?error.message:'Check the cell reference and whether the sheet allows editing.'});
         return;
       }
       if(['delete-sheet','duplicate-sheet','move-sheet','hide-sheet','reorder-sheet','unhide-sheets','sheet-color','protect-sheet','unprotect-sheet'].includes(data.kind)){
         port.postMessage({kind:'view-feedback',message:error instanceof Error?error.message:'The worksheet change could not be applied.'});
+        selectionState();return;
+      }
+      if(data.kind==='goal-seek'){
+        port.postMessage({kind:'goal-result',id:data.id,error:error?.message || error?.Message || 'Check the formula, input cell and target.'});return;
+      }
+      if(['read-outline','jump-heading','reorder-page','selection-statistic'].includes(data.kind)){
+        port.postMessage({kind:'view-feedback',message:error?.Message || error?.message || 'The editor could not complete the command.'});
         selectionState();return;
       }
       if(data.kind==='transfer-worksheet' || data.kind==='finish-worksheet-move'){
@@ -1508,3 +1834,201 @@ Module.zetajs.then(bridge => {
   };
   port.postMessage({ kind: 'started' });
 });
+
+// The native chart model retains the PivotTable association that Calc's XLSX
+// writer omits. Record it by worksheet and drawing order before serializing.
+function sheetChartModels(model,css,bridge,prop,notify) {
+  const known=new Set(),imported=new Map(),drawCounts=new Map(),linked=new Map(),checked=new Map();
+  function visit(fn,onlySheet) {
+    const sheets=model.getSheets();
+    for(const sheetName of onlySheet ? [onlySheet] : sheets.getElementNames()){
+      const page=sheets.getByName(sheetName).getDrawPage();
+      drawCounts.set(sheetName,page.getCount());
+      let index=0;
+      for(let n=0;n<page.getCount();n++){
+        const shape=page.getByIndex(n);
+        if(shape.getShapeType()!=='com.sun.star.drawing.OLE2Shape')continue;
+        if(shape.getPropertyValue('CLSID').toUpperCase()!=='12DCAE26-281F-416F-A234-C3086127382E')continue;
+        const doc=shape.getPropertyValue('Model');
+        if(!doc?.supportsService('com.sun.star.chart2.ChartDocument'))continue;
+        fn(doc,sheetName,index++,shape.getPropertyValue('PersistName'),shape);
+      }
+    }
+  }
+  const color=n=>new bridge.Any(bridge.type.long,n);
+  function titleText(object) {
+    for(const run of object?.getTitleObject?.()?.getText() || [])run.setPropertyValue('CharColor',color(0xeeeeee));
+  }
+  function theme(doc) {
+    const area=doc.getPageBackground(),diagram=doc.getFirstDiagram();
+    if(!diagram)return false;
+    area.setPropertyValue('FillStyle',css.drawing.FillStyle.SOLID);
+    area.setPropertyValue('FillColor',color(0));
+    const wall=diagram.getWall();
+    wall?.setPropertyValue('FillStyle',css.drawing.FillStyle.NONE);
+    titleText(doc);
+    const legend=diagram.getLegend();
+    legend?.setPropertyValue('CharColor',color(0xeeeeee));
+    legend?.setPropertyValue('FillStyle',css.drawing.FillStyle.NONE);
+    legend?.setPropertyValue('LineStyle',css.drawing.LineStyle.NONE);
+    for(const cs of diagram.getCoordinateSystems()){
+      // High/low and closing ticks are thin strokes on the chart canvas.
+      for(const type of cs.getChartTypes()){
+        if(type.getChartType()!=='com.sun.star.chart2.CandleStickChartType')continue;
+        for(const series of type.getDataSeries()){
+          const props=series.getPropertySetInfo();
+          for(const [key,value] of [['Color',0xd5d5d5],['LineColor',0xd5d5d5],['LineWidth',45]])
+            if(props.hasPropertyByName(key))series.setPropertyValue(key,color(value));
+        }
+      }
+      for(let d=0;d<cs.getDimension();d++){
+        for(let i=0;i<=cs.getMaximumAxisIndexByDimension(d);i++){
+          const axis=cs.getAxisByDimension(d,i);
+          if(!axis)continue;
+          axis.setPropertyValue('CharColor',color(0xdddddd));
+          titleText(axis);
+          axis.getGridProperties()?.setPropertyValue('LineColor',color(0x414141));
+        }
+      }
+    }
+    return true;
+  }
+  function numericPivotX(doc,owner) {
+    const pivotName=doc.getDataProvider()?.getPivotTableName?.(),sheet=model.getSheets().getByName(owner);
+    if(!pivotName || !sheet.getDataPilotTables().hasByName(pivotName))return;
+    const pivot=sheet.getDataPilotTables().getByName(pivotName);
+    if(pivot.getRowFields().getCount()!==1)return;
+    const categories=doc.getDataProvider().createDataSource([prop('CellRangeRepresentation','PT@categories'),prop('DataRowSource',css.chart.ChartDataRowSource.COLUMNS)]).getDataSequences();
+    if(categories.length!==1)return;
+    const labels=categories[0].getValues().getTextualData();
+    if(!labels.length)return;
+    const bounds=pivot.getOutputRangeByType(css.sheet.DataPilotOutputRangeType.RESULT),column=bounds.StartColumn-1;
+    if(column<0 || bounds.StartRow+labels.length-1>bounds.EndRow)return;
+    const range=sheet.getCellRangeByPosition(column,bounds.StartRow,column,bounds.StartRow+labels.length-1);
+    const values=range.getDataArray();
+    if(!values.every(([v],i)=>labels[i].trim()!=='' && Number(labels[i])===bridge.fromAny(v)))return;
+    const address=range.getPropertyValue('AbsoluteName');
+    return "'"+owner.replaceAll("'","''")+"'!"+address.slice(address.lastIndexOf('.')+1);
+  }
+  let cellProvider;
+  function checkSeries(doc,owner) {
+    for(const system of doc.getFirstDiagram()?.getCoordinateSystems() || []){
+      for(const type of system.getChartTypes()){
+        const kind=type.getChartType(),bubble=kind==='com.sun.star.chart2.BubbleChartType';
+        if(kind==='com.sun.star.chart2.CandleStickChartType'){
+          // Calc recreates the data sequences on every pivot refresh. Assign
+          // stock roles by measure name, including after a manual Data > Refresh.
+          for(const series of type.getDataSeries()){
+            const seqs=series.getDataSequences();
+            const roles=seqs.map(seq=>{
+              const label=seq.getLabel()?.getTextualData()?.[0] || '';
+              const name=String(label).replace(/^.*?\s+-\s+/,'').trim().toLowerCase();
+              return ({open:'values-first',high:'values-max',low:'values-min',close:'values-last'})[name];
+            });
+            if(roles.length<3 || roles.some(r=>!r) || new Set(roles).size!==roles.length)continue;
+            if(seqs.some((s,i)=>s.getValues().getPropertyValue('Role')!==roles[i])){
+              seqs.forEach((s,i)=>s.getValues().setPropertyValue('Role',roles[i]));
+              series.setData(seqs);
+            }
+          }
+          continue;
+        }
+        if(!bubble && kind!=='com.sun.star.chart2.ScatterChartType')continue;
+        const series=type.getDataSeries();
+        const range=numericPivotX(doc,owner);
+        if(range){
+          for(const s of series){
+            const sequences=s.getDataSequences(),x=sequences.find(seq=>seq.getValues()?.getPropertyValue('Role')==='values-x');
+            if(x?.getValues().getSourceRangeRepresentation()===range)continue;
+            cellProvider ??=model.createInstance('com.sun.star.chart2.data.DataProvider');
+            const data=cellProvider.createDataSequenceByRangeRepresentation(range);
+            if(!data?.getNumericalData().some(Number.isFinite))continue;
+            data.setPropertyValue('Role','values-x');
+            const ctx=bridge.getUnoComponentContext();
+            const axis=ctx.getServiceManager().createInstanceWithContext('com.sun.star.chart2.data.LabeledDataSequence',ctx);
+            axis.setValues(data);
+            s.setData([axis,...sequences.filter(seq=>seq.getValues()?.getPropertyValue('Role')!=='values-x')]);
+          }
+        }
+        if(!bubble)continue;
+        const complete=series.filter(s=>{
+          const roles=s.getDataSequences().map(seq=>seq.getValues()?.getPropertyValue('Role'));
+          return roles.includes('values-y') && roles.includes('values-size');
+        });
+        if(complete.length && complete.length<series.length){
+          type.setDataSeries(complete);
+          notify('Bubble charts use pairs of measures for height and size. The unpaired measure is available in the PivotTable.');
+        }
+      }
+    }
+  }
+  function track(doc,sheet,index,id,shape){
+    if(known.has(id) || !theme(doc))return;
+    known.add(id);
+    const ws=model.getSheets().getByName(sheet),charts=ws.getPivotCharts();
+    if(!charts.hasByName(id))return;
+    linked.set(id,{doc,sheet});
+    const name=charts.getByName(id).getPivotTableName(),tables=ws.getDataPilotTables();
+    if(!tables.hasByName(name))return;
+    const bounds=tables.getByName(name).getOutputRange();
+    if(bounds.EndColumn+2>=ws.getColumns().getCount())return;
+    const start=ws.getCellByPosition(bounds.StartColumn,bounds.StartRow).getPropertyValue('Position');
+    const end=ws.getCellByPosition(bounds.EndColumn,bounds.EndRow);
+    const last=end.getPropertyValue('Position'),size=end.getPropertyValue('Size');
+    const pos=shape.getPosition(),box=shape.getSize();
+    if(pos.X<last.X+size.Width && pos.X+box.Width>start.X && pos.Y<last.Y+size.Height && pos.Y+box.Height>start.Y){
+      const next=ws.getCellByPosition(bounds.EndColumn+2,bounds.StartRow).getPropertyValue('Position');
+      shape.setPosition(next);
+    }
+  }
+  return {
+    open(bindings=[]) {
+      visit((doc,sheet,index,id)=>{
+        known.add(id);
+        const binding=bindings.find(b=>b.sheet===sheet && b.index===index);
+        if(!binding)return;
+        imported.set(id,binding);
+        linked.set(id,{doc,sheet});
+        const native=model.getSheets().getByName(sheet).getPivotCharts();
+        if(native.hasByName(id))return;
+        const owner=model.getSheets();
+        if(!owner.hasByName(binding.owner) || !owner.getByName(binding.owner).getDataPilotTables().hasByName(binding.pivot))return;
+        const provider=model.createInstance('com.sun.star.chart2.data.PivotTableDataProvider');
+        if(!provider?.setPivotTableName)return;
+        provider.setPivotTableName(binding.pivot);
+        doc.attachDataProvider(provider);
+        doc.attachNumberFormatsSupplier(model);
+        doc.setArguments([prop('CellRangeRepresentation',binding.pivot),prop('HasCategories',true),prop('DataRowSource',css.chart.ChartDataRowSource.COLUMNS)]);
+      });
+    },
+    themeActive(revision) {
+      const sheet=model.getCurrentController().getActiveSheet(),name=sheet.getName();
+      if(drawCounts.get(name)!==sheet.getDrawPage().getCount()){
+        for(const [id,chart] of linked)if(chart.sheet===name)linked.delete(id);
+        visit((doc,sheet,index,id,shape)=>{
+          track(doc,sheet,index,id,shape);
+          if(imported.has(id) || model.getSheets().getByName(sheet).getPivotCharts().hasByName(id))linked.set(id,{doc,sheet});
+        },name);
+        checked.delete(name);
+      }
+      if(checked.get(name)===revision)return;
+      checked.set(name,revision);
+      for(const chart of linked.values())if(chart.sheet===name)checkSeries(chart.doc,name);
+    },
+    sync() {
+      const result=[];
+      visit((doc,sheet,index,id,shape)=>{
+        track(doc,sheet,index,id,shape);
+        const native=model.getSheets().getByName(sheet).getPivotCharts();
+        const pivot=native.hasByName(id) ? native.getByName(id).getPivotTableName() : imported.get(id)?.pivot;
+        if(pivot){
+          checkSeries(doc,sheet);
+          const sheets=model.getSheets();
+          const owner=sheets.getElementNames().find(s=>sheets.getByName(s).getDataPilotTables().hasByName(pivot));
+          if(owner)result.push({sheet,index,owner,pivot});
+        }
+      });
+      return result;
+    }
+  };
+}

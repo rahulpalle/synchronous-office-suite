@@ -232,19 +232,11 @@ function meetingAnchor(name,url) {
   const link = element('a',name,'join-meeting'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
   return link;
 }
-function renderMeetingLobby(host, meetingSaved) {
-  const lobby = element('div','','meeting-lobby'); host.prepend(lobby);
-  const tools = element('details','','meeting-launch');
-  const trigger = element('summary','','meeting-launch-trigger');
-  trigger.append(outlineIcon('video'),document.createTextNode('New meeting'));
-  const options = element('div','','meeting-launch-options');
-  tools.append(trigger,options);
-  tools.onkeydown = event => {
-    if(event.key!=='Escape' || !tools.open)return;
-    tools.open=false;
-    trigger.focus();
-    event.stopPropagation();
-  };
+function renderMeetingLobby(host, toolbar, meetingSaved) {
+  const {trigger,panel:options}=libraryPopup('New meeting',creationIcon('video'));
+  trigger.classList.add('meeting-launch-trigger','page-create');
+  options.classList.add('meeting-launch-options');
+  const closeOptions=()=>{if(options.matches(':popover-open'))options.hidePopover();};
   const invite = element('div','','meeting-invite'); invite.hidden = true;
   const launch = ribbonTool('Start meeting','video',() => saveRoom(true),true);
   const later = ribbonTool('Create invite link','link',() => saveRoom(false),true);
@@ -261,7 +253,7 @@ function renderMeetingLobby(host, meetingSaved) {
       if(!saved){tab?.close();return;}
       workspaceRecords=saved;
       meetingSaved();
-      tools.open=false;
+      closeOptions();
       trigger.focus({preventScroll:true});
       const organizer=organizerMeetingLink(record);
       if(tab && !tab.closed){tab.location.replace(organizer);return;}
@@ -274,13 +266,13 @@ function renderMeetingLobby(host, meetingSaved) {
     }catch(error){tab?.close();workspaceAlert(error.message || 'Could not create the meeting.');}
     finally{launch.disabled=later.disabled=false;}
   }
-  if (location.protocol !== 'file:') {
+  if (workspaceHasServer) {
     options.append(launch,later);
-  } else {
+  } else if (location.protocol === 'file:') {
     options.append(meetingAnchor('Open Synchronous Meetings','http://127.0.0.1:8080/#meetings'));
   }
   const google=meetingAnchor('Start in Google Meet','https://meet.new/');
-  google.onclick=()=>{tools.open=false;};
+  google.onclick=closeOptions;
   options.append(google);
   const providers = element('details','','meeting-providers');
   providers.append(element('summary','Other providers'),meetingAnchor('Google Meet','https://meet.google.com/'),meetingAnchor('Microsoft Teams','https://teams.microsoft.com/'),meetingAnchor('Zoom','https://zoom.us/join'));
@@ -289,11 +281,17 @@ function renderMeetingLobby(host, meetingSaved) {
   const address = element('input'); address.required = true; address.placeholder = 'Meeting link or Google Meet code'; address.setAttribute('aria-label',address.placeholder);
   address.oninput = () => address.setCustomValidity('');
   const submit = element('button','Join'); submit.type = 'submit';
+  const joinMenu=libraryPopup('Join a meeting','link');
   join.append(address,submit);
-  join.onsubmit = e => { e.preventDefault(); const link = meetingDestination(address.value); if (link) meetingAnchor('Join meeting',link).click();
+  join.onsubmit = e => { e.preventDefault(); const link = meetingDestination(address.value); if (link) {
+      meetingAnchor('Join meeting',link).click();joinMenu.panel.hidePopover();
+    }
     else {address.setCustomValidity('Enter a valid meeting link or Google Meet code.');address.reportValidity();} };
-  if (location.protocol !== 'file:') providers.append(button('Calendar accounts',calendarAccounts));
-  lobby.append(tools,join,providers,invite);
+  if (workspaceHasServer) providers.append(button('Calendar accounts',calendarAccounts));
+  joinMenu.panel.append(join,providers);
+  toolbar.append(trigger,options,joinMenu.trigger,joinMenu.panel);
+  host.append(invite);
+  if (workspaceStaticPreview) host.append(element('p','Live Synchronous meetings will be available when the meeting server is connected.'));
   return providers;
 }
 function openMeetingNote(record, title, body) {
@@ -353,25 +351,34 @@ async function downloadMeetingArchive(file) {
 }
 
 function renderMeetings(host) {
-  const providers = renderMeetingLobby(host,draw);
   const sources = new Map();
   let requestNumber = 0;
   const status = element('div','','calendar-warning');status.setAttribute('role','status');
-  const bar = element('div','','meeting-list-tools');
-  const periods = element('div','','meeting-periods');
-  const upcoming = button('Upcoming',() => { period = 'upcoming';refresh(); });
-  const past = button('Past',() => { period = 'past';refresh(); });
-  periods.append(upcoming,past);
+  const bar = element('div','','library-toolbar');
+  bar.setAttribute('role','group');bar.setAttribute('aria-label','Meeting controls');
+  const periods=libraryPopup('Filter meetings','filter');
+  const upcoming = button('Upcoming',() => { period = 'upcoming';periods.panel.hidePopover();refresh(); });
+  const past = button('Past',() => { period = 'past';periods.panel.hidePopover();refresh(); });
+  periods.panel.append(upcoming,past);
   const search = element('input');
   search.type = 'search';search.placeholder = 'Search meetings';search.setAttribute('aria-label',search.placeholder);
-  let period = 'upcoming';
-  const schedule = ribbonTool('Schedule meeting','calendar',() => editRecord({type:'meeting'}),true);
-  bar.append(periods,search,schedule);
-  const list = element('div','','meeting-list');host.append(bar,status,list);
+  let period = 'upcoming', sort=0;
+  const schedule = ribbonTool('Schedule meeting','calendar',() => editRecord({type:'meeting'}));
+  bar.append(toolbarSearch(search));
+  host.append(bar);
+  const providers=renderMeetingLobby(host,bar,draw);
+  bar.append(schedule,ribbonTool('Refresh meetings','refresh',refresh),periods.trigger,periods.panel,
+    ...toolbarChoiceMenu('Sort meetings','sort',['By period','Earliest first','Latest first','Title A–Z'],index=>{sort=index;draw();}),
+    ...toolbarMore('More meeting actions', [
+      ['Export agenda',()=>chartExportCsv('Meeting agenda',[
+        ['Meeting','Start','End','Location'],...visibleMeetings().map(r=>[r.title,r.when,r.end,r.location])])],
+      ['Open calendar',()=>navigate('Calendar')]
+    ]));
+  const list = element('div','','meeting-list');host.append(status,list);
   async function refresh() {
     const generation = ++requestNumber;
     sources.clear();status.replaceChildren();draw();
-    if (location.protocol === 'file:') return;
+    if (!workspaceHasServer) return;
     try {
       const accounts = await cloudCalendarRequest('status');
       if (!list.isConnected || requestNumber !== generation) return;
@@ -395,14 +402,17 @@ function renderMeetings(host) {
       }));
     } catch(error) {if (list.isConnected && requestNumber === generation) status.textContent = error.message;}
   }
-  function draw() {
-    list.replaceChildren();
-    upcoming.setAttribute('aria-pressed',String(period === 'upcoming'));past.setAttribute('aria-pressed',String(period === 'past'));
+  function visibleMeetings() {
     const now = new Date();
     const records = period === 'upcoming' ? localRecordsFor('Scheduled').filter(r => r.type === 'meeting') :
       localRecordsFor('Meetings').filter(r => calendarDate(r.end || r.when) < now).reverse();
     const query = search.value.trim().toLowerCase();
-    const found = [...records,...[...sources.values()].flat()].sort((a,b) => (period === 'upcoming' ? 1 : -1) * (calendarDate(a.when) - calendarDate(b.when))).filter(record => [record.title,record.location,record.body,...(record.guests || [])].some(value => value?.toLowerCase().includes(query)));
+    return [...records,...[...sources.values()].flat()].sort((a,b) => sort===3 ? libraryCollator.compare(a.title,b.title) : (sort===1 || (!sort && period==='upcoming') ? 1 : -1) * (calendarDate(a.when) - calendarDate(b.when))).filter(record => [record.title,record.location,record.body,...(record.guests || [])].some(value => value?.toLowerCase().includes(query)));
+  }
+  function draw() {
+    list.replaceChildren();
+    upcoming.setAttribute('aria-pressed',String(period === 'upcoming'));past.setAttribute('aria-pressed',String(period === 'past'));
+    const found=visibleMeetings(), query=search.value.trim();
     for (const record of found) {
       const row = element('div','','meeting-entry');
       const date = calendarDate(record.when);

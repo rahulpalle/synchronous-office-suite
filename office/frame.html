@@ -2,9 +2,9 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Office editor</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src blob:; script-src 'sha256-FD9nGupVPs20ehr7vizb4bta297loreaSxo579zh9Wo=' 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; img-src 'self' blob: data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src blob:; script-src 'sha256-FD9nGupVPs20ehr7vizb4bta297loreaSxo579zh9Wo=' 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="../workspace-dialog.css"><link rel="stylesheet" href="frame.css"></head>
-<body><section id="ribbon" hidden aria-label="Office ribbon"><div id="tabs" role="tablist" aria-label="Editor tools"></div><div id="commands" role="toolbar" aria-label="Commands"></div></section><form id="formula-strip" hidden><input id="cell-address" aria-label="Cell address" autocomplete="off"><button type="button" id="browse-functions" title="Browse functions" aria-label="Browse functions" aria-haspopup="dialog">ƒx</button><input id="cell-expression" aria-label="Cell value or formula" autocomplete="off" spellcheck="false"></form><div id="office-stage"><nav id="page-strip" aria-label="Pages" hidden></nav><canvas id="qtcanvas" contenteditable="true" tabindex="0" aria-label="Office editing canvas"></canvas></div><nav id="sheet-strip" aria-label="Worksheets" hidden></nav><p id="editor-feedback" role="status"></p>
+<body><section id="ribbon" hidden aria-label="Office ribbon"><div id="tabs" role="tablist" aria-label="Editor tools"></div><div id="commands" role="toolbar" aria-label="Commands"></div></section><form id="formula-strip" hidden><input id="cell-address" aria-label="Cell address" title="Go to a cell, range or named range" autocomplete="off"><button type="button" id="browse-functions" title="Browse functions" aria-label="Browse functions" aria-haspopup="dialog">ƒx</button><input id="cell-expression" aria-label="Cell value or formula" autocomplete="off" spellcheck="false"></form><div id="office-stage"><nav id="document-outline" aria-label="Document outline" hidden><header>Document outline<button type="button" aria-label="Close outline">×</button></header><div class="outline-entries"></div></nav><nav id="page-strip" aria-label="Pages" hidden></nav><canvas id="qtcanvas" contenteditable="true" tabindex="0" aria-label="Office editing canvas"></canvas></div><nav id="sheet-strip" aria-label="Worksheets" hidden></nav><p id="editor-feedback" role="status"></p>
 <dialog id="office-choice" aria-labelledby="choice-title">
   <h2 id="choice-title"></h2><div class="choice-fields"></div><footer></footer>
 </dialog>
@@ -37,6 +37,7 @@
 <dialog id="insert-content" aria-labelledby="insert-title">
   <form id="insert-form">
     <h2 id="insert-title"></h2>
+    <select id="equation-notation" aria-label="Equation notation" hidden><option value="starmath">StarMath</option><option value="latex">LaTeX</option></select>
     <label id="insert-label" for="insert-value"></label>
     <input id="insert-value" type="text" autocomplete="off" spellcheck="false" required>
     <textarea id="comment-value" aria-label="Comment text" rows="3" maxlength="8192" hidden></textarea>
@@ -47,18 +48,28 @@
 </dialog>
 <section id="slide-player" aria-label="Slide show" tabindex="-1" hidden>
   <iframe id="animated-view" sandbox="allow-scripts" title="Animated slide show" hidden></iframe>
-  <img id="slide-image" alt=""><p id="slide-progress" role="status"></p>
+  <img id="slide-image" alt=""><span id="laser-dot" aria-hidden="true" hidden></span><p id="slide-progress" role="status"></p>
   <div class="show-overlay"><aside id="slide-notes" aria-label="Speaker notes" hidden></aside>
   <div id="show-controls" role="toolbar" aria-label="Presentation controls">
     <button type="button" id="show-prev" aria-label="Previous slide" title="Previous slide">‹</button>
     <span id="show-number" aria-live="polite"></span>
     <button type="button" id="show-next" aria-label="Next slide" title="Next slide">›</button>
+    <audio id="slide-narration" controls aria-label="Slide narration" hidden></audio>
     <button type="button" id="show-notes" aria-pressed="false">Speaker notes</button>
+    <button type="button" id="show-laser" aria-pressed="false" aria-keyshortcuts="L" title="Laser pointer (L)">Laser pointer</button>
     <span id="rehearsal-clock" role="timer" aria-label="Time on this slide" hidden></span>
     <button type="button" id="keep-timings" hidden>Keep timings</button>
+    <button type="button" id="record-slides" hidden>Record slides</button>
     <button type="button" id="show-full">Full screen</button><button type="button" id="show-exit">End show</button>
   </div>
   </div>
+  <dialog id="slide-record-options" class="workspace-dialog" aria-labelledby="slide-record-title">
+    <form><h2 id="slide-record-title">Record slides</h2>
+      <p>Record the slides as you advance. The video downloads when you stop recording or end the show.</p>
+      <label><input type="checkbox" name="narration">Include microphone narration</label>
+      <p role="status"></p><footer><button type="button" name="cancel">Cancel</button><button type="submit">Start recording</button></footer>
+    </form>
+  </dialog>
 </section>
-<script src="../workspace-dialog.js"></script><script src="animation-program.js"></script><script src="player.js"></script><script src="editor-navigation.js"></script><script src="choice-controls.js"></script><script src="validation.js"></script><script src="ribbon.js"></script><script src="frame.js"></script></body>
+<script src="../workspace-dialog.js"></script><script src="animation-program.js"></script><script src="player.js"></script><script src="editor-navigation.js"></script><script src="choice-controls.js"></script><script src="validation.js"></script><script src="../vendor/math/load-renderer.js"></script><script src="fonts.js"></script><script src="ribbon.js"></script><script src="frame.js"></script></body>
 </html>

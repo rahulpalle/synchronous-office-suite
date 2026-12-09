@@ -204,6 +204,19 @@ async function verifyEditors(browser, url) {
     const originalChunks = [];
     for await (const chunk of original) originalChunks.push(chunk);
     assert.deepEqual(Buffer.concat(originalChunks), Buffer.from(fixture));
+    async function copyVersion(row,name) {
+      await row.getByRole('button',{name:'Make a copy',exact:true}).click();
+      const prompt=page.getByRole('dialog',{name:'Name this version’s copy'});
+      await prompt.getByRole('textbox').fill(name);
+      await prompt.getByRole('button',{name:'OK',exact:true}).click();
+      await page.locator('#file-action-dialog').waitFor({state:'hidden'});
+    }
+    await copyVersion(history.last(),'Original forecast');
+    await button('Original forecast').click();await ready();await save();
+    assert.match((await storedFile('Original forecast')).officeExcerpt,/Total\t45/);
+    assert.match((await storedFile('Forecast')).officeExcerpt,/Total\t48/);
+    await button('Back to files').click();await button('Actions for Forecast').click();
+    await page.locator('#file-menu').getByRole('button',{name:'Version history'}).click();
     await history.last().getByRole('button', { name: 'Restore' }).click();
     await button('Forecast').click();
     await ready();
@@ -467,6 +480,13 @@ async function verifyEditors(browser, url) {
     assert.match(arranged,/com.sun.star.drawing.RectangleShape/);
     assert.ok(arranged.indexOf('com.sun.star.drawing.RectangleShape') < arranged.indexOf('com.sun.star.drawing.PolyLineShape'));
 
+    await button('Back to files').click();await button('Actions for Legacy line work').click();
+    await page.locator('#file-menu').getByRole('button',{name:'Version history'}).click();
+    await copyVersion(history.last(),'Original line work');
+    await button('Original line work').click();await ready();
+    const originalDrawing=(await download('svg')).toString();
+    assert.equal((originalDrawing.match(/class="com.sun.star.drawing.PolyLineShape"/g) || []).length,2);
+    assert.doesNotMatch(originalDrawing,/com.sun.star.drawing.RectangleShape/);
     await button('Back to files').click();
     const vectorPick = page.waitForEvent('filechooser');
     await button('Import diagram').click();

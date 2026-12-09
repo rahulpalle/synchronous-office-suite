@@ -179,7 +179,7 @@ function renderPluginDetail(app) {
     'Google Calendar': () => {navigate('Calendar');calendarAccounts();},
     'Microsoft OneNote': () => {navigate('Notes');oneNoteDialog();}
   };
-  const integration=location.protocol !== 'file:' && routes[app.name];
+  const integration=workspaceHasServer && routes[app.name];
   if (integration) actions.append(button('Manage account',()=>{$('plugin-detail').close();integration();}));
   detail.replaceChildren(identity, element('p', integration ? 'Manage your connected account in Synchronous.' : 'Adding this app saves a shortcut in your workspace.'), actions);
 }
@@ -200,6 +200,13 @@ function catalogOptions(target, menuId, options, selected, update) {
 }
 
 function renderPluginCatalog() {
+  const toolbar = document.querySelector('#plugin-catalog .catalog-toolbar');
+  if (!toolbar.querySelector('.library-button')) {
+    toolbar.append(...toolbarMore('More plugin actions', [
+      ['Settings',()=>openWorkspaceSettings('plugins')],
+      ['Export added apps',()=>chartExportCsv('Added apps',[['App','Category'],...pluginApps.filter(app=>addedPlugins.has(app.name)).map(app=>[app.name,app.group])])]
+    ]));
+  }
   catalogOptions('plugin-filters', 'plugin-filter-menu', ['All apps', 'Added', ...Object.keys(pluginGroups)],
     pluginCategory, option => { pluginCategory = option; });
   catalogOptions('plugin-sorts', 'plugin-sort-menu', ['By category', 'Name A–Z', 'Name Z–A'],

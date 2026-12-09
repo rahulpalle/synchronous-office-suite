@@ -14,11 +14,14 @@ async function makeWorkspaceBackup() {
   const stored=JSON.parse(workspaceStorage.getItem('synchronous.files') || 'null') || files;
   const records=JSON.parse(workspaceStorage.getItem(recordsKey) || '[]');
   const manifest={id:crypto.randomUUID(),created:new Date().toISOString(),files:stored,records,
-    apps:[...addedPlugins],blobs:[]};
+    apps:[...addedPlugins],brandKits:slideBrands(),blobs:[]};
+  return encodeWorkspaceArchive(manifest);
+}
+async function encodeWorkspaceArchive(manifest, currentBlobs=new Map()) {
   const blobs=[];
   let total=0;
-  for(const key of new Set(stored.flatMap(officeBlobKeys))) {
-    const blob=await readOfficeRevision(key);
+  for(const key of new Set(manifest.files.flatMap(officeBlobKeys))) {
+    const blob=currentBlobs.get(key) || await readOfficeRevision(key);
     total+=blob.size;archiveCheck(total<=archiveMaxBytes,'This backup exceeds 1 GiB.');
     manifest.blobs.push({key,size:blob.size,hash:archiveHex(await archiveHash(blob))});blobs.push(blob);
   }
@@ -43,6 +46,11 @@ function validateArchive(manifest) {
     if(f.meetingArchiveKey && (f.type!=='Note' || !id(f.meetingArchiveKey) || !/^[a-f0-9]{64}$/.test(f.meetingArchiveDigest))) return false;
     if(f.officeOriginal && !id(f.officeOriginal.key)) return false;
     if(f.officeVersions && (!Array.isArray(f.officeVersions) || f.officeVersions.some(x=>!x || !id(x.key)))) return false;
+    if(f.officeVersionNames){
+      const keys=new Set([f.officeBlob,f.officeOriginal?.key,...(f.officeVersions || []).map(v=>v.key)]);
+      if(typeof f.officeVersionNames!=='object' || Array.isArray(f.officeVersionNames) ||
+        !Object.entries(f.officeVersionNames).every(([key,label])=>keys.has(key) && str(label)))return false;
+    }
     if(f.tasks && !records(f.tasks,t=>str(t.title) && projectStages.includes(t.status))) return false;
     if(isContainer(f)) return true;
     if(f.type==='Chat') {
@@ -65,6 +73,10 @@ function validateArchive(manifest) {
   archiveCheck(records(manifest.records,r=>['event','meeting','draft'].includes(r.type) && str(r.title) &&
     (r.type==='draft' || str(r.when) && Number.isFinite(calendarDate(r.when).getTime())) && (!r.guests || Array.isArray(r.guests) && r.guests.every(str))));
   archiveCheck(Array.isArray(manifest.apps) && manifest.apps.every(str));
+  if(manifest.brandKits!==undefined){
+    archiveCheck(records(manifest.brandKits,kit=>Boolean(normalizeBrand(kit)) && typeof kit.isDefault==='boolean') &&
+      manifest.brandKits.filter(kit=>kit.isDefault).length<=1,'The backup contains invalid brand kits.');
+  }
   archiveCheck(Array.isArray(manifest.blobs) && manifest.blobs.every(b=>b && id(b.key) && Number.isSafeInteger(b.size) && b.size>=0 && /^[0-9a-f]{64}$/.test(b.hash)));
   const keys=new Set(manifest.blobs.map(b=>b.key));
   archiveCheck(keys.size===manifest.blobs.length && manifest.files.flatMap(officeBlobKeys).every(k=>keys.has(k)));
@@ -79,16 +91,68 @@ async function inspectArchive(upload) {
   const manifest=JSON.parse(await blob.text());validateArchive(manifest);
   let offset=archiveHeaderSize+size;
   const blocks=new Map();
+  const named=new Set(manifest.files.flatMap(file=>Object.keys(file.officeVersionNames || {})));
   for(const entry of manifest.blobs) {
     const end=offset+entry.size;
     archiveCheck(end<=upload.size,'The backup is incomplete.');
     const part=upload.slice(offset,end);
     archiveCheck(archiveHex(await archiveHash(part))===entry.hash,'An office revision failed its integrity check.');
-    blocks.set(entry.key,{blob:part,key:'recovery-'+entry.hash});
+    // Two checkpoints can have identical bytes and different names.
+    const key=named.has(entry.key)?'recovery-'+entry.hash+'-v'+blocks.size.toString(36):'recovery-'+entry.hash;
+    blocks.set(entry.key,{blob:part,key});
     offset=end;
   }
   archiveCheck(offset===upload.size,'The backup length is incorrect.');
   return {manifest,blocks};
+}
+
+// A portable file carries the current editable revision. Access grants and provider
+// connections belong to the workspace where the user chose to share the original.
+function nativeFileRecord(file) {
+  const record={id:file.id,name:file.name,type:file.type,content:file.content,updated:file.updated,parent:null};
+  for(const key of ['officeBlob','officeExtension','documentBrand','documentPageColor','workbookBrand','slideBrand','officeTemplate','officeExcerpt','officeSheetPreview','meetingArchiveKey','meetingArchiveDigest']){
+    if(file[key]!==undefined)record[key]=file[key];
+  }
+  if(file.type==='Chart')record.content={...file.content,source:{name:file.content.source?.name || 'Imported data'},refreshSeconds:0};
+  if(file.type==='Note')record.note=portableNote(file.note);
+  return record;
+}
+async function exportSynchronousFile(file,editorBytes) {
+  try {
+    const record=nativeFileRecord(file);
+    const currentBlobs=new Map();
+    if(file.responseSourceForm || editorBytes || file.sharedDocument){
+      const blob=editorBytes || (file.sharedDocument ? await (await betaRequest('/beta/office/'+encodeURIComponent(file.sharedDocument)+'/file')).blob() :
+        await buildResponseWorkbook(await linkedFormRows(file)));
+      const key=crypto.randomUUID();
+      record.officeBlob=key;record.officeExtension=file.officeExtension || officeDefaults[file.type];currentBlobs.set(key,blob);
+      if(file.sharedDocument)record.content=create(file.type).content;
+    }
+    const archive=await encodeWorkspaceArchive({kind:'synchronous-file',version:1,id:crypto.randomUUID(),
+      created:new Date().toISOString(),files:[record],records:[],apps:[],blobs:[]},currentBlobs);
+    downloadFile(record.name+'.syncfile',archive.type,archive);
+  } catch(e){await workspaceAlert(e.message);}
+}
+async function openSynchronousFile(upload) {
+  const {manifest,blocks}=await inspectArchive(upload);
+  archiveCheck(manifest.kind==='synchronous-file' && manifest.version===1 && manifest.files.length===1 &&
+    roleFileTypes.has(manifest.files[0].type),'Choose an exported Synchronous file (.syncfile).');
+  const source=nativeFileRecord(manifest.files[0]);
+  const file={...source,id:crypto.randomUUID(),parent:folder || null,updated:Date.now(),starred:false};
+  for(const key of ['officeBlob','meetingArchiveKey']){
+    if(!source[key])continue;
+    const block=blocks.get(source[key]);
+    await writeOfficeRevision(block.key,block.blob);file[key]=block.key;
+  }
+  if(!save([...files,file]))throw Error('Could not store this file in the workspace.');
+  if(window.betaAccount)await betaFlush();
+  openWorkspaceFile(file);
+  return file;
+}
+function chooseSynchronousFile(){
+  const input=element('input');input.type='file';input.accept='.syncfile';
+  input.onchange=()=>{if(input.files[0])openSynchronousFile(input.files[0]).catch(e=>workspaceAlert(e.message));};
+  input.click();
 }
 async function restoreArchive({manifest:m,blocks}) {
   const prefix='recovered-'+m.id+'-', root=prefix+'folder';
@@ -118,6 +182,7 @@ async function restoreArchive({manifest:m,blocks}) {
     if(f.meetingArchiveKey) out.meetingArchiveKey=blocks.get(f.meetingArchiveKey).key;
     if(f.officeOriginal) out.officeOriginal=version(f.officeOriginal);
     if(f.officeVersions) out.officeVersions=f.officeVersions.map(version);
+    if(f.officeVersionNames)out.officeVersionNames=Object.fromEntries(Object.entries(f.officeVersionNames).map(([key,label])=>[blocks.get(key).key,label]));
     return out;
   });
   restored.unshift({...create('Folder','Recovered workspace · '+m.created.slice(0,10)),id:root,parent:null});
@@ -132,6 +197,13 @@ async function restoreArchive({manifest:m,blocks}) {
     const nextFiles=[...beforeFiles,...newFiles],nextRecords=[...beforeRecords,...newRecords];
     const apps=[...new Set([...(JSON.parse(workspaceStorage.getItem(pluginStorageKey) || '[]')),...m.apps])];
     const payloads=[['synchronous.files',JSON.stringify(nextFiles),previousFiles],[recordsKey,JSON.stringify(nextRecords),previousRecords],[pluginStorageKey,JSON.stringify(apps),workspaceStorage.getItem(pluginStorageKey)]];
+    if(m.brandKits?.length){
+      const kits=slideBrands(),known=new Set(kits.map(kit=>kit.id)),hasDefault=kits.some(kit=>kit.isDefault);
+      const missing=m.brandKits.filter(kit=>!known.has(kit.id)).map(kit=>({
+        ...normalizeBrand(kit),id:kit.id,isDefault:kit.isDefault && !hasDefault
+      }));
+      if(missing.length)payloads.push([slideBrandKey,JSON.stringify([...kits,...missing]),workspaceStorage.getItem(slideBrandKey)]);
+    }
     const committed=[];
     try {
       for(const [key,value,previous] of payloads) {workspaceStorage.setItem(key,value);committed.push([key,previous]);}
@@ -166,12 +238,14 @@ function initializeRecovery() {
     if(!upload) return;
     status.textContent='Checking the backup…';inspected=await inspectArchive(upload);
     const m=inspected.manifest;
-    status.textContent=m.files.length+' files, '+m.records.length+' calendar, meeting and mail records, '+m.blobs.length+' office revisions. Files will be added in a recovered folder.';
+    const kits=m.brandKits?.length?', '+m.brandKits.length+' brand kits':'';
+    status.textContent=m.files.length+' files, '+m.records.length+' calendar, meeting and mail records, '+m.blobs.length+' office revisions'+kits+'. Files will be added in a recovered folder.';
     restore.hidden=false;
   });
   restore.onclick=()=>perform(async()=>{
     if(!inspected) return;
     const result=await restoreArchive(inspected);inspected=null;restore.hidden=true;
+    renderSettingsMetrics();await loadSettingsStorage();
     status.textContent='Restored '+result.files+' files and '+result.records+' records.';
   });
   $('settings-dialog').addEventListener('close',()=>{inspected=null;restore.hidden=true;status.textContent='';});

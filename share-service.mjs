@@ -53,7 +53,7 @@ function snapshot(data) {
     clean.dashboard=data.dashboard.map(page=>{
       demand(string(page.name,1000) && Array.isArray(page.visuals) && page.visuals.length<=100,'Invalid report page.');
       return {name:page.name,visuals:page.visuals.map(v=>{
-        demand(['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','combo','waterfall','pareto','pie','solidPie','rose',
+        demand(['column','bar','stack','stackBar','percentStack','percentBar','percentArea','candlestick','line','step','area','stackArea','combo','waterfall','pareto','pie','solidPie','rose',
           'funnel','treemap','sunburst','sankey','scatter','bubble','dot','heatmap','histogram','boxplot','radar','gauge','table','kpi'].includes(v.kind) &&
           [v.title,v.x,v.y,v.series].every(s=>string(s,2000)) && ['Studio','Mono','Ocean','Ember'].includes(v.palette) &&
           ['Number','Integer','Percent','USD','EUR'].includes(v.format) && Array.isArray(v.points) && v.points.length<=10000 &&
@@ -61,6 +61,12 @@ function snapshot(data) {
         const readPoint=pt=>{
           demand(pt && string(pt.x,16000) && string(pt.series,16000) && (pt.value===null || Number.isFinite(pt.value)),'Invalid chart point.');
           const point={x:pt.x,series:pt.series,value:pt.value};
+          if(v.kind==='candlestick'){
+            const c=pt.ohlc;
+            demand(c===null && pt.value===null || Array.isArray(c) && c.length===4 && c.every(Number.isFinite) &&
+              c[1]===pt.value && c[2]<=Math.min(c[0],c[1]) && c[3]>=Math.max(c[0],c[1]),'Invalid candlestick prices.');
+            point.ohlc=c;
+          }
           if(v.kind==='boxplot'){
             demand(Array.isArray(pt.box) && pt.box.length===5 && pt.box.every((n,i)=>Number.isFinite(n) && (!i || n>=pt.box[i-1])),'Invalid box plot values.');
             point.box=pt.box;
@@ -77,6 +83,13 @@ function snapshot(data) {
           return point;
         };
         const visual={title:v.title,kind:v.kind,x:v.x,y:v.y,series:v.series,palette:v.palette,format:v.format,points:v.points.map(readPoint)};
+        if(v.kind==='candlestick' && v.ohlc){
+          visual.ohlc={};
+          for(const role of ['open','high','low','close']){
+            demand(string(v.ohlc[role],2000),'Invalid price field.');
+            visual.ohlc[role]=v.ohlc[role];
+          }
+        }
         if(v.appearance!==undefined){
           demand(chartVisualOptions.validChartAppearance(v.appearance),'Invalid chart formatting.');
           visual.appearance=v.appearance;
@@ -120,6 +133,7 @@ function snapshot(data) {
   if (data.type === 'Form') {
     demand(string(data.description,12000) && Array.isArray(data.fields) && data.fields.length && data.fields.length <= 100,'Add between 1 and 100 questions.');
     clean.description = data.description;
+    if(data.brand!==undefined){demand(questions.validFormBrand(data.brand),'Choose a valid form brand kit.');clean.brand=data.brand;}
     clean.fields = data.fields.map(q => {
       demand(q && string(q.id,128) && q.id && string(q.label,2000) && q.label.trim() && kinds.includes(q.type),'Invalid question.');
       const usesOptions=choice(q.type) || questions.isFormGrid(q.type) || q.type==='scale';
@@ -237,7 +251,7 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
         '/shared/view.css':['share.css','text/css'],'/shared/questions.js':['form-questions.js','text/javascript'],
         '/shared/activity.js':['share-activity.js','text/javascript'],'/shared/font.ttf':['vendor/fonts/instrument-sans.ttf','font/ttf'],
         '/shared/chart-visual-options.js':['chart-visual-options.js','text/javascript'],
-        '/shared/chart-data.js':['chart-data.js','text/javascript'],'/shared/plot.js':['vendor/charts/echarts-6.0.0.min.js','text/javascript']};
+        '/shared/query-data.js':['query-data.js','text/javascript'],'/shared/chart-data.js':['chart-data.js','text/javascript'],'/shared/plot.js':['vendor/charts/echarts-6.0.0.min.js','text/javascript']};
       if (Object.hasOwn(assets,path)) {
         if(req.method!=='GET')fail(405,'Use GET.');
         const asset=assets[path];
@@ -309,7 +323,8 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
           }else if(body && Object.hasOwn(body,'form')){
             const savedItem=JSON.parse(await readFile(join(dir,'item.json')));
             demand(savedItem.type==='Form' && body.form && typeof body.form==='object','Choose an updated form.');
-            const updated=snapshot({...savedItem,fields:body.form.fields,description:body.form.description});
+            const brand=Object.hasOwn(body.form,'brand')?body.form.brand:savedItem.brand;
+            const updated=snapshot({...savedItem,fields:body.form.fields,description:body.form.description,brand:brand ?? undefined});
             updated.schemaRevision=(savedItem.schemaRevision || 1)+1;
             await atomic(join(dir,'item.json'),updated);
             return send(200,{published:true,schemaRevision:updated.schemaRevision});

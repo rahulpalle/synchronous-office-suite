@@ -212,8 +212,8 @@ async function check(browser,origin,section,shortcutsOnly=false){
         ['NumberFormatIncDecimals','NumberFormat'],['NumberFormatDecDecimals','NumberFormat']])await apply(id,key);
     }
     if(writer)await apply('ResetAttributes','CharWeight');
-    await frame.getByLabel('Font family',{exact:true}).selectOption('Georgia');
-    await expectProperty('Font family','CharFontName',null,value=>value==='Georgia');
+    await frame.getByLabel('Font family',{exact:true}).selectOption('Rubik');
+    await expectProperty('Font family','CharFontName',null,value=>value==='Rubik');
     await frame.getByLabel('Font size',{exact:true}).selectOption('18');
     await expectProperty('Font size','CharHeight',null,value=>value===18);
     for(const [label,key,color] of [['Text color','CharColor','#336677'],writer?['Highlight color','CharBackColor','#775533']:['Cell fill','CellBackColor','#775533']]){

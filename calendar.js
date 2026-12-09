@@ -2,7 +2,7 @@ const localDayKey = date => [date.getFullYear(), String(date.getMonth() + 1).pad
 const calendarTime = (date, allDay) => allDay ? localDayKey(date) : localDayKey(date) + 'T' + [date.getHours(),date.getMinutes()].map(n => String(n).padStart(2,'0')).join(':');
 const calendarDate = value => new Date(value?.length === 10 ? value + 'T00:00' : value);
 const calendarState = { view: 'dayGridMonth', date: null, instance: null };
-const calendarViews = { dayGridMonth: 'Month', timeGridWeek: 'Week', timeGridDay: 'Day', listWeek: 'Agenda' };
+const calendarViews = { timeGridDay: 'Day', timeGridWeek: 'Week', dayGridMonth: 'Month', multiMonthYear: 'Year', listWeek: 'Agenda' };
 
 function restoreCalendarLink() {
   const params = new URLSearchParams(location.search), view = params.get('calendar'), day = params.get('date');
@@ -181,6 +181,10 @@ function manageCalendarShare(first,last) {
   const readKeys=()=>JSON.parse(workspaceStorage.getItem(key) || 'null');
   function withLock(fn){return navigator.locks?navigator.locks.request(key,fn):fn();}
   body.replaceChildren(area,status);dialog.showModal();
+  if(workspaceStaticPreview){
+    area.append(element('p','Calendar sharing requires a workspace server.'));
+    return;
+  }
   if(location.protocol==='file:'){
     const link=element('a','Open full workspace');
     link.href='http://127.0.0.1:8080/?calendar='+calendarState.view+'&date='+localDayKey(calendarState.date);
@@ -267,52 +271,77 @@ function renderMonthCalendar(host) {
   const controls = element('div', '', 'calendar-controls');
   const heading = element('h2');
   heading.setAttribute('aria-live', 'polite');
+  const dateText = element('time');
+  heading.append(dateText);
+  const dayFormat = new Intl.DateTimeFormat(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
+  function syncDate() {
+    const focused = calendar.getDate();
+    calendarState.date = focused;
+    dateText.dateTime = date.value = localDayKey(focused);
+    dateText.textContent = calendar.view.type === 'multiMonthYear' ? String(focused.getFullYear()) : dayFormat.format(focused);
+    dateText.title = focused.toLocaleDateString(undefined,{dateStyle:'full'});
+  }
   const calendarHost = element('div', '', 'calendar-grid');
   const warning = element('div', '', 'calendar-warning');
   warning.setAttribute('role','status');
   const select = element('select');
   const viewPicker = element('div', '', 'calendar-view-picker');
-  const viewLetter = element('span', '', 'calendar-view-letter');viewLetter.setAttribute('aria-hidden','true');
+  const viewLabel = element('span', '', 'calendar-view-label');viewLabel.setAttribute('aria-hidden','true');
   select.setAttribute('aria-label','Calendar view');
   for (const [id,label] of Object.entries(calendarViews)) select.add(new Option(label,id));
   select.value = calendarState.view;
   select.onchange = () => calendar.changeView(select.value);
-  viewPicker.append(viewLetter,select);
+  viewPicker.append(viewLabel,select);
   const destination = element('select'); destination.hidden = true; destination.setAttribute('aria-label','Create events in');
   destination.add(new Option('This workspace','local')); destination.onchange = () => {cloudCalendars.destination = destination.value;};
   const encounter = (start, end, allDay) => destination.value !== 'local' ? editCloudEvent(destination.value,null,start,end,allDay) : editRecord({ type:'event', allDay,
     when:calendarTime(start,allDay), end:end ? calendarTime(end,allDay) : '' });
   const previous = ribbonTool('Previous period','previous',() => calendar.prev());
   const next = ribbonTool('Next period','next',() => calendar.next());
-  controls.append(previous,next,button('Today',() => calendar.today()));
+  controls.append(previous,button('Today',() => {calendar.today();syncDate();}),next);
   const search = element('input');
   search.type = 'search'; search.placeholder = 'Search this calendar'; search.setAttribute('aria-label',search.placeholder);
   search.value = calendarState.search || '';
   search.oninput = () => { calendarState.search = search.value; calendar.refetchEvents(); };
   const date = element('input');
   date.type = 'date'; date.title = 'Go to date'; date.setAttribute('aria-label','Go to date');
-  date.onchange = () => { if (date.value) calendar.gotoDate(date.value); };
+  date.onchange = () => { if (date.value) {calendar.gotoDate(date.value);syncDate();} };
   const cabinet = element('details', '', 'calendar-options');
-  const summary = element('summary');summary.title = 'Search calendar';summary.setAttribute('aria-label','Search calendar');
-  summary.append(outlineIcon('find'));
+  const summary = element('summary');summary.title = 'Select date';summary.setAttribute('aria-label',summary.title);
+  summary.append(outlineIcon('calendarGrid'));
   const menu = element('div','','calendar-tool-menu');
   const dateLabel = element('label','Go to date');dateLabel.append(date);
-  menu.append(search,dateLabel,destination);
-  if (location.protocol !== 'file:') menu.append(ribbonTool('Calendar accounts','plug',calendarAccounts,true),
+  menu.append(dateLabel,destination);
+  if (workspaceHasServer) menu.append(ribbonTool('Calendar accounts','plug',calendarAccounts,true),
     ribbonTool('Refresh calendars','redo',() => calendar.refetchEvents(),true));
-  menu.append(ribbonTool('Import calendar file','import',importCalendar,true),
-    ribbonTool('Export calendar','export',exportWorkspaceCalendar,true));
+  let timing=0;
+  const matchesTiming=allDay=>!timing || Boolean(allDay)===(timing===1);
+  const filters=toolbarChoiceMenu('Filter calendar','filter',['All events','All-day events','Timed events'],index=>{timing=index;calendar.refetchEvents();});
   cabinet.append(summary,menu);
-  cabinet.ontoggle = () => {if(cabinet.open)search.focus();};
   cabinet.onkeydown = e => {if(e.key === 'Escape') {cabinet.open = false;summary.focus();}};
-  const share = ribbonTool('Share calendar link','link',()=>{
+  const shareCalendar = ()=>{
     manageCalendarShare(calendar.view.currentStart,calendar.view.currentEnd);
-  });
-  toolbar.append(controls,heading,viewPicker,cabinet,
-    ribbonTool('New event','plus',()=>encounter(calendar.getDate(),null,false)),share);
+  };
+  const period = element('div','','calendar-period');
+  period.append(controls,heading,viewPicker);
+  toolbar.append(period);
+  const searchRow=element('div','','library-toolbar calendar-search-row');
+  const [more,morePanel]=toolbarMore('More calendar actions', [
+      ['Show or hide weekends', () => calendar.setOption('weekends', !calendar.getOption('weekends'))],
+      ['Export visible agenda', () => {
+        const {activeStart,activeEnd}=calendar.view;
+        const events=calendar.getEvents().filter(event=>event.start<activeEnd && (event.end || event.start)>=activeStart)
+          .sort((left,right)=>left.start-right.start);
+        chartExportCsv('Calendar agenda',[['Event','Start','End','All day'],...events.map(e=>[e.title,e.startStr,e.endStr,e.allDay?'Yes':'No'])]);
+      }]
+    ]);
+  searchRow.append(toolbarSearch(search),pageCreate('New event','calendar',()=>encounter(calendar.getDate(),null,false)),
+    ribbonTool('Import calendar file','import',importCalendar),
+    ribbonTool('Export calendar','export',exportWorkspaceCalendar),
+    ribbonTool('Share calendar link','link',shareCalendar),...filters,cabinet,more,morePanel);
   const providerWarnings = element('div','','calendar-warning');
   providerWarnings.setAttribute('role','status');
-  host.replaceChildren(toolbar,warning,providerWarnings,calendarHost);
+  host.replaceChildren(toolbar,searchRow,warning,providerWarnings,calendarHost);
   const instances = new Map();
   function move(info) {
     const { record, key, item } = instances.get(info.event.id);
@@ -329,10 +358,24 @@ function renderMonthCalendar(host) {
     initialView:calendarState.view, initialDate:calendarState.date || new Date(), headerToolbar:false,
     height:'100%', editable:true, selectable:true, nowIndicator:true, dayMaxEvents:3,
     navLinks:true, eventResizableFromStart:true, defaultTimedEventDuration:'00:30:00', forceEventDuration:true,
+    views: {multiMonthYear:{multiMonthMinWidth:240,multiMonthMaxColumns:4,dayMaxEvents:1,showNonCurrentDates:false}},
     datesSet(info) {
-      calendarState.date = calendar.getDate();date.value = localDayKey(calendarState.date);
-      heading.textContent = info.view.title;calendarState.view = select.value = info.view.type;
-      select.title = calendarViews[info.view.type];viewLetter.textContent = select.title[0];
+      if(info.view.type==='multiMonthYear') {
+        calendarHost.querySelectorAll('.fc-multimonth-title').forEach((title,index)=>{
+          const firstDay=new Date(info.view.currentStart.getFullYear(),index,1);
+          const openMonth=()=>calendar.changeView('dayGridMonth',firstDay);
+          title.tabIndex=0;
+          title.setAttribute('role','button');
+          title.setAttribute('aria-label','Open '+firstDay.toLocaleDateString(undefined,{month:'long',year:'numeric'}));
+          title.onclick=openMonth;
+          title.onkeydown=event=>{
+            if(event.key==='Enter' || event.key===' '){event.preventDefault();openMonth();}
+          };
+        });
+      }
+      syncDate();
+      calendarState.view = select.value = info.view.type;
+      select.title = calendarViews[info.view.type];viewLabel.textContent = select.title;
     },
     select(info) { calendar.unselect(); encounter(info.start,info.end,info.allDay); },
     eventClick(info) {
@@ -350,6 +393,7 @@ function renderMonthCalendar(host) {
         try {
           for (const hit of calendarOccurrences(record,range.start,range.end)) {
             const {item,key} = hit;
+            if(!matchesTiming(item.allDay))continue;
             const query = search.value.trim().toLowerCase();
             if (query && ![item.title,item.body,item.location,...(item.guests || [])].some(v => v?.toLowerCase().includes(query))) continue;
             const id = record.id + (key ? '/' + key : '');
@@ -364,7 +408,7 @@ function renderMonthCalendar(host) {
   });
   calendarState.instance = calendar;
   calendar.render();
-  attachConnectedCalendars(calendar,calendarHost,destination,search,providerWarnings);
+  attachConnectedCalendars(calendar,calendarHost,destination,search,providerWarnings,matchesTiming);
 }
 
 // Only edit the reminder expressed by the controls. Preserve imported email, absolute and end alarms.

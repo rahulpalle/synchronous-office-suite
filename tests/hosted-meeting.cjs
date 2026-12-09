@@ -65,7 +65,7 @@ async function main(){
     }});
     assert.equal(login.status(),200);
     await host.goto('/#meetings');
-    await host.getByText('New meeting',{exact:true}).click();
+    await button(host,'New meeting').click();
     const [organizer]=await Promise.all([
       host.waitForEvent('popup'),button(host,'Start meeting').click()
     ]);
@@ -112,6 +112,29 @@ async function main(){
         return false;
       },requireRelay,{timeout:30000});
       console.log((index===0?'Signed-in host':'Signed-out guest')+' received audio and video'+(requireRelay?' through TURN.':'.'));
+    }
+    if(!deployedOrigin){
+      const fingerprint=()=>[...peers.values()][0].pc.currentLocalDescription.sdp.match(/a=ice-ufrag:([^\r\n]+)/)[1];
+      const before=await guest.evaluate(fingerprint);
+      await guest.context().setOffline(true);
+      await guest.waitForFunction(()=>!navigator.onLine);
+      await guest.context().setOffline(false);
+      await guest.waitForFunction(old=>{
+        const pc=[...peers.values()][0].pc;
+        return pc.signalingState==='stable' && pc.connectionState==='connected' && !pc.currentLocalDescription.sdp.includes('a=ice-ufrag:'+old+'\r\n');
+      },before,{timeout:20000});
+      for(const page of [host,guest]){
+        const received=async()=>{
+          const stats=await [...peers.values()][0].pc.getStats(),records=[...stats.values()].filter(r=>r.type==='inbound-rtp');
+          return Object.fromEntries(records.map(r=>[r.kind,r.packetsReceived]));
+        };
+        const before=await page.evaluate(received);
+        await page.waitForFunction(async prev=>{
+          const stats=await [...peers.values()][0].pc.getStats();
+          return ['audio','video'].every(kind=>[...stats.values()].some(r=>r.type==='inbound-rtp' && r.kind===kind && r.packetsReceived>prev[kind]));
+        },before,{timeout:15000});
+      }
+      console.log('PASS browser network reconnect renegotiated ICE and audio/video packets advanced in both directions');
     }
     assert.equal((await guest.request.get(api+'/archive')).status(),401);
     await button(host,'Participants').click();

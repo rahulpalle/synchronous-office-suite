@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {body,filesOf,fileKey,hash,putBlob,requireValue,send,token,transaction,writeState} from './database.mjs';
+import {body,checkAccountFileQuota,filesOf,fileKey,hash,putBlob,requireValue,send,token,transaction,writeState} from './database.mjs';
 
 const formats={Doc:['docx','odt','doc','rtf'],Sheet:['xlsx','ods','xls'],Slide:['pptx','odp','ppt'],Drawing:['odg']};
 const maxFile=32*1024*1024;
@@ -12,11 +12,14 @@ function newRevision(db,doc,current,data) {
   putBlob(db,doc.owner,key,data);
   const original=current.officeOriginal || {key:current.officeBlob,at:current.officeSavedAt || current.updated};
   const older=[{key:current.officeBlob,at:current.officeSavedAt || current.updated},...(current.officeVersions || [])];
-  const versions=[...older.filter((v,i)=>v.key!==original.key && older.findIndex(w=>w.key===v.key)===i).slice(0,5),original];
+  let unnamed=0;
+  const versions=[...older.filter((v,i)=>v.key!==original.key && older.findIndex(w=>w.key===v.key)===i)
+    .filter(v=>current.officeVersionNames?.[v.key] || unnamed++<5),original];
   const files=filesOf(db,doc.owner).map(f=>f.id===doc.local?{...f,officeBlob:key,officeVersions:versions,officeOriginal:original,officeSavedAt:now,updated:now,officeExcerpt:'',officeSheetPreview:undefined}:f);
   writeState(db,doc.owner,fileKey,JSON.stringify(files));
   const retained=new Set(files.flatMap(f=>[f.officeBlob,f.officeOriginal?.key,...(f.officeVersions || []).map(v=>v.key)]));
   for(const old of older)if(!retained.has(old.key))db.prepare('DELETE FROM blobs WHERE account=? AND key=?').run(doc.owner,old.key);
+  checkAccountFileQuota(db,doc.owner);
   return now;
 }
 function attrs(tag) {

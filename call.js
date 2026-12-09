@@ -41,10 +41,11 @@ const glyphs = {
   video:'M3 6h12v12H3zM15 9l6-3v12l-6-3',screen:'M2 4h20v14H2zM8 21h8m-4-3v3m0-7V7m-3 3 3-3 3 3',
   hand:'M8 13V6a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-12 5l-5-6a1.6 1.6 0 0 1 2-2l3 2',
   people:'M15 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM4 20v-2a6 6 0 0 1 12 0v2zm13-8a5 5 0 0 1 4 5',
-  chat:'M3 4h18v13H9l-6 4zM7 9h10m-10 4h7',
+  chat:'M21 11.5a9 9 0 0 1-13 8L3 21l1.3-5A9 9 0 1 1 21 11.5Z M8 11.5h.1m3.8 0h.1m3.8 0h.1',
   transcript:'M3 5h18v14H3zM10 10H6v4h4m8-4h-4v4h4',
   notes:'M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h5',
   assets:'M3 7V5h7l2 2h9v12H3zM3 10h18',
+  pin:'M8 3h8l-1 6 3 4v2H6v-2l3-4zM12 15v6',
   leave:'M2 15c4-9 16-9 20 0l-4 3-3-4H9l-3 4z'
 };
 function meetingIcon(key, slash=false) {
@@ -359,7 +360,20 @@ function addPeer(info,offering=false) {
   const video = document.createElement('video'); video.autoplay = true; video.playsInline = true; video.srcObject = remote;
   const initial = document.createElement('span'); initial.className = 'initial'; initial.textContent = info.name.slice(0,1).toUpperCase();
   const caption = document.createElement('span'); caption.className = 'badge'; tile.append(video,initial,caption); byId('tiles').append(tile);
-  const member = {...info, pc, tile,senders:{},pending:[]};
+  const pin=document.createElement('button');
+  pin.type='button';
+  pin.className='tile-pin';
+  pin.setAttribute('aria-pressed','false');
+  pin.setAttribute('aria-label','Pin '+info.name+' in your view');
+  pin.title='Pin in your view';
+  pin.append(meetingIcon('pin'));
+  pin.onclick=()=>{
+    const pinned=pin.getAttribute('aria-pressed')==='true';
+    pin.setAttribute('aria-pressed',String(!pinned));
+    pin.title=pinned?'Pin in your view':'Return to gallery';
+  };
+  tile.append(pin);
+  const member = {...info, pc, tile,offering,senders:{},pending:[],restartCount:0};
   for (const kind of offering ? ['audio','video'] : []) {
     const track = kind === 'video' && sharing ? sharing : localTrack(kind);
     const transceiver = pc.addTransceiver(track || kind,{direction:'sendrecv'});
@@ -369,16 +383,39 @@ function addPeer(info,offering=false) {
   pc.onicecandidate = e => { if (e.candidate && session) request('signal',{to:info.id,kind:'ice',value:e.candidate.toJSON()}).catch(e => say(e.message)); };
   pc.onconnectionstatechange = () => {
     tile.dataset.connection = pc.connectionState;
-    if (pc.connectionState === 'failed') say('Could not connect to ' + info.name + '. Check the network or the meeting service TURN configuration.');
+    if(pc.connectionState==='connected'){clearTimeout(member.restartTimer);member.restartTimer=null;member.restartCount=0;}
+    else if(['disconnected','failed'].includes(pc.connectionState))scheduleIceRecovery(member);
   };
   peers.set(info.id,member); appearance(tile,info.name,info.state); people();
   return member;
 }
+// Only the peer that originated this connection reoffers, avoiding offer collisions.
+function scheduleIceRecovery(member){
+  if(!member.offering || member.restartTimer || !session || !navigator.onLine)return;
+  if(member.restartCount>=3){say('Media connection to '+member.name+' was interrupted. Leave and rejoin to retry.');return;}
+  const owner=session;
+  member.restartTimer=setTimeout(async()=>{
+    member.restartTimer=null;
+    if(session!==owner || peers.get(member.id)!==member || !navigator.onLine)return;
+    const pc=member.pc;
+    try{
+      member.restartCount++;
+      if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'});
+      if(pc.signalingState!=='stable')return;
+      await pc.setLocalDescription(await pc.createOffer({iceRestart:true}));
+      await request('signal',{to:member.id,kind:'offer',value:pc.localDescription},owner);
+    }catch(e){if(session===owner)say('Reconnecting to '+member.name+'…');}
+    finally{if(peers.get(member.id)===member && pc.connectionState!=='connected')scheduleIceRecovery(member);}
+  },member.restartCount?5000*member.restartCount:2000);
+}
+window.addEventListener('online',()=>{
+  for(const member of peers.values()){member.restartCount=0;scheduleIceRecovery(member);}
+});
 function removePeer(id) {
   const member = peers.get(id);
   blockedPlayback.delete(id);
   byId('enable-meeting-audio').hidden=!blockedPlayback.size;
-  if (member) { member.pc.close(); member.tile.remove(); peers.delete(id); people(); }
+  if (member) { clearTimeout(member.restartTimer);member.pc.close(); member.tile.remove(); peers.delete(id); people(); }
 }
 function roomControls(info) {
   roomInfo = info;
@@ -483,10 +520,14 @@ async function handleEvent(event) {
   if (event.type !== 'signal') return;
   const pc = member.pc;
   if (event.kind === 'ice') {
-    if (pc.remoteDescription) await pc.addIceCandidate(event.value); else member.pending.push(event.value);
+    const fragment=event.value.usernameFragment;
+    if(pc.remoteDescription && (!fragment || pc.remoteDescription.sdp.includes('a=ice-ufrag:'+fragment+'\r\n')))await pc.addIceCandidate(event.value);
+    else if(member.pending.length<128)member.pending.push(event.value);
   } else {
     await pc.setRemoteDescription(event.value);
-    for (const candidate of member.pending.splice(0)) await pc.addIceCandidate(candidate);
+    for(const candidate of member.pending.splice(0)){
+      if(!candidate.usernameFragment || pc.remoteDescription.sdp.includes('a=ice-ufrag:'+candidate.usernameFragment+'\r\n'))await pc.addIceCandidate(candidate);
+    }
     if (event.kind === 'offer') {
       // Attach to the transceivers negotiated by the offer, including when both devices are off.
       for (const transceiver of pc.getTransceivers()) {

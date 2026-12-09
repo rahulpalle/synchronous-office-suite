@@ -91,6 +91,12 @@ async function main() {
       await button(participant,'Microphone').click();
       await button(participant,'Camera').click();
     }
+    const pin=guest.getByRole('button',{name:/^Pin .* in your view$/});
+    await pin.click();
+    await guest.locator('#preview').waitFor({state:'hidden'});
+    assert.ok(await host.locator('#preview').isVisible());
+    await pin.click();
+    await guest.locator('#preview').waitFor();
     await button(guest,'Assets').click();
     const pendingAsset=guest.waitForEvent('download');
     await button(guest,'Download Agenda.txt').click();

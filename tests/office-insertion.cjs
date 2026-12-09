@@ -90,7 +90,7 @@ async function run() {
       const button = name => frame.getByRole('button',{name,exact:true});
       page.on('console',m=>{if(m.text().startsWith('Office insertion'))console.error(section,m.text());});
       try {
-        await page.goto('http://127.0.0.1:'+server.address().port);
+        await page.goto(process.env.WORKSPACE_TEST_URL || 'http://127.0.0.1:'+server.address().port);
         await page.locator('#nav').getByRole('button',{name:section,exact:true}).click();
         await page.getByRole('button',{name:entry,exact:true}).click();
         const tab = name => frame.getByRole('tab',{name,exact:true});
@@ -100,19 +100,28 @@ async function run() {
           await button(tool).click();
           const dialog=frame.getByRole('dialog',{name:'Insert '+tool.toLowerCase()});
           assert.equal(await dialog.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(21, 21, 21)');
+          if(tool==='Equation'){
+            await dialog.getByLabel('Equation notation').selectOption('latex');
+            await dialog.getByRole('textbox').fill('\\frac{');
+            await dialog.getByRole('button',{name:'Insert',exact:true}).click();
+            await dialog.getByText('Check the LaTeX equation.').waitFor();
+          }
           await dialog.getByRole('button',{name:choice,exact:true}).click();
+          if(tool==='Equation')assert.equal(await dialog.getByRole('textbox').inputValue(),'\\frac{a}{b}');
           await dialog.getByRole('button',{name:'Insert',exact:true}).click();
           await dialog.waitFor({state:'hidden',timeout:8000});
         }
-        if (section==='Sheets') {
+        if (section!=='Docs') {
           await button('Equation').click();
           const edit = frame.getByRole('dialog',{name:'Edit equation'});
-          assert.equal(await edit.getByRole('textbox').inputValue(),'{a} over {b}');
+          assert.match(await edit.getByRole('textbox').inputValue(),/frac[\s{}]*a[\s{}]*b|a[\s{}]*over[\s{}]*b/);
           await edit.getByRole('textbox').fill('{a} over {c}');
           await edit.getByRole('button',{name:'Update'}).click();
           await edit.waitFor({state:'hidden',timeout:8000});
-          const address=frame.getByRole('textbox',{name:'Cell address'});
-          await address.fill('B2');await address.press('Enter');
+          if(section==='Sheets'){
+            const address=frame.getByRole('textbox',{name:'Cell address'});
+            await address.fill('B2');await address.press('Enter');
+          }
         }
         {
           await tab('Insert').click();
@@ -136,6 +145,7 @@ async function run() {
         const xml=savedXml(Buffer.from(saved.bytes));
         assert.ok(xml.includes('Ω'),'Symbol missing from saved '+section);
         assert.ok(xml.includes('Review the fraction'),'Comment missing from saved '+section);
+        if (section==='Docs' || section==='Slides') assert.match(xml,/<m:f[ >]/,'Expected an editable Office fraction');
         if (section==='Sheets') {
           assert.match(xml,/<comment\b[^>]*\bref="B2"/,'The comment should attach to the cell selected after editing an equation');
           assert.ok(xml.includes('StarMath: {a} over {c}') && xml.includes('<xdr:pic>'),'Missing Excel equation rendering or source');

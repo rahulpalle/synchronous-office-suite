@@ -18,7 +18,10 @@ const {chromium}=require('playwright');
       const original=await commitOfficeBlob({...record,officeExtension:'xlsx'},undefined,excelPackage(record));
       // Previously saved revisions used IndexedDB Blob values.
       const legacyBlob=await savedOfficeBlob(original);
-      await officeStore('readwrite', store=>store.put(legacyBlob,original.officeBlob));
+      await officeStore('readwrite', store=>{
+        store.delete('size:'+original.officeBlob);
+        return store.put(legacyBlob,original.officeBlob);
+      });
       const revised={...original,content:[['Units','7'],['Total','=B1*2']]};
       await commitOfficeBlob(revised,original,excelPackage(revised));
       const note=create('Note','Meeting decisions','Publish the budget');note.meetingId='meeting-1';
@@ -27,14 +30,27 @@ const {chromium}=require('playwright');
       save([...files,note,{...receipt,assistantChat:true}]);
       workspaceRecords=[{id:'meeting-1',type:'meeting',title:'Budget review',body:'',when:'2027-03-03T12:00',end:'2027-03-03T13:00'},{id:'draft-1',type:'draft',title:'Review follow-up',body:'Attached budget.'}];
       localStorage.setItem(recordsKey,JSON.stringify(workspaceRecords));
+      workspaceStorage.setItem(slideBrandKey,JSON.stringify([{...brandPresets[6],id:'studio',name:'Studio',isDefault:true}]));
       localStorage.setItem('synchronous.share.'+note.id,JSON.stringify({owner:'private-owner-test'}));
     });
     const btn=(p,n)=>p.getByRole('button',{name:n,exact:true});
     await btn(source,'Workspace settings').click();
     await source.getByRole('tab',{name:'Storage'}).click();
+    const meter=source.getByRole('progressbar',{name:'Workspace storage used'});
+    await meter.waitFor();
+    const expected=await source.evaluate(async()=>{
+      const keys=new Set(files.flatMap(officeBlobKeys));
+      let bytes=new Blob([localStorage.getItem('synchronous.files'),localStorage.getItem(recordsKey)]).size;
+      for(const key of keys)bytes+=(await readOfficeRevision(key)).size;
+      return bytes;
+    });
+    assert.equal(Number(await meter.getAttribute('value')),expected);
+    assert.equal(Number(await meter.getAttribute('max')),10_000_000_000);
+    assert.equal(await source.locator('#settings-storage-percent').innerText(),'<0.1%');
     const pending=source.waitForEvent('download');await btn(source,'Download backup').click();
     const download=await pending,parts=[];for await(const c of await download.createReadStream())parts.push(c);
     const bytes=Buffer.concat(parts);assert.equal(bytes.subarray(0,8).toString(),'SYNCOFF1');assert.ok(!bytes.includes(Buffer.from('private-owner-test')));
+    await target.evaluate(()=>workspaceStorage.setItem(slideBrandKey,JSON.stringify([{...brandPresets[3],id:'team',name:'Team',isDefault:true}])));
     await btn(target,'Workspace settings').click();
     await target.getByRole('tab',{name:'Storage'}).click();
     async function upload(data) {
@@ -54,6 +70,7 @@ const {chromium}=require('playwright');
     });
     assert.equal(check.parent,'Weekly Review');assert.equal(check.versions,1);assert.notEqual(check.original,check.current);
     assert.equal(check.meeting,'Budget review');assert.equal(check.count,1);assert.ok(check.originalFiles);
+    assert.deepEqual(await target.evaluate(()=>slideBrands().map(kit=>[kit.name,kit.isDefault,kit.accents.length])),[['Team',true,6],['Studio',false,6]]);
     await btn(target.locator('#nav'),'Chats').click();await btn(target,'Meeting follow-up').click();
     await btn(target,'Open Review follow-up').click();
     assert.equal(await target.locator('#file-action-dialog').getByLabel('Message').inputValue(),'Attached budget.');

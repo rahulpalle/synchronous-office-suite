@@ -25,7 +25,19 @@ docker compose ps
 
 The proxy obtains public certificates and forwards editor WebSockets. The workspace runs as an unprivileged user with a read-only root filesystem. Its named data volume holds accounts, sessions, file revisions and published shares. Use a single application replica and a single editor instance for this configuration. Set `OFFICE_IMAGE` to a compatible supported Collabora release if required. The pinned test build is Collabora Online Development Edition. Collabora describes CODE as a rolling release without a production SLA. [Collabora editions](https://www.collaboraonline.com/faqs/)
 
-### Vercel public URL
+### Public browser workspace on Vercel
+
+The production `synchronousoffice` project serves the full browser editors. Messages and shared whiteboards use its Node function at `/api/collab` and the private `synchronousoffice-messages` Blob store. The store is linked to the project's Production environment. Keep the generated `BLOB_READ_WRITE_TOKEN` server-side. Deploying a new version to this same project preserves accounts, conversations, attachments and boards.
+
+After installing npm dependencies and the Office runtime, run `node deploy/vercel-preview.mjs`. The printed directory contains the Vercel Build Output with the static client and bundled function. Link that directory to the existing `synchronousoffice` project and run `vercel deploy --prebuilt --prod` there.
+
+New restricted file links use the dedicated **Synchronous Office Workspace** Supabase project. Apply the migration under `supabase/migrations`, set `SYNCHRONOUS_FILES_SUPABASE_URL` and the server-only `SYNCHRONOUS_FILES_SUPABASE_SECRET` in Vercel Production, then redeploy. File accounts use the sign-in form in **Share**. A new file link uses a version 7 UUID and a separate, HTTP-only session cookie. Older version 4 links continue to authenticate with their original store. The database function is executable only by the server role.
+
+**Export Synchronous file** creates a portable `.syncfile` containing the current revision. **New → Open Synchronous file** imports an independent editable copy. For collaboration, open **Share**, grant the recipient's file account **Editor** access, and copy the restricted link.
+
+To exercise the live service, set `WORKSPACE_TEST_URL=https://synchronousoffice.vercel.app` and run `npm run test:public-messages` with Playwright Chromium installed (or set `CHROME_PATH` to a Chrome executable). This creates disposable accounts and private test conversations on that deployment.
+
+### Vercel front door for the signed-in beta
 
 To use a Vercel project as the public entry point, set `BETA_HOST` to its public domain and `BETA_UPSTREAM_HOST` to the workspace server’s DNS name. Point `BETA_UPSTREAM_HOST`, `EDITOR_HOST` and `TURN_HOST` at the Linux host. Caddy serves TLS for the upstream workspace and editor. The workspace checks requests against the public origin, Collabora calls WOPI directly through the upstream hostname, and browsers reach TURN directly.
 
@@ -56,7 +68,7 @@ The first command prints an invitation bound to that address and valid for 48 ho
 
 For live editing, open a Doc, Sheet, Slide or Drawing, choose **Manage document editors**, grant access to an existing beta account and share the displayed link. The recipient can also find it under the corresponding app in the sidebar. The owner retains revision history. A file menu's **Share…** action publishes a separate review copy with its own permissions. Removing someone from the editor list revokes workspace access and WOPI tokens. Removing an editor starts a fresh live session from the saved revision for the remaining editors. The old room loses access to all future reads and writes. Copies already downloaded remain with their recipients.
 
-The server accepts native files up to 32 MiB and stores up to 512 MiB of file versions per account. The workspace metadata limit is 16 MiB per account. Published review copies have separate size limits. Browser recovery archives and administrator backups contain private user content.
+Each hosted workspace account has 10 GB (10,000,000,000 bytes) for workspace files, saved versions, archives and records, including items in Trash. The server accepts individual native files up to 32 MiB and limits workspace metadata to 16 MiB per account. Published review copies have separate size limits. Browser recovery archives and administrator backups contain private user content.
 
 ## Read-only chart databases
 

@@ -30,7 +30,10 @@ async function drawingFixture(page,geometry=false,section='Drawings'){
     }
     for(const name of zip.names){
       const member=await zip.read(name,1000000);
-      parts[name]=name==='content.xml'?new TextEncoder().encode((await member.text()).replace('</draw:page>',shape+'</draw:page>')):new Uint8Array(await member.arrayBuffer());
+      if(name==='content.xml'){
+        const secondPage=geometry?'<draw:page draw:name="Blank" draw:master-page-name="Default"/>':'';
+        parts[name]=new TextEncoder().encode((await member.text()).replace('</draw:page>',shape+'</draw:page>'+secondPage));
+      }else parts[name]=new Uint8Array(await member.arrayBuffer());
     }
     return Array.from(new Uint8Array(await zipOffice(parts).arrayBuffer()));
   },{geometry,section});
@@ -117,6 +120,22 @@ async function check(page,section){
   await page.getByRole('button',{name:'Import ODG'}).click();
   await (await upload).setFiles({name:'Three boxes.odg',mimeType:'application/vnd.oasis.opendocument.graphics',buffer:boxes});
   await ready();
+  await page.getByLabel('Export format',{exact:true}).selectOption('png-zip');
+  const [archive]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export',exact:true}).click()]);
+  const chunks=[];
+  for await(const chunk of await archive.createReadStream())chunks.push(chunk);
+  const images=await page.evaluate(async bytes=>{
+    const zip=await readOfficeArchive(new Blob([new Uint8Array(bytes)]));
+    return Promise.all(zip.names.map(async name=>{
+      const png=await zip.read(name,16*1024*1024),image=await createImageBitmap(png);
+      const info={name,width:image.width,height:image.height,hash:[...new Uint8Array(await crypto.subtle.digest('SHA-256',await png.arrayBuffer()))]};
+      image.close();return info;
+    }));
+  },Array.from(Buffer.concat(chunks)));
+  assert.deepEqual(images.map(image=>image.name),['Page 1.png','Page 2.png']);
+  assert.ok(images.every(image=>image.width===1920 && image.height>0));
+  assert.notDeepEqual(images[0].hash,images[1].hash);
+  console.log('Decoded two distinct drawing pages from the PNG archive.');
   await canvas.focus();await page.keyboard.press('Tab');await page.keyboard.press('Control+a');
   await frame.getByRole('tab',{name:'Arrange',exact:true}).click();
   for(const command of ['DistributeHorzLeft','DistributeVertCenter']){
@@ -159,7 +178,10 @@ async function check(page,section){
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
     for(const section of process.argv[2]?[process.argv[2]]:['Drawings','Docs','Sheets']){
       const page=await browser.newPage({viewport:{width:1440,height:900}});
-      try{await page.goto('http://127.0.0.1:'+server.address().port);await check(page,section);}
+      try{
+        const url=section==='Drawings' && process.env.WORKSPACE_TEST_URL || 'http://127.0.0.1:'+server.address().port;
+        await page.goto(url);await check(page,section);
+      }
       finally{await page.close();}
     }
   }finally{await browser?.close();server.closeAllConnections();server.close();}

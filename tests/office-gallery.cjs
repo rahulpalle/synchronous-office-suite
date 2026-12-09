@@ -66,10 +66,16 @@ async function checkSection(browser,origin,section,catalog,menuFilter){
       const group=['Insert','Draw','Home','3d',...Object.keys(groups)].find(name=>groups[name]?.includes(parent));
       assert.ok(group,parent+' is reachable');
       const tab=frame.getByRole('tab',{name:group,exact:true});
-      if(await tab.count()) await tab.click();else await frame.getByLabel('More tool groups').selectOption(group);
-      await ready();
       for(const option of options){
         choice=option;
+        // Inserting a drawing object can open its contextual formatting ribbon.
+        if(await tab.count()){
+          if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
+        }else{
+          const more=frame.getByLabel('More tool groups');
+          if(await more.inputValue()!==group)await more.selectOption(group);
+        }
+        await ready();
         const initial=await count();
         await frame.locator('#commands [data-command="'+catalog.commands[parent][2]+'"]').click();
         await ready();await frame.locator('dialog[open] [data-command="'+catalog.commands[option][2]+'"]').click();

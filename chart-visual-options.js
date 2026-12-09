@@ -7,6 +7,9 @@ const reportHexColor=value=>typeof value==='string' && /^#[a-f0-9]{6}$/i.test(va
 const reportAxisTitle=value=>typeof value==='string' && value.length<=120;
 const reportFinite=value=>typeof value==='number' && Number.isFinite(value);
 const reportOptional=(value,check)=>value===undefined || check(value);
+const validBrandPalette=value=>Boolean(value && typeof value.name==='string' && value.name.length>0 && value.name.length<=70 &&
+  Object.keys(value).every(key=>key==='name' || key==='colors') && Array.isArray(value.colors) &&
+  value.colors.length===6 && value.colors.every(reportHexColor));
 const reportAppearanceFields={
   legend:value=>reportLegendPositions.includes(value),labels:value=>reportLabelModes.includes(value),
   grid:value=>typeof value==='boolean',horizontalAxis:value=>typeof value==='boolean',
@@ -14,10 +17,11 @@ const reportAppearanceFields={
   markers:value=>typeof value==='boolean',smooth:value=>typeof value==='boolean',
   zoom:value=>typeof value==='boolean',horizontalTitle:reportAxisTitle,verticalTitle:reportAxisTitle,
   horizontalMinimum:reportFinite,horizontalMaximum:reportFinite,secondaryTitle:reportAxisTitle,
-  secondaryAxis:value=>typeof value==='boolean',secondaryMinimum:reportFinite,secondaryMaximum:reportFinite,
+  secondaryAxis:value=>typeof value==='boolean',sharedValueAxis:value=>typeof value==='boolean',secondaryMinimum:reportFinite,secondaryMaximum:reportFinite,
   rotation:value=>[0,30,45,60,90].includes(value),minimum:reportFinite,maximum:reportFinite,
   scale:value=>['Linear','Logarithmic'].includes(value),
   color:reportHexColor,background:reportHexColor,
+  brandPalette:validBrandPalette,
   threshold:reportFinite,thresholdColor:reportHexColor
 };
 function validChartAppearance(appearance){
@@ -63,7 +67,7 @@ function validChartFacets(settings){
     [1,2,3,4].includes(settings.columns) && typeof settings.sharedScale==='boolean');
 }
 
-const reportHorizontalKinds=['bar','stackBar','dot'];
+const reportHorizontalKinds=['bar','stackBar','percentBar','dot'];
 const reportReferenceKinds=['column','bar','line','step','area','scatter','bubble','dot','combo','histogram'];
 const reportLogKinds=['column','bar','line','step','area','scatter','bubble','dot','combo'];
 const reportLinearKinds=['line','step','area','combo','scatter','bubble'];
@@ -74,8 +78,8 @@ const reportFacetLimit=12;
 const reportThresholdKinds=['column','bar','stack','stackBar','scatter','bubble','dot','combo','histogram'];
 const reportPieKinds=['pie','solidPie','rose'];
 const reportHasLegend=kind=>!['gauge','heatmap','treemap','sunburst','sankey'].includes(kind);
-const reportHasLabels=kind=>!['gauge','radar','waterfall'].includes(kind);
-const reportCartesian=kind=>['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','combo',
+const reportHasLabels=kind=>!['gauge','radar','waterfall','candlestick'].includes(kind);
+const reportCartesian=kind=>['column','bar','stack','stackBar','percentStack','percentBar','percentArea','candlestick','line','step','area','stackArea','combo',
   'waterfall','pareto','scatter','bubble','dot','heatmap','histogram','boxplot'].includes(kind);
 
 function applyChartAppearance(option,visual){
@@ -99,7 +103,7 @@ function applyChartAppearance(option,visual){
   }
   if(settings.color && option.color)option.color=[settings.color,...option.color.slice(1)];
   if(option.tooltip && settings.tooltips!==undefined)option.tooltip.show=settings.tooltips;
-  if(valueAxis && valueAxis.type==='value' && visual.kind!=='percentStack'){
+  if(valueAxis && valueAxis.type==='value' && !reportPercentStack(visual.kind)){
     if(settings.minimum!==undefined)valueAxis.min=settings.minimum;
     if(settings.maximum!==undefined)valueAxis.max=settings.maximum;
     if(settings.scale==='Logarithmic' && reportLogKinds.includes(visual.kind))valueAxis.type='log';
@@ -176,7 +180,7 @@ function applyChartAppearance(option,visual){
       series.label={...series.label,show:settings.labels!=='Hidden',color:option.textStyle.color,
         formatter:info=>{
           if(series.type==='sankey')return info.name.replace(/^(Source|Destination): /,'');
-          const value=chartFormat(chartMarkValue(info,visual),visual.kind==='percentStack' || visual.kind==='pareto' && index===1?'Percent':
+          const value=chartFormat(chartMarkValue(info,visual),reportPercentStack(visual.kind) || visual.kind==='pareto' && index===1?'Percent':
             visual.kind==='combo' && index===1?'Number':visual.format);
           if(series.type==='pie' && settings.labels==='Percent of total')return chartFormat(info.percent/100,'Percent');
           if(series.type==='pie' && settings.labels==='Name and value')return [info.name,value].join(' · ');
@@ -197,35 +201,100 @@ function chartMarkValue(info,visual){
   return Array.isArray(info.value)?info.value[visual.kind==='dot'?0:visual.kind==='heatmap'?2:1]:info.value;
 }
 
-function applyChartAnalytics(option,visual,points){
-  const analytics=visual.analytics;
-  if(!analytics || !option.series?.length)return;
-  const horizontal=reportHorizontalKinds.includes(visual.kind),valueAxis=horizontal?'xAxis':'yAxis';
-  if(reportReferenceKinds.includes(visual.kind) && analytics.references.length){
-    const numeric=reportNumericCategory(visual.kind);
-    const visible=points.filter(point=>!numeric || chartNumber(point.x)!==null &&
-      Number.isFinite(point.value) && (visual.kind!=='bubble' || point.secondary>0));
-    const sorted=read=>visible.map(read).filter(Number.isFinite).sort((a,b)=>a-b);
-    const values=sorted(point=>point.value),coordinates=numeric?sorted(point=>chartNumber(point.x)):[];
-    const lines=[],bands=[];
-    for(const reference of analytics.references){
-      const {type,label,color,style}=reference;
-      if(reference.axis==='horizontal' && !numeric)continue;
-      const axis=reference.axis==='horizontal'?'xAxis':valueAxis;
-      if(type==='Band'){
-        bands.push([{name:label,itemStyle:{color,opacity:.17},label:{show:Boolean(label),color:option.textStyle.color},
-          [axis]:reference.value},{[axis]:reference.end}]);
-        continue;
+// Keep the reference key in the chart's SVG so image exports use the same layout.
+const reportReferenceLayouts=new WeakMap();
+function drawReportPlot(plot,visual,points,messages){
+  const entries=[];
+  const option=reportPlotOption(visual,points,messages,entries);
+  if(entries.length){
+    const grid=option.grid;
+    const layout=width=>{
+      const left=12,swatch=16,textOffset=swatch+6,lineHeight=16;
+      const right=width-(option.legend.orient==='vertical'?grid.right:12);
+      const available=Math.max(1,right-left-textOffset);
+      const children=[];
+      let x=left,y=0,rowHeight=0;
+      for(const entry of entries){
+        const style={text:entry.text,font:'12px '+option.textStyle.fontFamily,fill:option.textStyle.color,lineHeight};
+        const measure=new echarts.graphic.Text({style});
+        let bounds=measure.getBoundingRect();
+        if(bounds.width>available){
+          const wrap={width:available,overflow:'break'};
+          measure.setStyle(wrap);
+          Object.assign(style,wrap);
+          bounds=measure.getBoundingRect();
+        }
+        const itemWidth=textOffset+Math.ceil(bounds.width);
+        if(x>left && x+itemWidth>right){x=left;y+=rowHeight+4;rowHeight=0;}
+        const top=grid.top-13+y,mid=top+lineHeight/2;
+        if(entry.style==='band'){
+          children.push({type:'rect',shape:{x,y:mid-3,width:swatch,height:6},style:{fill:entry.color,opacity:.55}});
+        }else{
+          const lineDash=entry.style==='dashed'?[5,3]:entry.style==='dotted'?[2,2]:null;
+          children.push({type:'line',shape:{x1:x,y1:mid,x2:x+swatch,y2:mid},style:{stroke:entry.color,lineWidth:1.5,lineDash}});
+        }
+        children.push({type:'text',x:x+textOffset,y:top,style});
+        x+=itemWidth+16;
+        rowHeight=Math.max(rowHeight,Math.ceil(bounds.height));
       }
-      const value=reportReferenceValue(reference,reference.axis==='horizontal'?coordinates:values);
-      if(Number.isFinite(value))lines.push({name:label || (type==='Constant'?'':type),[axis]:value,
-        lineStyle:{color,type:style,width:1.5},label:{color:option.textStyle.color}});
-    }
-    if(lines.length)option.series[0].markLine={silent:true,symbol:['none','none'],
-      label:{position:'insideEndTop',formatter:info=>[info.name,
-        chartFormat(info.value,numeric && info.data.xAxis!==undefined?'Number':visual.format)].filter(Boolean).join(' · ')},data:lines};
-    if(bands.length)option.series[0].markArea={silent:true,data:bands};
+      const height=y+rowHeight+4;
+      plot.getDom().style.setProperty('--report-key-height',height+'px');
+      const elements=children.map((item,index)=>({...item,id:'reference-key-'+index,silent:true,$action:'replace'}));
+      return {grid:{...grid,top:grid.top+height},graphic:{elements}};
+    };
+    const width=plot.getWidth();
+    reportReferenceLayouts.set(plot,{layout,width});
+    plot.setOption({...option,...layout(width)});
+    plot.resize();
+  }else plot.setOption(option);
+}
+function resizeReportPlot(plot){
+  if(!plot)return;
+  const key=reportReferenceLayouts.get(plot),width=plot.getDom().clientWidth;
+  if(key && width>0 && width!==key.width){
+    key.width=width;
+    plot.setOption(key.layout(width));
   }
+  plot.resize();
+}
+
+function applyChartReferences(option,visual,points,referenceKey){
+  const references=visual.analytics?.references;
+  if(!references?.length || !option.series.length || !reportReferenceKinds.includes(visual.kind))return;
+  const valueAxis=reportHorizontalKinds.includes(visual.kind)?'xAxis':'yAxis';
+  const numeric=reportNumericCategory(visual.kind);
+  const visible=points.filter(point=>!numeric || chartNumber(point.x)!==null &&
+    Number.isFinite(point.value) && (visual.kind!=='bubble' || point.secondary>0));
+  const sorted=read=>visible.map(read).filter(Number.isFinite).sort((a,b)=>a-b);
+  const values=sorted(point=>point.value),coordinates=numeric?sorted(point=>chartNumber(point.x)):[];
+  const lines=[],bands=[];
+  for(const reference of references){
+    const {type,label,color,style}=reference;
+    if(reference.axis==='horizontal' && !numeric)continue;
+    const axis=reference.axis==='horizontal'?'xAxis':valueAxis;
+    if(type==='Band'){
+      if(label)referenceKey.push({text:label,color,style:'band'});
+      bands.push([{name:label,itemStyle:{color,opacity:.17},label:{show:false},
+        [axis]:reference.value},{[axis]:reference.end}]);
+      continue;
+    }
+    const value=reportReferenceValue(reference,reference.axis==='horizontal'?coordinates:values);
+    if(!Number.isFinite(value))continue;
+    const name=label || (type==='Constant'?'':type);
+    const formatted=chartFormat(value,numeric && axis==='xAxis'?'Number':visual.format);
+    referenceKey.push({text:[name,formatted].filter(Boolean).join(' · '),color,style});
+    lines.push({name,[axis]:value,lineStyle:{color,type:style,width:1.5}});
+  }
+  if(!lines.length && !bands.length)return;
+  // Benchmarks belong to the plot and stay visible when any data series is hidden.
+  const overlay={id:'report-references',type:'line',silent:true,data:[],tooltip:{show:false}};
+  if(lines.length)overlay.markLine={silent:true,symbol:['none','none'],label:{show:false},data:lines};
+  if(bands.length)overlay.markArea={silent:true,data:bands};
+  option.series.push(overlay);
+}
+function applyChartTrend(option,visual,points){
+  const analytics=visual.analytics;
+  if(!analytics || !option.series.length)return;
   if(analytics.trend==='None' || !reportLinearKinds.includes(visual.kind) ||
     analytics.trend==='Moving average' && !reportMovingKinds.includes(visual.kind))return;
   const numeric=reportNumericCategory(visual.kind),categories=option.xAxis?.data || [];

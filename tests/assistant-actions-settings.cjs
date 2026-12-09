@@ -128,6 +128,11 @@ async function run(){
     await b('Storage and backups',settings).click();
     await b('Refresh storage',settings).click();
     await page.locator('#settings-storage-meter').waitFor();
+    const stored=await page.evaluate(async()=>(await betaRequest('/beta/storage')).json());
+    const meter=settings.getByRole('progressbar',{name:'Workspace storage used'});
+    assert.equal(Number(await meter.getAttribute('max')),10_000_000_000);
+    assert.equal(Number(await meter.getAttribute('value')),stored.used);
+    assert.match(await meter.getAttribute('aria-valuetext'),/of 10 GB used/);
     await settings.getByRole('tab',{name:'Scout'}).click();await page.waitForFunction(()=>document.querySelector('#settings-model').value.startsWith('personal:'));
     await b('Close settings').click();await b('Scout').click();
     delay=true;await send('Tell me about the current workspace');await b('Stop response').waitFor();await waiting.promise;await b('Stop response').click();await page.locator('#assistant-status').filter({hasText:'Stopped.'}).waitFor();

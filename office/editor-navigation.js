@@ -13,10 +13,42 @@ function mountEditorNavigation(moduleName,port) {
   let addressSequence=0,pendingAddress;
   const previewURLs=new Map();
   const showLayer=moduleName==='sdraw' && mountDrawingLayerDialog(port,message=>handle({kind:'view-feedback',message}));
-  if(moduleName==='simpress')rail.addEventListener('keydown',event=>{
+  function reorderPage(from,to,version=state?.revision){
+    if(!state?.canReorder || from===to || to<0 || to>=state.count)return;
+    port.postMessage({kind:'reorder-page',from,to,revision:version});
+  }
+  let dragging;
+  if(pages){
+    rail.addEventListener('dragstart',event=>{
+      const tab=event.target.closest('[data-page]');
+      if(!state?.canReorder || !tab)return;
+      dragging={index:Number(tab.dataset.page),revision:state.revision};
+      event.dataTransfer.effectAllowed='move';
+      event.dataTransfer.setData('text/plain',tab.getAttribute('aria-label'));
+    });
+    const clear=()=>{rail.querySelector('[data-drop]')?.removeAttribute('data-drop');};
+    rail.addEventListener('dragover',event=>{
+      const tab=event.target.closest('[data-page]');
+      if(!dragging || !tab)return;
+      event.preventDefault();event.dataTransfer.dropEffect='move';clear();
+      if(dragging.index!==Number(tab.dataset.page))tab.dataset.drop=dragging.index<Number(tab.dataset.page)?'after':'before';
+    });
+    rail.addEventListener('dragleave',event=>{if(!rail.contains(event.relatedTarget))clear();});
+    rail.addEventListener('drop',event=>{
+      if(!dragging)return;
+      event.preventDefault();const tab=event.target.closest('[data-page]');
+      if(tab)reorderPage(dragging.index,Number(tab.dataset.page),dragging.revision);
+      dragging=null;clear();
+    });
+    rail.addEventListener('dragend',()=>{dragging=null;clear();});
+  }
+  if(pages)rail.addEventListener('keydown',event=>{
     const thumbnail=event.target.closest('button[data-page]');
     if(!thumbnail || event.isComposing)return;
     const index=Number(thumbnail.dataset.page);
+    if(event.altKey && !event.metaKey && !event.ctrlKey && ['ArrowUp','ArrowDown'].includes(event.key)){
+      event.preventDefault();reorderPage(index,index+(event.key==='ArrowUp'?-1:1));return;
+    }
     if(!event.metaKey && !event.ctrlKey && !event.altKey && ['ArrowUp','ArrowDown','Home','End'].includes(event.key)){
       const next=event.key==='Home'?0:event.key==='End'?rail.childElementCount-1:
         index+(event.key==='ArrowUp'?-1:1);
@@ -24,7 +56,7 @@ function mountEditorNavigation(moduleName,port) {
       event.preventDefault();target.focus();target.click();
       return;
     }
-    if(event.ctrlKey===event.metaKey || event.altKey)return;
+    if(moduleName!=='simpress' || event.ctrlKey===event.metaKey || event.altKey)return;
     const key=event.key.toLowerCase();
     const action=!event.shiftKey && {c:'copy-slide',v:'paste-slide'}[key];
     const history=key==='z'?(event.shiftKey?'Redo':'Undo'):!event.shiftKey && key==='y'?'Redo':'';
@@ -250,6 +282,7 @@ function mountEditorNavigation(moduleName,port) {
     }finally{libraryOpen=false;}
   }
   sheetTabs.className='sheet-names';
+  const summary=document.createElement('label'),result=document.createElement('output');
   const addSheet=document.createElement('button');
   if(sheet){
     bindWorksheetDrag(sheetTabs,async(source,target,after)=>{
@@ -258,7 +291,7 @@ function mountEditorNavigation(moduleName,port) {
       port.postMessage({kind:'reorder-sheet',sheet:source,target,after});
       canvas.focus();
     });
-    doc('browse-functions').onclick=openFunctions;
+    doc('browse-functions').onclick=()=>port.postMessage({kind:'navigation-state',browseFunctions:true});
     addSheet.type='button';
     addSheet.className='add-worksheet';
     addSheet.title='Add worksheet';
@@ -275,7 +308,12 @@ function mountEditorNavigation(moduleName,port) {
     options.type='button';options.className='add-worksheet';options.title='Worksheet options';
     options.setAttribute('aria-label','Worksheet options');options.textContent='⋯';
     bindWorksheetMenu(options,()=>worksheetActions(state?.sheet),true);
-    strip.append(sheetTabs,addSheet,options);
+    const metric=document.createElement('select');metric.setAttribute('aria-label','Selection statistic');
+    for(const [value,label] of Object.entries({SUM:'Sum',AVERAGE:'Average',COUNT:'Count',COUNTNUMS:'Count numbers',MIN:'Minimum',MAX:'Maximum'}))metric.add(new Option(label,value));
+    metric.onchange=()=>port.postMessage({kind:'selection-statistic',statistic:metric.value});
+    summary.className='selection-summary';summary.hidden=true;
+    result.setAttribute('aria-label','Selection result');
+    summary.append(metric,result);strip.append(sheetTabs,addSheet,options,summary);
   }
   function renderSheets(next) {
     if(next.addressRequest===pendingAddress)pendingAddress=undefined;
@@ -306,6 +344,8 @@ function mountEditorNavigation(moduleName,port) {
         sheetTabs.append(tab);
       }
     }
+    summary.hidden=!Object.hasOwn(next,'statistic');
+    result.value=Number.isFinite(next.statistic)?next.statistic.toLocaleString(undefined,{maximumSignificantDigits:12}):'—';
     addSheet.disabled=!next.canAddSheet;
     for(const tab of sheetTabs.children){
       const active=tab.textContent===next.sheet;
@@ -352,7 +392,12 @@ function mountEditorNavigation(moduleName,port) {
         if (!tab) {
           tab=document.createElement('button');tab.type='button';tab.dataset.page=i;
           tab.setAttribute('aria-label',(moduleName==='simpress'?'Slide ':'Page ')+(i+1));
-          if(moduleName==='simpress')tab.setAttribute('aria-keyshortcuts','Meta+C Control+C Meta+V Control+V');
+          tab.draggable=next.canReorder;
+          tab.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown'+(moduleName==='simpress'?' Meta+C Control+C Meta+V Control+V':''));
+          bindWorksheetMenu(tab,()=>[
+            {label:'Move up',disabled:!state?.canReorder || i===0,action:()=>reorderPage(i,i-1)},
+            {label:'Move down',disabled:!state?.canReorder || i>=state.count-1,action:()=>reorderPage(i,i+1)}
+          ],false,moduleName==='simpress'?'Slide actions':'Page actions');
           const number=document.createElement('span');number.textContent=String(i+1);
           const preview=document.createElement('span');preview.className='page-thumbnail';
           const thumb=document.createElement('img');thumb.alt='';thumb.draggable=false;
@@ -370,14 +415,37 @@ function mountEditorNavigation(moduleName,port) {
     if(next.focusSlide)rail.children[next.index]?.focus();
     if(next.index!==state?.index)rail.children[next.index]?.scrollIntoView({block:'nearest'});
   }
+  const outline=doc('document-outline');
+  let outlineTimer;
+  function toggleOutline(){
+    outline.hidden=!outline.hidden;
+    document.querySelector('[aria-controls="document-outline"]')?.setAttribute('aria-expanded',String(!outline.hidden));
+    if(!outline.hidden)port.postMessage({kind:'read-outline'});
+    window.dispatchEvent(new Event('resize'));
+  }
+  outline.querySelector('button').onclick=()=>{toggleOutline();canvas.focus();};
   function handle(data) {
+    if(data.kind==='open-goal-seek'){port.postMessage({kind:'navigation-state',goalSeek:true});return;}
+    if(data.kind==='toggle-outline'){toggleOutline();return;}
+    if(data.kind==='document-outline'){
+      const entries=outline.querySelector('.outline-entries');
+      const headings=data.headings.map(({title,level},index)=>{
+        const button=document.createElement('button');button.type='button';button.textContent=title;
+        button.style.paddingInlineStart=(8+Math.min(level-1,6)*10)+'px';
+        button.onclick=()=>{port.postMessage({kind:'jump-heading',index,revision:data.revision});canvas.focus();};
+        return button;
+      });
+      entries.replaceChildren(...headings);
+      if(!headings.length)entries.textContent='Use heading styles to add sections here.';
+      return;
+    }
     if(data.kind==='edit-selected-cell'){
       port.postMessage({kind:'navigation-state',editCell:true});
       return;
     }
     if(data.kind==='layer-result' && showLayer){showLayer(data);return;}
     if(data.kind==='rename-sheet-prompt'){return renameWorksheet(state?.sheet);}
-    if(data.kind==='browse-functions'){return openFunctions();}
+    if(data.kind==='browse-functions'){port.postMessage({kind:'navigation-state',browseFunctions:true});return;}
     if(data.kind==='view-feedback') {
       const feedback=doc('editor-feedback');
       clearTimeout(feedbackTimer);
@@ -393,11 +461,17 @@ function mountEditorNavigation(moduleName,port) {
       const previous=previewURLs.get(data.index);if(previous)URL.revokeObjectURL(previous);
       const url=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));previewURLs.set(data.index,url);tab.querySelector('img').src=url;return;
     }
-    if(data.kind==='changed') {revision++;request();return;}
+    if(data.kind==='changed') {
+      revision++;request();
+      if(!outline.hidden){clearTimeout(outlineTimer);outlineTimer=setTimeout(()=>{if(!outline.hidden)port.postMessage({kind:'read-outline'});},300);}
+      return;
+    }
     if(data.kind!=='navigation-state')return;
     if(sheet)renderSheets(data);
+    if(data.goalSeek)openGoalSeek(port,data.sheet,data.address);
     if(pages)renderPages(data);
     state=data;
+    if(sheet && data.browseFunctions)openFunctions();
     if(sheet && data.editCell && !formula.disabled && document.activeElement===canvas) {
       editFromGrid=true;
       showFormulaBar();
@@ -444,4 +518,40 @@ function mountDrawingLayerDialog(port,showError){
       visible:fields.visible.checked,printable:fields.printable.checked,locked:fields.locked.checked});
   };
   return showLayer;
+}
+
+function openGoalSeek(port,sheet,address){
+  if(!sheet || document.getElementById('goal-seek'))return;
+  const dialog=document.createElement('dialog'),form=document.createElement('form');
+  dialog.id='goal-seek';dialog.className='workspace-dialog';dialog.setAttribute('aria-labelledby','goal-seek-title');
+  const heading=document.createElement('h2');heading.id='goal-seek-title';heading.textContent='Goal Seek';form.append(heading);
+  function field(label,type,value){
+    const wrapper=document.createElement('label'),input=document.createElement('input');
+    wrapper.textContent=label;input.type=type;input.value=value;input.required=true;
+    if(type==='number')input.step='any';
+    wrapper.append(input);form.append(wrapper);return input;
+  }
+  const formula=field('Formula cell','text',address || ''),goal=field('Target value','number',''),variable=field('Changing cell','text','');
+  const status=document.createElement('output');status.setAttribute('aria-live','polite');
+  const actions=document.createElement('div'),cancel=document.createElement('button'),run=document.createElement('button');
+  cancel.type='button';cancel.textContent='Cancel';cancel.onclick=()=>dialog.close();
+  run.type='submit';run.textContent='Calculate';actions.append(cancel,run);form.append(status,actions);
+  let preview,id;
+  form.oninput=()=>{id=undefined;preview=undefined;run.disabled=false;run.textContent='Calculate';status.textContent='';};
+  form.onsubmit=event=>{
+    event.preventDefault();id=crypto.randomUUID();run.disabled=true;
+    port.postMessage({kind:'goal-seek',id,sheet,formula:formula.value.trim(),variable:variable.value.trim(),
+      target:goal.valueAsNumber,preview});
+  };
+  function receive({data}){
+    if(data.kind!=='goal-result' || data.id!==id)return;
+    run.disabled=false;
+    if(data.applied){dialog.close();return;}
+    preview=data.preview;run.textContent=preview?'Apply':'Calculate';
+    status.textContent=preview?variable.value+' = '+preview.result.toLocaleString(undefined,{maximumSignificantDigits:12}):data.error;
+  }
+  port.addEventListener('message',receive);dialog.onclose=()=>{
+    port.removeEventListener('message',receive);dialog.remove();canvas.focus();
+  };
+  document.body.append(dialog);dialog.append(form);dialog.showModal();goal.focus();
 }

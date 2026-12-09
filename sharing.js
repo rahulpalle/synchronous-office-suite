@@ -30,6 +30,7 @@ async function publishedFile(file) {
   const item={type:file.type,name:file.name};
   if(file.type==='Form') {
     item.description=file.content.description || '';
+    if(validFormBrand(file.content.brand))item.brand=file.content.brand;
     item.fields=file.content.fields || (file.content.questions || []).map((label,index)=>({id:'question-'+index,label,type:'text',options:[]}));
   } else if(file.type==='Note') {item.note=shareNoteValue(file);if(file.note?.sketch?.length)item.image=await sketchImage(file.note.sketch);}
   else if(nativeExport[file.type]) {
@@ -61,6 +62,7 @@ async function publishedFile(file) {
           ...(v.kind==='gauge' && v.target?{target:v.target}:{}),
           format:v.format || 'Number',palette:v.palette,points:panels?[]:chartGroups(report,v,rows)};
         if(reportSecondary(v.kind))visual.secondary=v.secondary || '';
+        if(v.kind==='candlestick' && v.ohlc)visual.ohlc={...v.ohlc};
         if(v.appearance)visual.appearance=v.appearance;
         if(v.analytics)visual.analytics=v.analytics;
         if(panels)visual.panels=panels;
@@ -83,7 +85,7 @@ async function shareRequest(keys,method='GET',body,{signal}={}) {
   if(!res.ok) throw Object.assign(Error(result.error || 'Sharing failed.'),{status:res.status});
   return result;
 }
-function manageShare(file) {
+function managePublishedShare(file) {
   const dialog=$('file-action-dialog'), body=$('file-action-body');
   $('file-action-title').textContent='Share · '+file.name;
   const area=element('div','','share-manager');
@@ -103,8 +105,8 @@ function manageShare(file) {
     const current=files.find(f=>f.id===file.id && !f.trash);
     if(!current) throw Error('Reopen the saved file.');
     if(activeEditor?.readFile().id===current.id && activeEditor.dirty()) throw Error('Save your open edits before applying shared changes.');
-    const next=fn(current);
-    if(!save(files.map(f=>f.id===current.id?{...next,updated:Date.now()}:f))) throw Error('Changes could not be saved.');
+    const next={...fn(current),updated:Date.now()};
+    if(!save(withResponseTasks(current,next,files.map(f=>f.id===current.id?next:f)))) throw Error('Changes could not be saved.');
     if(activeEditor?.readFile().id===current.id) {closeEditor();openWorkspaceFile(files.find(f=>f.id===current.id));}
   }
   function createControls() {
@@ -157,8 +159,8 @@ function manageShare(file) {
         const latest=files.find(item=>item.id===file.id && !item.trash);
         if(!latest)throw Error('Save the form before publishing updates.');
         if(activeEditor?.readFile().id===latest.id && activeEditor.dirty())throw Error('Save form changes before publishing.');
-        const {fields,description}=await publishedFile(latest);
-        await shareRequest(keys,'POST',{form:{fields,description}});await refresh();
+        const {fields,description,brand}=await publishedFile(latest);
+        await shareRequest(keys,'POST',{form:{fields,description,brand:brand ?? null}});await refresh();
         info.textContent='Updated form published to the same link.';
       });
       const closes=field('Close responses at','input','',area);

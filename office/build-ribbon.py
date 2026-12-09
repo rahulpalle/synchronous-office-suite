@@ -140,6 +140,19 @@ for name in ['swriter', 'scalc', 'simpress', 'sdraw']:
     extras['Home'] = ['Undo', 'Redo'] + extras.get('Home', [])
     for tab, commands in extras.items():
         tabs[tab] = list(dict.fromkeys(tabs.get(tab, []) + ['.uno:' + cmd for cmd in commands if register('.uno:' + cmd)]))
+    # Use this module's real drawing-text tools, including its less common commands.
+    text_bar = 'drawtextobjectbar' if name == 'swriter' else 'textobjectbar'
+    toolbar = ET.fromstring(asset(f'config/soffice.cfg/modules/{name}/toolbar/{text_bar}.xml'))
+    text_tools = []
+    for item in toolbar:
+        command = item.get('{http://www.w3.org/1999/xlink}href', '')
+        if command in ('.uno:LineSpacing', '.uno:Spacing'):
+            command = '.uno:ParagraphDialog'  # The dialog includes line and paragraph spacing.
+        if command.startswith('.uno:') and register(command) and command not in text_tools:
+            text_tools.append(command)
+    if register('.uno:FormatArea'):
+        text_tools.append('.uno:FormatArea')
+    tabs['Text format'] = text_tools
     modules[name] = tabs
     palettes[name] = {}
     group_commands = {cmd for group in tabs.values() for cmd in group}

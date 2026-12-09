@@ -1,6 +1,7 @@
 // Each document gets a separate engine, virtual filesystem and host message port.
 const canvas = document.getElementById('qtcanvas');
 const asset = name => new URL(name, location.href).href;
+const runtimeScript = document.currentScript.dataset.runtime || 'runtime/soffice.js';
 let host;
 let officeThread;
 let editorReleased=false;
@@ -220,6 +221,9 @@ function claimShortcut(request){
   return true;
 }
 async function pasteFromBrowser(shortcut){
+  // Ribbon buttons preserve the document selection on mousedown. A newly opened
+  // editor can therefore still lack focus when its first action is Paste.
+  canvas.focus({preventScroll:true});
   try {
     // A quick cut/paste can arrive while WebKit is still publishing the PNG.
     // Wait for that copy and paste its editable object directly into this file.
@@ -318,7 +322,7 @@ var Module = {
     }
   }],
   uno_scripts: [asset('vendor/zeta.js'), asset('editor-theme.js'), asset('choice-dialog.js'), asset('../office-package.js'), asset('thread.js')],
-  locateFile: path => asset('runtime/' + (path === 'soffice.wasm' ? 'soffice.dark.wasm?v=e4537614c521' : path)),
+  locateFile: path => asset('runtime/' + (path === 'soffice.wasm' ? 'soffice.dark.wasm?v=cac5e88c6d01' : path)),
   onAbort: () => notify({ kind: 'error', message: 'The office engine stopped. Reopen the file to try again.' })
 };
 canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -407,7 +411,7 @@ async function boot() {
     readThemeAsset('vendor/images_sifr_dark.zip')
   ]);
   const script = document.createElement('script');
-  script.src = asset('runtime/soffice.js');
+  script.src = asset(runtimeScript);
   script.onerror = () => notify({ kind: 'error', message: 'Office engine unavailable. Run node office/install.mjs and reopen this file.' });
   script.onload = async () => {
     try {
@@ -415,6 +419,11 @@ async function boot() {
       updateChoiceDialog = mountChoiceDialog(officeThread);
       let started=false;
       officeThread.onmessage = ({ data }) => {
+        if(data.kind==='presentation-package'){
+          const path='/tmp/'+data.output;
+          try{if(FS.stat(path).size<=12*1024*1024)notify({kind:'presentation-audio',show:data.show,package:new Blob([FS.readFile(path)])});}
+          finally{if(data.output!=='document.pptx')FS.unlink(path);}return;
+        }
         if(data.kind==='edit-state' && pendingClipboardWrite){
           pendingClipboardWrite.then(()=>notify(data));return;
         }
@@ -430,7 +439,7 @@ async function boot() {
         }
         if(data.kind==='choice-dialog')return updateChoiceDialog(data);
         if (data.kind === 'navigation-state') applyCommandState?.(data);
-        if(['navigation-state','navigation-dirty','page-thumb','view-feedback','layer-result'].includes(data.kind)) return updateNavigation?.(data);
+        if(['navigation-state','navigation-dirty','page-thumb','view-feedback','layer-result','document-outline'].includes(data.kind)) return updateNavigation?.(data);
         if(data.kind==='changed'){
           updateNavigation?.(data);
           if(/\.(xlsx?|ods)$/i.test(documentName)){
@@ -444,7 +453,7 @@ async function boot() {
         if (data.kind === 'file-action' && data.action.startsWith('present-')) return startSlideShow(data.action === 'present-current');
         if (data.kind === 'animated-ready') return receiveAnimatedShow(data);
         if (data.kind === 'show-slide' || data.kind === 'show-failed') return receiveShowSlide(data);
-        if (['command-state','watch-ready','formula-report','insertion-result','table-result','equation-selection','pointer-tool'].includes(data.kind)) return applyCommandState?.(data);
+        if (['command-state','watch-ready','formula-report','insertion-result','table-result','equation-selection','pointer-tool','text-format-context'].includes(data.kind)) return applyCommandState?.(data);
         if (data.kind === 'picture-consumed' || data.kind === 'review-file-consumed') return FS.unlink('/tmp/' + data.filename);
         if (data.kind === 'saved' || data.kind === 'converted') {
           const bytes = FS.readFile('/tmp/' + (data.output || documentName));
@@ -484,7 +493,10 @@ window.addEventListener('message', function connect(event) {
   host = event.ports[0];
   host.onmessage = async ({ data }) => {
     try {
-      if (data.commit && ['save','convert','chart-source','scout-selection'].includes(data.kind)) {
+      if(data.kind==='presentation-audio'){
+        if(data.show===audioShow && !showPlayer.hidden){slideTracks=data.tracks;playSlideNarration();}return;
+      }
+      if (data.commit && ['save','convert','chart-source','scout-selection','scout-pivot'].includes(data.kind)) {
         updateNavigation?.commitFormula();
         if(cellEditing) await finishCellEdit();
       }
@@ -493,14 +505,17 @@ window.addEventListener('message', function connect(event) {
         const drawingType = data.extension === 'odg' && ['svg','vsdx','vsd','vdx'].includes(data.drawingType) ? data.drawingType : '';
         const input = drawingType ? 'import.' + drawingType : data.csv ? 'import.csv' : documentName;
         if (data.bytes) FS.writeFile('/tmp/' + input, new Uint8Array(data.bytes));
-        officeThread.postMessage({ kind: 'open', name: documentName, extension: data.extension, blank: !data.bytes, csv: data.csv, drawingType, lockStructure:data.lockStructure });
+        officeThread.postMessage({ kind: 'open', name: documentName, compiledArrays:data.compiledArrays, pivotCharts:data.pivotCharts, extension: data.extension, blank: !data.bytes, csv: data.csv, drawingType, lockStructure:data.lockStructure });
       }
       if (data.kind === 'save') officeThread.postMessage(data);
-      if (data.kind === 'check-edits') officeThread.postMessage(data);
-      if (['context','convert','chart-source','scout-selection','scout-apply'].includes(data.kind)) officeThread.postMessage(data);
+      if(data.kind==='query-view' && (pendingClipboardWrite || canvas.getAttribute('aria-label')?.endsWith(' dialog'))){
+        notify({kind:'query-view',id:data.id,modified:true});return;
+      }
+      if (['check-edits','query-view','restore-query-view'].includes(data.kind)) officeThread.postMessage(data);
+      if (['context','convert','chart-source','scout-selection','scout-apply','scout-pivot'].includes(data.kind)) officeThread.postMessage(data);
     } catch {
       if(data.kind==='chart-source')return notify({kind:'chart-source',id:data.id,error:'Could not read the active worksheet.'});
-      if(data.kind==='scout-selection' || data.kind==='scout-apply')
+      if(data.kind==='scout-selection' || data.kind==='scout-apply' || data.kind==='scout-pivot')
         return notify({kind:'scout-result',id:data.id,error:'Could not access the Office selection.'});
       notify({ kind: 'error', message: 'The browser could not read the Office file.' });
     }

@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {randomUUID,createHmac} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {createBetaHandler} from '../beta/server.mjs';
-import {issueInvite,issueRecovery} from '../beta/database.mjs';
+import {checkAccountFileQuota,issueInvite,issueRecovery} from '../beta/database.mjs';
 import {createMeetingService,meetingNetwork} from '../meeting-service.mjs';
 
 test('hosted accounts, durable files, concurrent saves, sharing permissions, session recovery and restart',async t=>{
@@ -118,6 +118,26 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   function jsonPost(path,identity,method,data){
     return request(path,{...identity,method,headers:{'Content-Type':'application/json'},data:JSON.stringify(data)});
   }
+  const inbox='/beta/messages';
+  const firstMessage={email:other,message:'Can you review the meeting notes?',id:randomUUID()};
+  assert.equal((await request(inbox)).status,401);
+  assert.equal((await jsonPost(inbox,owner,'POST',firstMessage)).status,201);
+  assert.equal((await jsonPost(inbox,owner,'POST',firstMessage)).status,201);
+  assert.equal((await jsonPost(inbox,owner,'POST',{...firstMessage,message:'Different message'})).status,409);
+  const received=await (await request(inbox+'?with='+encodeURIComponent(email),guest)).json();
+  assert.deepEqual(received.messages.map(item=>[item.message,item.outgoing]),[[firstMessage.message,0]]);
+  const reply={email,message:'I can review them.',id:randomUUID(),replyTo:received.messages[0].id};
+  assert.equal((await jsonPost(inbox,guest,'POST',reply)).status,201);
+  assert.equal((await jsonPost(inbox,guest,'POST',reply)).status,201);
+  assert.equal((await jsonPost(inbox,guest,'POST',{...reply,replyTo:null})).status,409);
+  const thread=await (await request(inbox+'?with='+encodeURIComponent(other),owner)).json();
+  assert.equal(thread.messages.length,2);
+  assert.deepEqual([thread.messages[1].quoteOutgoing,thread.messages[1].quoteMessage],[1,firstMessage.message]);
+  const thirdEmail='outsider@example.test';
+  const third=await identity(await login(thirdEmail,{invite:issueInvite(db,thirdEmail)}));
+  assert.equal((await jsonPost(inbox,third,'POST',{...reply,id:randomUUID()})).status,404);
+  assert.deepEqual((await (await request(inbox,third)).json()).conversations,[]);
+  assert.deepEqual((await (await request(inbox+'?with='+encodeURIComponent(email),third)).json()).messages,[]);
   const room='/api/meetings/'+randomUUID(), hostKey=randomUUID();
   const archiveHeaders={'X-Meeting-Archive':hostKey};
   assert.equal((await jsonPost(room+'/reserve',owner,'POST',{secret:hostKey})).status,200);
@@ -151,14 +171,18 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   const path='/beta/blobs/test-original',source=Buffer.from('test revision contents');
   assert.equal((await request(path,{...owner,method:'PUT',data:source})).status,200);
   assert.equal((await request(path,guest)).status,404);
-  assert.deepEqual(await (await request('/beta/storage',owner)).json(),{used:source.length,quota:512*1024*1024});
-  assert.deepEqual(await (await request('/beta/storage',guest)).json(),{used:0,quota:512*1024*1024});
+  assert.equal((await request(path,{...owner,method:'PUT',data:source})).status,200);
+  assert.deepEqual(await (await request('/beta/storage',owner)).json(),{used:source.length,quota:10_000_000_000});
+  assert.deepEqual(await (await request('/beta/storage',guest)).json(),{used:0,quota:10_000_000_000});
+  assert.doesNotThrow(()=>checkAccountFileQuota(db,owner.account,10_000_000_000-source.length));
+  assert.throws(()=>checkAccountFileQuota(db,owner.account,10_000_000_001-source.length),{status:413});
   assert.deepEqual((await (await request('/beta/storage?details=1',owner)).json()).revisions,[{key:'test-original',bytes:source.length}]);
   const key='synchronous.files';
   const file={id:'sample-one',type:'Doc',name:'Test',officeExtension:'docx',officeBlob:'test-original',updated:Date.now()};
   const next=[file];
   function write(who,before,after){return request('/beta/state',{...who,method:'PATCH',data:JSON.stringify([{key,before:before===null?null:JSON.stringify(before),after:JSON.stringify(after)}])});}
   assert.equal((await write(owner,null,next)).status,200);
+  assert.equal((await (await request('/beta/storage',owner)).json()).used,source.length+Buffer.byteLength(JSON.stringify(next)));
   const tag=(await request('/beta/state',owner)).headers.get('etag');
   const cacheCheck=()=>request('/beta/state',{...owner,headers:{'If-None-Match':tag}});
   assert.ok(tag);assert.equal((await cacheCheck()).status,304);
@@ -215,6 +239,8 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.equal((await request(archivePath,guest)).status,404);
   db.close();start();
   const {sessions}=await (await request(room+'/archive',{...owner,headers:archiveHeaders})).json();
+  const retainedMessages=await (await request(inbox+'?with='+encodeURIComponent(other),owner)).json();
+  assert.deepEqual(retainedMessages.messages.map(item=>[item.message,item.outgoing]),[[firstMessage.message,1],['I can review them.',0]]);
   assert.equal(sessions.length,1);
   const material=await (await request(room+'/archive/'+sessions[0].id+'/summary',{...owner,headers:archiveHeaders})).json();
   assert.equal(material.notes,'Durable meeting notes');

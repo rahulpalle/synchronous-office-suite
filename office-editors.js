@@ -77,10 +77,37 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
     if (!sources.has(sheet) || row >= 500 || column >= 50) throw '#REF!';
     return [row,column,sheet];
   }
+  // Resolve spill destinations even when another formula references them first.
+  const spillChildren=new Map(),spillAnchors=new Map();
+  const cellKey=(sheet,r,c)=>sheet+'!'+r+','+c;
+  for(const [sheet,grid] of sources){
+    grid.forEach((line,r)=>line.forEach((raw,c)=>{
+      if(typeof raw!=='string' || raw[0]!=='=')return;
+      const shape=lookupSpillShape(raw);
+      if(!shape)return;
+      const anchor={sheet,r,c,blocked:r+shape.rows>500 || c+shape.cols>50,values:null};
+      spillAnchors.set(cellKey(sheet,r,c),anchor);
+      if(anchor.blocked)return;
+      for(let y=0;y<shape.rows;y++)for(let x=0;x<shape.cols;x++){
+        if(!x && !y)continue;
+        const key=cellKey(sheet,r+y,c+x),other=spillChildren.get(key);
+        if(other){other.anchor.blocked=true;anchor.blocked=true;}
+        if(String(grid[r+y]?.[c+x] ?? '')!=='')anchor.blocked=true;
+        spillChildren.set(key,{anchor,index:x+y});
+      }
+    }));
+  }
   function cell(row, column, sheet = current) {
     const raw = String(sources.get(sheet)[row]?.[column] ?? '');
+    const key=cellKey(sheet,row,column);
+    if(!raw){
+      const child=spillChildren.get(key);
+      if(!child || child.anchor.blocked)return '';
+      const {anchor}=child;
+      cell(anchor.r,anchor.c,anchor.sheet);
+      return anchor.values?.[child.index] ?? '';
+    }
     if (!raw.startsWith('=')) return raw;
-    const key = sheet + '!' + row + ',' + column;
     if (active.has(key) || active.size >= 256) throw '#CYCLE!';
     if (results.has(key)) return results.get(key);
     active.add(key);
@@ -96,6 +123,30 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
       const peek = () => tokens[index];
       function expect(token) {
         if (tokens[index++] !== token) throw '#ERROR!';
+      }
+      function argumentEnd(start) {
+        let depth=0,pos=start;
+        while(pos<tokens.length){
+          const token=tokens[pos];
+          if(!depth && (token===',' || token===')'))break;
+          if(token==='(')depth++;
+          if(token===')')depth--;
+          pos++;
+        }
+        return pos;
+      }
+      function ifError(){
+        expect('(');
+        const end=argumentEnd(index);
+        let result,failed=false;
+        try{result=expression();if(index!==end)throw '#ERROR!';}
+        catch(error){
+          if(!spreadsheetError(error) || error==='#ERROR!' || error==='#CYCLE!')throw error;
+          failed=true;index=end;
+        }
+        expect(',');
+        if(failed)result=expression();else index=argumentEnd(index);
+        expect(')');return result;
       }
       function number(value) {
         if (spreadsheetError(value)) throw value;
@@ -142,33 +193,28 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
         if(spreadsheetError(value))throw value;
         return /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)?Number(value):value;
       }
-      function vector() {
+      function vector(matrix=false) {
         const first=tokens[index++];
         let last=first;
         if(peek()===':'){index++;last=tokens[index++];}
         const [r,c,source]=coordinates(first,sheet);
         const [rr,cc,endSheet]=coordinates(last,source);
-        if(source!==endSheet || r!==rr && c!==cc)throw '#VALUE!';
+        if(source!==endSheet || !matrix && r!==rr && c!==cc)throw '#VALUE!';
         const horizontal=c!==cc;
         const length=1+Math.abs(horizontal?cc-c:rr-r);
-        return {length,horizontal,at:i=>cell(Math.min(r,rr)+(horizontal?0:i),Math.min(c,cc)+(horizontal?i:0),source)};
+        const read=(y,x)=>cell(Math.min(r,rr)+y,Math.min(c,cc)+x,source);
+        return {length,horizontal,rows:1+Math.abs(r-rr),cols:1+Math.abs(c-cc),read,at:i=>read(horizontal?0:i,horizontal?i:0)};
       }
       function xlookup(){
         expect('(');
         const needle=peek()===','?'':expression();expect(',');
-        const search=vector();expect(',');const result=vector();
+        const search=vector();expect(',');const result=vector(true);
         // The missing-value expression can itself be an error or an expensive
         // formula. Only evaluate it when the search actually misses.
         let missingStart=index,missingEnd=index;
         if(peek()===','){
           missingStart=++index;
-          let depth=0;
-          while(index<tokens.length){
-            if(depth===0 && [',',')'].includes(peek()))break;
-            if(peek()==='(')depth++;
-            if(peek()===')')depth--;
-            index++;
-          }
+          index=argumentEnd(index);
           missingEnd=index;
         }
         const modes=[];
@@ -177,10 +223,19 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
           modes.push([',',')'].includes(peek())?undefined:expression());
         }
         expect(')');
-        if(modes.length>2 || search.length!==result.length || search.horizontal!==result.horizontal)throw '#VALUE!';
+        if(modes.length>2 || search.length!==(search.horizontal?result.cols:result.rows))throw '#VALUE!';
         const values={length:search.length,at:i=>scalar(search.at(i))};
         const found=lookupMatch(needle,values,Number(modes[0]??0),Number(modes[1]??1));
-        if(found>=0)return scalar(result.at(found) || '0');
+        if(found>=0){
+          const width=search.horizontal?result.rows:result.cols;
+          const read=i=>result.read(search.horizontal?i:found,search.horizontal?found:i) || '0';
+          if(width===1)return scalar(read(0));
+          const anchor=spillAnchors.get(key);
+          if(!anchor)throw '#VALUE!';
+          if(anchor.blocked)throw '#SPILL!';
+          anchor.values=Array.from({length:width},(_,i)=>read(i));
+          return scalar(anchor.values[0]);
+        }
         if(missingStart===missingEnd)throw '#N/A';
         const resume=index;
         index=missingStart;
@@ -199,6 +254,7 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
         }
         if (Object.hasOwn(aggregateFunctions,token)) return aggregate(token);
         if (token === 'XLOOKUP') return xlookup();
+        if (token === 'IFERROR') return ifError();
         if (token === 'NA'){expect('(');expect(')');throw '#N/A';}
         if (spreadsheetError(token)) throw token;
         if (token?.startsWith('"') && token.length>=2 && token.endsWith('"'))return token.slice(1,-1).replaceAll('""','"');
@@ -237,7 +293,17 @@ function evaluateSheet(rows, workbook = [], currentSheet = '') {
     }
     return results.get(key);
   }
-  return rows.map((row, r) => row.map((_, c) => cell(r, c)));
+  const output=rows.map((row,r)=>Array.from(row,(_,c)=>cell(r,c)));
+  for(const anchor of spillAnchors.values()){
+    if(anchor.sheet!==current || !anchor.values)continue;
+    const shape=lookupSpillShape(rows[anchor.r][anchor.c]);
+    anchor.values.forEach((value,i)=>{
+      if(!i)return;
+      const r=anchor.r+(shape.rows>1?i:0),c=anchor.c+(shape.cols>1?i:0);
+      (output[r] ||= [])[c]=value;
+    });
+  }
+  return output;
 }
 
 function workbookSheets(content) {
@@ -592,7 +658,11 @@ function worksheetGrid(source, host, styles = {}, fileActions, workbook = [], sh
     notifyChange();
   }
   function refresh(recalculate = true) {
-    if (recalculate) { recordChanges(); computed = evaluateSheet(rows,workbook,sheetName); }
+    if (recalculate) {
+      recordChanges();
+      computed=evaluateSheet(rows,workbook,sheetName);
+      if(ensureSize(computed.length,Math.max(width,...computed.map(row=>row.length)))){build();return;}
+    }
     const [top, left, bottom, right] = bounds();
     for (const [r, row] of inputs.entries()) {
       for (const [c, input] of row.entries()) {

@@ -40,7 +40,7 @@ function chatEditor(file,surface,form) {
   },true);
   tools.append(ribbonGroup('Conversation',post,ribbonTool('Attach workspace file','link',chooseFile)));
   let stopLive=()=>{};
-  if(location.protocol!=='file:') {
+  if(workspaceHasServer) {
     const live=element('details','','chat-live');live.hidden=!workspaceStorage.getItem(shareKey(file));
     const title=element('summary','Shared conversation');live.append(title);
     const history=element('ol','','shared-messages'),feedback=element('p');feedback.setAttribute('role','status');

@@ -1,24 +1,5 @@
 // The collaborative XLSX filter drops native Math objects during Save.
 // Insert a typeset figure through the editor's ordinary image clipboard.
-let sheetMathReady;
-function loadSheetMath() {
-  if (sheetMathReady) return sheetMathReady;
-  sheetMathReady = new Promise((resolve,reject) => {
-    window.MathJax = {
-      startup:{typeset:false},
-      options:{enableMenu:false},
-      tex:{packages:['base','ams'],maxBuffer:2048,maxMacros:500},
-      svg:{fontCache:'none'}
-    };
-    const script = document.createElement('script');
-    script.src = '/vendor/math/tex-svg-3.2.2.js';
-    script.onload = () => MathJax.startup.promise.then(resolve,reject);
-    script.onerror = () => reject(Error('The equation renderer could not load.'));
-    document.head.append(script);
-  }).catch(error => {sheetMathReady=undefined;throw error;});
-  return sheetMathReady;
-}
-
 async function composeSheetEquation(paste) {
   if (document.getElementById('sheet-equation')) return;
   const dialog = element('dialog','','workspace-dialog');
@@ -90,6 +71,6 @@ async function composeSheetEquation(paste) {
     } catch {message.textContent='The equation could not be inserted. Try again.';insert.disabled=false;}
     finally {if(url)URL.revokeObjectURL(url);}
   };
-  try {await loadSheetMath();renderer=window.MathJax;if(dialog.open)render();}
+  try {await loadEquationRenderer();renderer=window.MathJax;if(dialog.open)render();}
   catch {if(dialog.open)message.textContent='The equation renderer could not load. Reopen the dialog to retry.';}
 }

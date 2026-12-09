@@ -7,15 +7,32 @@ function noteText(file) {
 
 function renderNotes(host) {
   const notes = files.filter(file => file.type === 'Note' && !file.trash);
-  const archive = ribbonTool('Archive', 'archive', () => { noteBoard.archive = !noteBoard.archive; renderNotes(host); }, true);
+  const archive = ribbonTool('Archive', 'archive', () => {
+    noteBoard.archive = !noteBoard.archive;
+    renderNotes(host);
+    host.querySelector('button[aria-label="Archive"]').focus();
+  });
   archive.setAttribute('aria-pressed', String(noteBoard.archive));
-  const imports = element('details','','notes-import');
-  imports.append(element('summary','Import'), button('Google Keep JSON',importKeepNotes));
-  if (location.protocol !== 'file:') imports.append(button('OneNote pages',() => oneNoteDialog()));
+  const imports = libraryPopup('Import', 'import');
+  imports.panel.append(button('Google Keep JSON', importKeepNotes));
+  if (workspaceHasServer) imports.panel.append(button('OneNote pages', () => oneNoteDialog()));
+  imports.panel.addEventListener('click', event => {
+    if (event.target.closest('button')) imports.panel.hidePopover();
+  }, {capture: true});
   const labels = [...new Set(notes.flatMap(file => file.note?.labels || []))].sort(libraryCollator.compare);
   const tools = libraryToolbar('notes', [
-    ribbonTool('New note', 'plus', () => openWorkspaceFile(create('Note'), true), true), archive
-  ], draw, {labels, extraActions:[imports]});
+    pageCreate('New note', 'note', () => openWorkspaceFile(create('Note'), true)), archive, imports.trigger, imports.panel
+  ], draw, {labels,moreActions:[
+    ['Export as text', () => {
+      const visible=filterLibraryFiles(notes.filter(file=>Boolean(file.note?.archived)===noteBoard.archive));
+      downloadFile('Notes.txt','text/plain',visible.map(file=>file.name+'\n'+noteText(file)).join('\n\n'));
+    }],
+    ['Manage reminders',()=>{
+      const reminders=workspaceRecords.filter(record=>record.noteId);
+      chooseLibraryItem('Choose a note reminder',notes.filter(file=>reminders.some(r=>r.noteId===file.id)),
+        file=>editRecord(reminders.find(r=>r.noteId===file.id)));
+    }]
+  ]});
   const board = element('div', '', 'notes-board');
   function draw() {
     board.replaceChildren();
@@ -40,7 +57,7 @@ function renderNotes(host) {
         const reminder=workspaceRecords.find(r=>r.noteId===file.id);
         if(reminder) card.append(ribbonTool('Reminder · '+calendarDate(reminder.when).toLocaleString(),'calendar',()=>editRecord(reminder),true));
         if (file.content) card.append(element('p', file.content, 'note-preview'));
-        for (const item of (file.note?.items || []).slice(0, 5)) {
+        for (const item of (file.note?.items || []).filter(item=>!file.note?.hideCompleted || !item.done).slice(0,5)) {
           const line = element('label', '', 'note-check');
           const box = element('input'); box.type = 'checkbox'; box.checked = item.done;
           box.onchange = () => change(file, { items: file.note.items.map(other => other.id === item.id ? { ...other, done: box.checked } : other) });
@@ -56,6 +73,67 @@ function renderNotes(host) {
     if (!shown.length) board.append(element('p', library.search.trim() || library.label || library.starred || library.days ? 'No matching notes.' : noteBoard.archive ? 'Archive is empty.' : 'No notes yet.'));
   }
   host.replaceChildren(tools, board); draw();
+}
+
+function noteFindBar(surface, fields) {
+  const bar=element('div','','note-find');bar.hidden=true;
+  const query=element('input');query.type='search';query.placeholder='Find in note';query.setAttribute('aria-label','Find text in note');
+  const replacement=element('input');replacement.placeholder='Replace with';replacement.setAttribute('aria-label','Replace with');
+  const status=element('output');status.setAttribute('aria-live','polite');
+  let matches=[],current=-1,returnFocus;
+  function collect(){
+    matches=[];
+    if(query.value){
+      const escape=char=>'\\'+char;
+      const literal=Array.from(query.value,c=>'\\^$.*+?()[]{}|'.includes(c)?escape(c):c).join('');
+      const pattern=new RegExp(literal,'giu');
+      for(const field of fields())for(const match of field.value.matchAll(pattern)){
+        matches.push({field,start:match.index,end:match.index+match[0].length});
+      }
+    }
+    current=-1;showStatus();
+  }
+  function showStatus(){status.value=!query.value?'':matches.length?(current<0?matches.length+' matches':(current+1)+' of '+matches.length):'No matches';}
+  function move(direction){
+    if(!matches.length)return;
+    current=current<0?(direction<0?matches.length-1:0):(current+direction+matches.length)%matches.length;
+    const {field,start,end}=matches[current];
+    field.focus();field.setSelectionRange(start,end);field.scrollIntoView({block:'nearest'});showStatus();
+  }
+  function replace(all){
+    if(!matches.length)return;
+    if(current<0)move(1);
+    const targets=all?matches.slice().reverse():[matches[current]];
+    const modified=new Set();
+    for(const {field,start,end} of targets){
+      field.setRangeText(replacement.value,start,end,'end');modified.add(field);
+    }
+    for(const field of modified)field.dispatchEvent(new Event('input',{bubbles:true}));
+    collect();status.value=targets.length+' replaced';
+  }
+  function open(){
+    if(bar.hidden)returnFocus=document.activeElement;
+    bar.hidden=false;query.focus();query.select();collect();
+  }
+  function close(){bar.hidden=true;(returnFocus?.isConnected?returnFocus:fields()[0]).focus();}
+  function key(event){
+    if((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase()==='f'){
+      event.preventDefault();open();return;
+    }
+    if(bar.hidden)return;
+    if(event.key==='Escape'){event.preventDefault();close();}
+    else if(event.key==='Enter' && (event.target===query || (event.metaKey || event.ctrlKey) && fields().includes(event.target))){
+      event.preventDefault();move(event.shiftKey?-1:1);
+    }
+  }
+  query.oninput=collect;
+  surface.addEventListener('keydown',key);
+  for(const kind of ['input','change'])surface.addEventListener(kind,()=>{if(!bar.hidden)collect();});
+  // Search controls do not mutate the note or start an autosave.
+  for(const kind of ['input','change'])bar.addEventListener(kind,event=>event.stopPropagation());
+  bar.append(query,ribbonTool('Previous match','up',()=>move(-1)),ribbonTool('Next match','down',()=>move(1)),status,replacement,
+    button('Replace',()=>replace(false)),button('Replace all',()=>replace(true)),ribbonTool('Close find','close',close));
+  return {bar,open};
 }
 
 function buildNoteEditor(file, surface) {
@@ -86,36 +164,79 @@ function buildNoteEditor(file, surface) {
   renderLinks();
   const checks = element('div', '', 'note-checklist');
   const items = [];
-  function addItem(data, focus) {
+  let hideCompleted=Boolean(file.note?.hideCompleted);
+  const visibility=ribbonTool('Hide completed items','checkboxField',()=>{
+    hideCompleted=!hideCompleted;updateMoveButtons();
+    checks.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  function updateMoveButtons(){
+    visibility.setAttribute('aria-pressed',String(hideCompleted));
+    const visible=items.filter(item=>!hideCompleted || !item.box.checked);
+    for(const item of items){
+      item.text.parentElement.hidden=hideCompleted && item.box.checked;
+      item.up.disabled=item===visible[0];item.down.disabled=item===visible.at(-1);
+    }
+  }
+  function addItem(data, focus, deferLayout=false) {
     const row = element('div', '', 'note-check-row');
     const box = element('input'); box.type = 'checkbox'; box.checked = Boolean(data.done); box.setAttribute('aria-label', 'Completed');
     const text = element('input'); text.value = data.text; text.placeholder = 'List item'; text.setAttribute('aria-label', 'List item');
     const item = { id: data.id || crypto.randomUUID(), box, text };
+    function move(offset){
+      const visible=items.filter(entry=>!hideCompleted || !entry.box.checked);
+      const index=items.indexOf(item),other=visible[visible.indexOf(item)+offset];
+      if(!other)return;
+      const sibling=other.text.parentElement;
+      if(offset<0)sibling.before(row);else sibling.after(row);
+      items.splice(index,1);
+      items.splice(items.indexOf(other)+(offset>0?1:0),0,item);
+      updateMoveButtons();
+      text.focus();
+      checks.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    item.up=ribbonTool('Move item up','up',()=>move(-1));
+    item.down=ribbonTool('Move item down','down',()=>move(1));
     items.push(item);
     const remove = ribbonTool('Remove checklist item', 'close', () => {
-      items.splice(items.indexOf(item), 1); row.remove();
+      items.splice(items.indexOf(item), 1); row.remove();updateMoveButtons();
       checks.dispatchEvent(new Event('input', { bubbles: true }));
     });
     text.onkeydown = event => {
       if (event.key === 'Enter') { event.preventDefault(); addItem({text:''}, true); }
     };
-    row.append(box, text, remove); checks.append(row);
+    box.addEventListener('change',updateMoveButtons);
+    row.append(box, text, item.up, item.down, remove); checks.append(row);if(!deferLayout)updateMoveButtons();
     if (focus) { text.focus(); checks.dispatchEvent(new Event('input', { bubbles:true })); }
   }
-  for (const data of file.note?.items || []) addItem(data, false);
+  for (const data of file.note?.items || []) addItem(data,false,true);
   canvas.append(checks,sketch,linked);
   const label = field('Labels (comma separated)', 'input', (file.note?.labels || []).join(', '), canvas);
   const color = ribbonSelect('Note color', Object.keys(noteColors), () => { canvas.style.backgroundColor = noteColors[color.value]; });
   color.value = file.note?.color || 'Default'; canvas.style.backgroundColor = noteColors[color.value];
   const tools = element('div', '', 'app-ribbon');
-  tools.append(ribbonGroup('Insert',ribbonTool('Link workspace file','link',chooseLink,true), ribbonTool('Checklist item', 'form', () => addItem({ text:'' }, true), true),
+  updateMoveButtons();
+  const find=noteFindBar(surface,()=>[input,...items.filter(item=>!item.text.parentElement.hidden).map(item=>item.text)]);
+  const convert=ribbonTool('Convert text to checklist','form',()=>{
+    const lines=input.value.split(/\r?\n/).filter(line=>line.trim());
+    if(!lines.length)return;
+    for(const line of lines){
+      const match=/^\s*[-*] \[([ xX])\] (.*)$/.exec(line);
+      addItem({text:match?match[2]:line,done:!!match && match[1].toLowerCase()==='x'},false,true);
+    }
+    updateMoveButtons();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
+    items.find(item=>!item.text.parentElement.hidden)?.text.focus();
+  });
+  const updateConvert=()=>{convert.disabled=!input.value.trim();};
+  input.addEventListener('input',updateConvert);updateConvert();
+
+  tools.append(ribbonGroup('Find',ribbonTool('Find in note','find',find.open)),ribbonGroup('Insert',ribbonTool('Link workspace file','link',chooseLink,true), ribbonTool('Checklist item', 'form', () => addItem({ text:'' }, true), true),
     ribbonTool('Bullet', 'bullets', () => insertText(input, '• ')), ribbonTool('Date', 'calendar', () => insertText(input, new Date().toLocaleDateString()))),
-    ribbonGroup('Appearance', color));
+    ribbonGroup('Checklist',convert,visibility),ribbonGroup('Appearance', color));
   if(file.meetingArchiveKey)tools.append(ribbonGroup('Meeting',ribbonTool('Download meeting archive','export',async()=>{
     try{await downloadMeetingArchive(file);}catch(error){workspaceAlert(error.message);}
   },true)));
-  surface.append(tools, canvas);
-  return { content: () => input.value, metadata: () => ({ ...file.note, color: color.value, sketch:readSketch(),fileIds:[...links],
+  surface.append(tools, find.bar, canvas);
+  return { content: () => input.value, metadata: () => ({ ...file.note, hideCompleted,color: color.value, sketch:readSketch(),fileIds:[...links],
     labels: [...new Set(label.value.split(',').map(s => s.trim()).filter(Boolean))],
     items: items.filter(item => item.text.value.trim()).map(item => ({ id: item.id, text: item.text.value, done: item.box.checked })) }) };
 }
@@ -227,6 +348,6 @@ function noteFileActions(file) {
     closeFileMenu();const drawing=create('Drawing',file.name+' · Sketch',structuredClone(file.note.sketch));drawing.parent=file.parent;
     if(save([...files,drawing])) openWorkspaceFile(drawing);
   }));
-  if (location.protocol !== 'file:') tools.push(button('Copy to OneNote',() => {closeFileMenu();oneNoteDialog(file);}));
+  if (workspaceHasServer) tools.push(button('Copy to OneNote',() => {closeFileMenu();oneNoteDialog(file);}));
   return tools;
 }

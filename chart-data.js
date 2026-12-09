@@ -1,21 +1,22 @@
 // Reports persist their data snapshot alongside the field bindings so a saved report can reopen offline.
 const chartKinds = {
-  column:'Column',bar:'Bar',stack:'Stacked column',stackBar:'Stacked bar',percentStack:'100% stacked column',
-  line:'Line',step:'Step line',area:'Area',stackArea:'Stacked area',combo:'Column and line',waterfall:'Waterfall',pareto:'Pareto',
+  column:'Column',bar:'Bar',stack:'Stacked column',stackBar:'Stacked bar',percentStack:'100% stacked column',percentBar:'100% stacked bar',percentArea:'100% stacked area',
+  line:'Line',step:'Step line',area:'Area',stackArea:'Stacked area',combo:'Column and line',waterfall:'Waterfall',pareto:'Pareto',candlestick:'Candlestick (OHLC)',
   pie:'Donut',solidPie:'Pie',rose:'Rose chart',funnel:'Funnel',treemap:'Treemap',sunburst:'Sunburst',sankey:'Sankey',
   scatter:'Scatter',bubble:'Bubble',dot:'Dot plot',heatmap:'Heatmap',histogram:'Histogram',boxplot:'Box plot',radar:'Radar',
   gauge:'Gauge',table:'Summary table',kpi:'KPI'
 };
 const reportVisualFamilies = {
-  'Comparison and trends':['column','bar','stack','stackBar','percentStack','line','step','area','stackArea','combo','waterfall','pareto'],
+  'Comparison and trends':['column','bar','stack','stackBar','percentStack','percentBar','percentArea','line','step','area','stackArea','combo','waterfall','pareto','candlestick'],
   'Parts and hierarchy':['pie','solidPie','rose','funnel','treemap','sunburst','sankey'],
   'Distribution and relationships':['scatter','bubble','dot','heatmap','histogram','boxplot','radar'],
   'Totals and tables':['gauge','kpi','table']
 };
 const reportWholeMeasure = kind => ['kpi','gauge'].includes(kind);
-const reportAreaWeighted = kind => ['pie','solidPie','rose','funnel','treemap','sunburst','sankey','percentStack','pareto'].includes(kind);
+const reportPercentStack = kind => ['percentStack','percentBar','percentArea'].includes(kind);
+const reportAreaWeighted = kind => reportPercentStack(kind) || ['pie','solidPie','rose','funnel','treemap','sunburst','sankey','pareto'].includes(kind);
 const reportCategoryInteractive = kind => !['histogram','kpi','gauge'].includes(kind);
-const reportUsesSeries = kind => !['pie','solidPie','rose','funnel','combo','waterfall','pareto','histogram','boxplot','gauge','kpi'].includes(kind);
+const reportUsesSeries = kind => !['pie','solidPie','rose','funnel','combo','waterfall','pareto','histogram','boxplot','gauge','kpi','candlestick'].includes(kind);
 const reportSecondary=kind=>kind==='combo' || kind==='bubble';
 const reportNumericCategory=kind=>kind==='scatter' || kind==='bubble';
 const reportSupportsErrorBars=kind=>['column','bar','line','step','area','scatter','dot'].includes(kind);
@@ -29,6 +30,9 @@ const chartPalettes = {
   Ocean:['#61d2cd','#60a9ef','#9991f6','#86dbb8','#93d7f1'],
   Ember:['#ffb878','#ed817f','#d59cd9','#ffda91','#c68c74']
 };
+function reportPaletteColors(visual){
+  return visual.appearance?.brandPalette?.colors || chartPalettes[visual.palette];
+}
 const chartLibraries = new Map();
 function chartLibrary(name) {
   const spec = name === 'workbook' ? ['XLSX','xlsx-0.20.3.min.js'] : ['echarts','echarts-6.0.0.min.js'];
@@ -112,17 +116,43 @@ function chartMeasures(report) {
     return found;
   });
 }
+function reportKindBindings(report,visual,kind,measures=chartMeasures(report)) {
+  const changes={kind};
+  if(!reportUsesSeries(kind))changes.series='';
+  if(!reportCategoryInteractive(kind))changes.drill='';
+  if(reportNumericCategory(kind) && !measures.includes(visual.x) && measures.length)
+    changes.x=measures.find(name=>name!==visual.y) || measures[0];
+  if(reportSecondary(kind) && !measures.includes(visual.secondary))
+    changes.secondary=measures.find(name=>name!==visual.y && name!==(changes.x || visual.x)) || measures.find(name=>name!==visual.y) || measures[0] || '';
+  if(reportDistribution(kind)){
+    changes.measure='';
+    if(!measures.includes(visual.y))changes.y=measures[0] || '';
+  }
+  if(['heatmap','sankey'].includes(kind) && (!visual.series || visual.series===visual.x))
+    changes.series=report.columns.find(name=>name!==visual.x && !measures.includes(name)) || '';
+  if(kind==='candlestick'){
+    const priceField=role=>measures.find(name=>name.toLowerCase()===role)
+      || measures.find(name=>name.toLowerCase().split(/[ _-]+/).includes(role)) || '';
+    changes.measure='';
+    changes.ohlc=Object.fromEntries(['open','high','low','close'].map(role=>[
+      role,measures.includes(visual.ohlc?.[role])?visual.ohlc[role]:priceField(role)
+    ]));
+  }
+  return changes;
+}
 function newReportVisual(report,kind='column') {
   const measures=chartMeasures(report);
-  return {id:crypto.randomUUID(),kind,title:'',x:report.columns.find(c=>!measures.includes(c)) || report.columns[0] || '',
-    y:measures[0] || '',series:'',aggregate:measures.length?'Sum':'Count',sort:'Source order',palette:'Studio',wide:false};
+  const visual={id:crypto.randomUUID(),kind,title:'',x:report.columns.find(c=>!measures.includes(c)) || report.columns[0] || '',
+    y:measures[0] || '',series:'',aggregate:measures.length?'Sum':'Count',sort:'Source order',palette:report.defaultPalette || 'Studio',
+    ...(report.brandPalette?{appearance:{brandPalette:structuredClone(report.brandPalette)}}:{}),wide:false};
+  return Object.assign(visual,reportKindBindings(report,visual,kind,measures));
 }
 function validChartReport(report) {
   const str=v=>typeof v==='string';
   const unique=items=>new Set(items.map(i=>i.id)).size===items.length;
   if(report?.source?.url){
     try{reportFeedURL(report.source.url);}catch{return false;}
-    if(!['csv','json'].includes(report.source.format) || report.source.sheetId)return false;
+    if(!['csv','json'].includes(report.source.format) || report.source.sheetId || report.source.grouping && (report.source.format!=='csv' || !validCSVGrouping(report.source.grouping)))return false;
   }
   if(report?.source?.databaseId && (typeof report.source.databaseId!=='string' ||
     !/^[a-z0-9][a-z0-9-]{0,63}$/.test(report.source.databaseId) || report.source.url || report.source.sheetId))return false;
@@ -139,12 +169,14 @@ function validChartReport(report) {
       str(item.filterField) && (item.filterValue===null || str(item.filterValue)) &&
       Array.isArray(item.filters) && item.filters.every(validReportFilter)) || !unique(report.bookmarks)))return false;
   return report?.version===1 && (!report.calculations || Array.isArray(report.calculations) && report.calculations.every(validCalculation)) && str(report.source?.name) && Array.isArray(report.columns) &&
-    validReportData(report) &&
+    validReportData(report) && reportOptional(report.brandPalette,validBrandPalette) &&
+    reportOptional(report.defaultPalette,palette=>Object.hasOwn(chartPalettes,palette)) &&
     Array.isArray(report.pages) && report.pages.length>0 && report.pages.every(p=>p && str(p.id) && str(p.name) &&
       (!p.filters || Array.isArray(p.filters) && p.filters.every(validReportFilter)) && str(p.filterField) && (p.filterValue===null || str(p.filterValue)) && Array.isArray(p.visuals) && p.visuals.every(v=>v &&
         str(v.id) && str(v.title) && (!v.format || Object.hasOwn(reportFormats,v.format)) && (!v.drill || str(v.drill)) && (v.target==null || Number.isFinite(v.target) && v.target>0) && Object.hasOwn(chartKinds,v.kind) && Object.hasOwn(chartPalettes,v.palette) && chartAggregates.includes(v.aggregate) &&
         (!v.measure || !reportDistribution(v.kind) && report.measures?.some(measure=>measure.id===v.measure)) &&
         (v.secondary===undefined || str(v.secondary)) &&
+        (!v.ohlc || ['open','high','low','close'].every(role=>str(v.ohlc[role]))) &&
         (v.filters===undefined || Array.isArray(v.filters) && v.filters.length<=30 && v.filters.every(validReportFilter)) &&
         (v.filterMode===undefined || ['all','any'].includes(v.filterMode)) &&
         reportOptional(v.appearance,validChartAppearance) && reportOptional(v.analytics,validChartAnalytics) &&
@@ -239,7 +271,7 @@ function validReportMeasure(measure,columns){
 }
 function chartDataset(matrix,{allowEmpty=false}={}) {
   const data = matrix.filter(row=>row.some(c=>c!=null && String(c).trim()!==''));
-  if (data.length<(allowEmpty?1:2)) throw Error('Include a header row and at least one data row.');
+  if (data.length<(allowEmpty?1:2)) throw Error(allowEmpty?'Include a header row with field names.':'Include a header row and at least one data row.');
   const width = data.reduce((max,row)=>Math.max(max,row.length),0);
   if (width>128 || data.length>10001) throw Error('Use up to 128 fields and 10,000 data rows per report.');
   const used=new Set();
@@ -265,18 +297,22 @@ function reportFeedURL(value){
   }
   return url;
 }
-async function readReportFeed(source,signal){
+async function requestReportFeed(source,signal,bearer){
   const url=reportFeedURL(source.url);
   let response;
   try{
     response=await fetch(url,{signal,cache:'no-store',credentials:'omit',redirect:'error',
-      referrerPolicy:'no-referrer',headers:{Accept:source.format==='json'?'application/json':'text/csv'}});
+      referrerPolicy:'no-referrer',headers:{...(bearer?{Authorization:'Bearer '+bearer}:{}),Accept:source.format==='json'?'application/json':'text/csv'}});
   }catch(error){
     if(signal?.aborted)throw error;
     throw Error('The feed could not be reached. Check its URL and browser access settings.');
   }
   if(!response.ok || !response.body)throw Error('The feed returned HTTP '+response.status+'.');
-  const reader=response.body.getReader(),decoder=new TextDecoder();
+  return response.body;
+}
+async function readReportFeedText(source,signal,bearer){
+  const body=await requestReportFeed(source,signal,bearer);
+  const reader=body.getReader(),decoder=new TextDecoder();
   let bytes=0,text='';
   try{
     while(true){
@@ -289,25 +325,14 @@ async function readReportFeed(source,signal){
       text+=decoder.decode(value,{stream:true});
     }
   }finally{reader.releaseLock();}
-  text+=decoder.decode();
-  if(source.format==='csv')return parseCSV(text);
-  let records;
-  try{records=JSON.parse(text);}catch{throw Error('This feed did not return valid JSON.');}
-  if(Array.isArray(records) && !records.length && Array.isArray(source.feedFields) && source.feedFields.length){
-    return [source.feedFields];
+  return text+decoder.decode();
+}
+async function readReportFeed(source,signal,bearer){
+  if(source.grouping){
+    const stream=await requestReportFeed(source,signal,bearer);
+    return (await readGroupedCSV({stream:()=>stream},source.grouping,signal,64*1024*1024)).matrix;
   }
-  if(!Array.isArray(records) || !records.length || records.length>10000 ||
-    records.some(item=>!item || Array.isArray(item) || typeof item!=='object' ||
-      Object.values(item).some(value=>value!==null && !['string','number','boolean'].includes(typeof value)))){
-    throw Error('Use a JSON array of up to 10,000 flat records.');
-  }
-  const fields=new Set();
-  for(const item of records)for(const key of Object.keys(item)){
-    fields.add(key);
-    if(fields.size>128)throw Error('Use up to 128 fields.');
-  }
-  const columns=[...fields];
-  return [columns,...records.map(item=>columns.map(key=>Object.hasOwn(item,key)?item[key]:''))];
+  return reportFeedMatrix(source,await readReportFeedText(source,signal,bearer));
 }
 async function readReportDatabase(source,signal,scheduled=false){
   const path='/api/report-sources/'+encodeURIComponent(source.databaseId)+(scheduled?'?scheduled=1':'');
@@ -317,7 +342,7 @@ async function readReportDatabase(source,signal,scheduled=false){
   return {matrix:[result.columns,...result.rows],fetchedAt:result.fetchedAt,refreshError:result.refreshError};
 }
 
-async function chartWorkbook(file) {
+async function chartWorkbook(file,sourceBlob) {
   if(file.responseSourceForm){
     const rows=await linkedFormRows(file);
     return {names:['Responses'],read:()=>rows};
@@ -331,10 +356,69 @@ async function chartWorkbook(file) {
     }};
   }
   const XLSX=await chartLibrary('workbook');
-  const blob=await savedOfficeBlob(file);
+  const blob=sourceBlob || await savedOfficeBlob(file);
   if (blob.size>24*1024*1024) throw Error('Choose a workbook smaller than 24 MB.');
   const book=XLSX.read(await blob.arrayBuffer(),{type:'array',cellDates:true,dense:true,sheetRows:10002});
-  return {names:book.SheetNames,read:name=>{
+  async function queryTables(){
+    const archive=await readOfficeArchive(blob),tables=[];
+    let total=0;
+    async function xml(path){
+      const part=await archive.read(path,2*1024*1024);if(!part)return null;
+      const text=await part.text();if(/<!DOCTYPE/i.test(text))return null;
+      return new DOMParser().parseFromString(text,'application/xml');
+    }
+    const nodes=(root,name)=>Array.from(root?.getElementsByTagNameNS('*',name) || []);
+    async function relationships(path){
+      const slash=path.lastIndexOf('/')+1;
+      const doc=await xml(path.slice(0,slash)+'_rels/'+path.slice(slash)+'.rels');
+      return new Map(nodes(doc,'Relationship').filter(r=>r.getAttribute('TargetMode')!=='External').map(r=>{
+        const target=new URL(r.getAttribute('Target'),'https://package.invalid/'+path);
+        return [r.getAttribute('Id'),target.origin==='https://package.invalid'?target.pathname.slice(1):null];
+      }));
+    }
+    function addRange(name,sheet,ref,headers,dropHead=0,dropTail=0){
+      if(!/^\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?$/i.test(ref) || !book.Sheets[sheet])return;
+      const range=XLSX.utils.decode_range(ref.replace(/\$/g,''));
+      const width=range.e.c-range.s.c+1,height=range.e.r-range.s.r+1;
+      total+=width*height;
+      if(width>128 || height>10001 || total>1000000)throw Error('Workbook query tables exceed the supported size.');
+      const columns=headers || Array.from({length:width},(_,i)=>'Column'+(i+1));
+      if(columns.length!==width)throw Error('The workbook table has inconsistent headings.');
+      const values=XLSX.utils.sheet_to_json(book.Sheets[sheet],{header:1,range,raw:true,blankrows:true,defval:null,UTC:true});
+      tables.push({name,kind:headers?'Table':'DefinedName',columns,rows:values.slice(dropHead,Math.max(dropHead,values.length-dropTail))});
+    }
+    const main='xl/workbook.xml',rels=await relationships(main);
+    for(const sheet of nodes(await xml(main),'sheet')){
+      const path=rels.get(sheet.getAttributeNS(officeRelationships,'id'));if(!path)continue;
+      const sheetRels=await relationships(path);
+      for(const tablePath of sheetRels.values()){
+        if(!tablePath || !/(?:^|\/)tables\/[^/]+\.xml$/i.test(tablePath))continue;
+        const root=(await xml(tablePath))?.documentElement;if(root?.localName!=='table')continue;
+        addRange(root.getAttribute('displayName') || root.getAttribute('name'),sheet.getAttribute('name'),root.getAttribute('ref'),
+          nodes(root,'tableColumn').map(c=>c.getAttribute('name')),Number(root.getAttribute('headerRowCount') ?? 1),Number(root.getAttribute('totalsRowCount') || 0));
+      }
+    }
+    for(const defined of book.Workbook?.Names || []){
+      if(defined.Name.startsWith('_xlnm.'))continue;
+      const m=/^(?:'((?:''|[^'])+)'|([^!]+))!(.+)$/.exec(defined.Ref || '');
+      if(m)addRange(defined.Name,(m[1] ?? m[2]).replace(/''/g,"'"),m[3]);
+    }
+    return tables;
+  }
+  function querySheets(){
+    let cells=0;
+    return book.SheetNames.map((name,index)=>{
+      const sheet=book.Sheets[name],ref=sheet['!fullref'] || sheet['!ref'];
+      const range=ref && XLSX.utils.decode_range(ref);
+      if(range){
+        cells+=(range.e.r-range.s.r+1)*(range.e.c-range.s.c+1);
+        if(range.e.r-range.s.r>10000 || range.e.c-range.s.c>=128 || cells>1000000)throw Error('Use up to 10,000 rows and 128 fields per source sheet.');
+      }
+      return {name,hidden:Boolean(book.Workbook?.Sheets?.[index]?.Hidden),
+        rows:range?XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,blankrows:true,defval:null,range,UTC:true}):[]};
+    });
+  }
+  return {names:book.SheetNames,queryTables,querySheets,read:name=>{
     const sheet=book.Sheets[name];
     if (!sheet) throw Error('The worksheet is missing.');
     const range=XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
@@ -394,6 +478,24 @@ function chartGroups(report,visual,rows) {
   const xi=report.columns.indexOf(visual.x),yi=report.columns.indexOf(visual.y),si=reportUsesSeries(visual.kind)?report.columns.indexOf(visual.series):-1;
   if(visual.kind==='histogram')return reportHistogram(rows,yi);
   if(visual.kind==='boxplot')return reportBoxPlot(rows,xi,yi);
+  if(visual.kind==='candlestick'){
+    const fields=['open','close','low','high'].map(role=>report.columns.indexOf(visual.ohlc?.[role]));
+    if(fields.includes(-1))return [];
+    const periods=new Map();
+    for(const row of rows){
+      const x=row[xi] || '';
+      const [open,close,low,high]=fields.map(index=>chartNumber(row[index]));
+      if([open,close,low,high].some(value=>value===null) || low>Math.min(open,close) || high<Math.max(open,close))
+        return [{x,series:'',value:null,ohlc:null}];
+      const point=periods.get(x);
+      if(point){
+        point.ohlc[1]=point.value=close;
+        point.ohlc[2]=Math.min(point.ohlc[2],low);
+        point.ohlc[3]=Math.max(point.ohlc[3],high);
+      }else periods.set(x,{x,series:'',value:close,ohlc:[open,close,low,high]});
+    }
+    return [...periods.values()];
+  }
   const whole=reportWholeMeasure(visual.kind);
   const secondary=reportSecondary(visual.kind)?report.columns.indexOf(visual.secondary):-1;
   const custom=report.measures?.find(measure=>measure.id===visual.measure);
@@ -521,6 +623,7 @@ function reportBoxPlot(rows,category,measure) {
 function chartTitle(v,report) {
   if(v.title)return v.title;
   if(v.kind==='histogram')return 'Distribution of '+(v.y || 'values');
+  if(v.kind==='candlestick')return v.x?'Price range by '+v.x:'Price range';
   if(v.kind==='boxplot')return (v.y || 'Values')+' distribution'+(v.x?' by '+v.x:'');
   const name=report?.measures?.find(measure=>measure.id===v.measure)?.name;
   return (name || (v.aggregate==='Count' && !v.y ? 'Row count' : v.aggregate+' of '+v.y))+(v.x && !reportWholeMeasure(v.kind)?' by '+v.x:'');
@@ -573,6 +676,10 @@ function addReportCalculation(data,calc) {
 }
 
 function reportPlotIssue(v,points) {
+  if(v.kind==='candlestick'){
+    if(!points.length && ['open','high','low','close'].some(role=>!v.ohlc?.[role]))return 'Choose the open, high, low and close fields in Build visual.';
+    if(points.some(point=>!point.ohlc))return 'Each price row needs four numeric prices, with open and close between low and high.';
+  }
   if(!points.length || points.every(p=>p.value===null && (v.kind!=='combo' || p.secondary===null)))return 'No matching numeric data.';
   if(v.appearance?.scale==='Logarithmic' && reportLogKinds.includes(v.kind) &&
     points.some(point=>typeof point.value==='number' && point.value<=0))return 'A logarithmic axis requires positive values. Choose Linear or filter out zero and negative values.';
@@ -592,18 +699,19 @@ function reportPlotIssue(v,points) {
   if(groups>80 || groups*new Set(points.map(p=>p.x)).size>60000)return 'Filter the page or choose a series with fewer distinct values to draw this visual.';
   return '';
 }
-function reportPlotOption(v,points,messages=[]) {
+function reportPlotOption(v,points,messages=[],referenceKey=[]) {
   const option=baseReportPlotOption(v,points);
   applyChartAppearance(option,v);
   if(v.panelColors){
-    const colors=v.appearance?.color?[v.appearance.color,...chartPalettes[v.palette].slice(1)]:chartPalettes[v.palette];
+    const colors=v.appearance?.color?[v.appearance.color,...reportPaletteColors(v).slice(1)]:reportPaletteColors(v);
     option.color=option.series.map(series=>colors[(v.panelColors.get(series.name) ?? v.panelColors.get('') ?? 0)%colors.length]);
   }
-  applyChartAnalytics(option,v,points);
+  applyChartTrend(option,v,points);
   const before=option.series.length;
   applyReportTimeAnalytics(option,v,points,messages);
   if(option.series.length>before && v.appearance?.legend!=='Hidden')reportOverlayLegend(option);
   applyReportErrorBars(option,v,points,messages);
+  applyChartReferences(option,v,points,referenceKey);
   return option;
 }
 function reportPanelVisual(visual,panels){
@@ -655,7 +763,7 @@ function baseReportPlotOption(v,points) {
     grouped.get(point.series).set(point.x,point.value);
   }
   const axis={axisLine:{lineStyle:{color:'#565656'}},axisLabel:{color:'#bdbdbd',hideOverlap:true},splitLine:{lineStyle:{color:'#252525'}}};
-  const option={animation:false,color:chartPalettes[v.palette],backgroundColor:'#080808',
+  const option={animation:false,color:reportPaletteColors(v),backgroundColor:'#080808',
     textStyle:{fontFamily:'Instrument Sans, sans-serif',color:'#ddd'},
     tooltip:{valueFormatter:n=>chartFormat(n,v.format),trigger:'item',renderMode:'richText',backgroundColor:'#202020',borderColor:'#444',textStyle:{color:'#fff'},confine:true},
     legend:{show:Boolean(v.series),bottom:0,type:'scroll',textStyle:{color:'#bbb'},pageTextStyle:{color:'#bbb'}}};
@@ -711,7 +819,7 @@ function baseReportPlotOption(v,points) {
   }
   const category={...axis,type:'category',data:categories,axisLabel:{...axis.axisLabel,width:85,overflow:'truncate',formatter:value=>value || '(blank)'}};
   const valueAxis={...axis,type:'value',axisLabel:{...axis.axisLabel,formatter:n=>chartFormat(n,v.format)}};
-  const horizontal=['bar','stackBar','dot'].includes(v.kind),scatter=reportNumericCategory(v.kind);
+  const horizontal=reportHorizontalKinds.includes(v.kind),scatter=reportNumericCategory(v.kind);
   option.grid={left:12,right:20,top:18,bottom:v.series?38:12,containLabel:true};
   option.xAxis=scatter?{...axis,type:'value'}:horizontal?valueAxis:category;
   option.yAxis=horizontal ? category : valueAxis;
@@ -744,7 +852,7 @@ function baseReportPlotOption(v,points) {
     option.yAxis={...axis,type:'category',data:heatSeries.map(name=>name || '(blank)')};
     option.grid.bottom=38;
     option.visualMap={show:true,min,max:max===min?min+1:max,dimension:2,orient:'horizontal',left:'center',bottom:2,
-      textStyle:{color:'#bbb'},inRange:{color:[chartPalettes[v.palette][0],chartPalettes[v.palette][1],chartPalettes[v.palette][2]]}};
+      textStyle:{color:'#bbb'},inRange:{color:[reportPaletteColors(v)[0],reportPaletteColors(v)[1],reportPaletteColors(v)[2]]}};
     option.tooltip.valueFormatter=undefined;
     option.series=[{type:'heatmap',data:points.filter(p=>p.value!==null).map(p=>({
       value:[categoryIndex.get(p.x),seriesIndex.get(p.series),p.value],category:p.x
@@ -757,12 +865,21 @@ function baseReportPlotOption(v,points) {
     if (!horizontal) option.grid.bottom+=18;
   }
   if(v.kind==='combo'){
+    const shared=v.appearance?.sharedValueAxis===true;
     option.grid.right=32;option.grid.bottom+=20;
     option.legend.show=true;
-    option.yAxis=[valueAxis,{...axis,type:'value',splitLine:{show:false}}];
+    option.yAxis=shared?[valueAxis]:[valueAxis,{...axis,type:'value',splitLine:{show:false}}];
     option.series=[{type:'bar',name:v.y || 'Row count',data:points.map(point=>({category:point.x,value:point.value}))},
-      {type:'line',name:'Sum of '+v.secondary,yAxisIndex:1,data:points.map(point=>({category:point.x,value:point.secondary})),
+      {type:'line',name:'Sum of '+v.secondary,yAxisIndex:shared?0:1,data:points.map(point=>({category:point.x,value:point.secondary})),
         tooltip:{valueFormatter:value=>chartFormat(value)}}];
+    return option;
+  }
+  if(v.kind==='candlestick'){
+    const [up,down]=reportPaletteColors(v);
+    option.tooltip.valueFormatter=undefined;
+    option.yAxis.scale=true;
+    option.series=[{type:'candlestick',name:'Price',itemStyle:{color:v.appearance?.color || up,color0:down,borderColor:v.appearance?.color || up,borderColor0:down},
+      data:points.map(point=>({category:point.x,value:point.ohlc}))}];
     return option;
   }
   if(v.kind==='boxplot'){
@@ -793,7 +910,7 @@ function baseReportPlotOption(v,points) {
         const y=Math.max(bounds.y,Math.min(start[1],end[1])),bottom=Math.min(bounds.y+bounds.height,Math.max(start[1],end[1]));
         if(right<=x || bottom<=y)return;
         return {type:'rect',shape:{x,y,width:right-x,height:bottom-y},
-          style:{fill:api.value(3)>=0?(v.appearance?.color || chartPalettes[v.palette][0]):chartPalettes[v.palette][1]}};
+          style:{fill:api.value(3)>=0?(v.appearance?.color || reportPaletteColors(v)[0]):reportPaletteColors(v)[1]}};
       },
       data:points.map((p,index)=>{
         const start=running;
@@ -802,17 +919,17 @@ function baseReportPlotOption(v,points) {
       })}];
     return option;
   }
-  const percent=v.kind==='percentStack';
+  const percent=reportPercentStack(v.kind);
   const totals=percent?new Map(categories.map(x=>[x,[...grouped.values()].reduce((sum,values)=>sum+(values.get(x) || 0),0)])):null;
   if(percent){
-    option.yAxis={...valueAxis,max:1,axisLabel:{...valueAxis.axisLabel,formatter:n=>chartFormat(n,'Percent')}};
+    option[horizontal?'xAxis':'yAxis']={...valueAxis,min:0,max:1,axisLabel:{...valueAxis.axisLabel,formatter:n=>chartFormat(n,'Percent')}};
     option.tooltip.valueFormatter=n=>chartFormat(n,'Percent');
   }
-  const line=['line','step','area','stackArea'].includes(v.kind);
+  const line=['line','step','area','stackArea','percentArea'].includes(v.kind);
   option.series=[...grouped].map(([series,values])=>({
     name:series || (v.kind==='histogram'?'Frequency':v.y || 'Rows'),type:scatter || v.kind==='dot'?'scatter':line?'line':'bar',
-    stack:['stack','stackBar','stackArea','percentStack'].includes(v.kind)?'values':undefined,
-    step:v.kind==='step'?'middle':undefined,areaStyle:['area','stackArea'].includes(v.kind)?{opacity:.22}:undefined,
+    stack:percent || ['stack','stackBar','stackArea'].includes(v.kind)?'values':undefined,
+    step:v.kind==='step'?'middle':undefined,areaStyle:['area','stackArea','percentArea'].includes(v.kind)?{opacity:.22}:undefined,
     encode:v.kind==='dot'?{x:0,y:1,tooltip:0}:undefined,
     symbolSize:scatter?9:5,barMaxWidth:v.kind==='histogram'?undefined:60,barCategoryGap:v.kind==='histogram'?'0%':undefined,
     data:categories.filter(x=>!scatter || chartNumber(x)!==null && values.get(x)!=null)

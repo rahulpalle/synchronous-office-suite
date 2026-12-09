@@ -96,7 +96,18 @@ async function verifyWorkspace(browser, url, width, signIn) {
     await page.keyboard.press('Escape');
 
     const record = page.locator('#file-action-dialog');
+    async function assertCreateRow(search,create) {
+      const searchBox=await page.getByRole('searchbox',{name:search,exact:true}).boundingBox();
+      const createBox=await button(create).boundingBox();
+      assert.ok(searchBox && createBox,create+' and search are visible');
+      assert.ok(Math.abs(searchBox.y+searchBox.height/2-createBox.y-createBox.height/2)<3,create+' shares the search row');
+    }
+    await navigate('Messages');
+    await assertCreateRow('Search messages','New message');
+    await button('New message').click();
+    assert.equal(await page.getByRole('textbox',{name:'To',exact:true}).evaluate(input=>input===document.activeElement),true);
     await navigate('Meetings');
+    await assertCreateRow('Search meetings','New meeting');
     await button('Schedule meeting').click();
     await record.getByLabel('Title',{exact:true}).fill('Pilot review');
     await record.getByLabel('Start',{exact:true}).fill('2031-09-18T11:00');
@@ -141,7 +152,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
     await button('Actions for Team sync notes').click();
     await button('Add to Starred',page.locator('#file-menu')).click();
     await navigate('Starred'); await button('Team sync notes').waitFor();
-    await navigate('Chats'); await button('New chat').click();
+    await navigate('Chats'); await button('New chat').click(); await button('Workspace chat').click();
     await editor.getByLabel('Message',{exact:true}).fill('Ship the revised presentation');
     await button('Post message',editor).click();
     await button('Back to files').click();
@@ -151,26 +162,9 @@ async function verifyWorkspace(browser, url, width, signIn) {
     if(!signIn){
     await navigate('Docs');
     await button('Actions for Operating plan').click();
-    await button('Open lightweight editor', page.locator('#file-menu')).click();
-    const document = editor.getByRole('textbox', { name: 'Document content' });
-    await document.click();
-    await page.keyboard.type('/audit');
-    assert.match(await document.innerText(), /\/audit/);
-    await button('Insert table',editor).click();
-    const tableSize=page.getByRole('dialog',{name:'Insert table'});
-    await tableSize.getByRole('spinbutton',{name:'Rows'}).fill('3');
-    await tableSize.getByRole('spinbutton',{name:'Columns'}).fill('2');
-    await button('Insert',tableSize).click();
-    await document.locator('table').waitFor();
-    assert.equal(await document.locator('tr').count(),3);
-    assert.equal(await document.locator('td').count(),6);
-    await page.keyboard.type('First cell');
-    assert.equal(await document.locator('td').first().innerText(),'First cell');
-    await button('Save', editor).click();
-    await button('Back to files').click();
-    await button('Actions for Operating plan').click();
-    await button('Open lightweight editor', page.locator('#file-menu')).click();
-    assert.equal(await document.locator('td').count(),6);
+    assert.equal(await button('Open lightweight editor',page.locator('#file-menu')).count(),0);
+    await button('Open file',page.locator('#file-menu')).click();
+    await page.frameLocator('.office-frame').getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:90000});
     await button('Back to files').click();
     }
 

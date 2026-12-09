@@ -34,6 +34,24 @@ function mergeFormResponses(local,remote) {
   return [...merged.values()].sort((a,b)=>a.at-b.at);
 }
 
+// Commit new tasks in the same workspace write as their responses. Editing fields,
+// reopening the form or importing the same responses again must not recreate tasks.
+function withResponseTasks(before, after, records) {
+  if (after.type !== 'Form' || !after.content.createResponseTasks) return records;
+  const project = records.find(f => f.id === after.parent && f.type === 'Project' && !f.trash);
+  if (!project) return records;
+  const seen = new Set((before?.content.responses || []).map(r => r.id));
+  const fresh = (after.content.responses || []).filter(r => r.id && !seen.has(r.id));
+  if (!fresh.length) return records;
+  const tasks = fresh.map(response => {
+    const answers = response.answers.map(a => Array.isArray(a.answer) ? a.answer.join(', ') : String(a.answer ?? ''));
+    return {id:crypto.randomUUID(), title:(answers.find(a => a.trim()) || after.name + ' response').slice(0,300),
+      status:projectStages[0], assignee:'', due:'', description:response.answers.map((a,i) => a.question + ': ' + answers[i]).join('\n'),
+      fileId:after.id};
+  });
+  return records.map(f => f.id === project.id ? {...project, updated:Date.now(), tasks:[...(project.tasks || []), ...tasks]} : f);
+}
+
 async function buildResponseWorkbook(rows) {
   const library=await chartLibrary('workbook'),book=library.utils.book_new();
   library.utils.book_append_sheet(book,library.utils.aoa_to_sheet(rows),'Responses');
@@ -85,6 +103,13 @@ function linkedResponseSheet(file,surface,actions) {
   },true);
   copy.disabled=true;
   toolbar.append(actions,refreshButton);
+  toolbar.append(ribbonTool('Build report','chart',()=>reportFromWorksheet(file),true));
+  const sourceForm=files.find(f=>f.id===file.responseSourceForm && !f.trash);
+  if(sourceForm)toolbar.append(ribbonTool('Open source form','form',()=>{
+    const current=files.find(f=>f.id===sourceForm.id && !f.trash);
+    if(current)openWorkspaceFile(current);
+    else status.textContent='The linked form is unavailable.';
+  },true));
   if(canRunOffice)toolbar.append(copy);
   area.append(status,body);
   surface.append(toolbar,area);
@@ -93,7 +118,7 @@ function linkedResponseSheet(file,surface,actions) {
   return ()=>{disposed=true;clearInterval(poll);};
 }
 
-function formEditor(file, surface, editorForm) {
+function formEditor(file, surface, editorForm, fileName) {
   const types = { text:'Short answer', paragraph:'Paragraph', radio:'Multiple choice',
     checkbox:'Checkboxes', select:'Dropdown', number:'Number', date:'Date', time:'Time', email:'Email',
     scale:'Linear scale', 'radio-grid':'Multiple-choice grid', 'checkbox-grid':'Checkbox grid' };
@@ -104,14 +129,36 @@ function formEditor(file, surface, editorForm) {
   const responses = [...(file.content.responses || [])];
   const toolbar = element('div','','app-ribbon');
   const builder = element('section','','form-builder');
+  let brand=validFormBrand(file.content.brand)?file.content.brand:null;
+  const kit=field('Brand kit','select','',builder);
+  fillBrandPicker(kit,'Workspace styling');
+  if(brand){kit.add(new Option(brand.name+' (applied)','applied'));kit.value='applied';}
+  const previousBrand=brand;
+  kit.onchange=()=>{
+    const chosen=availableBrands().find(option=>option.id===kit.value);
+    brand=kit.value==='applied'?previousBrand:chosen?{name:chosen.name,headingFont:chosen.headingFont,logo:chosen.logo,
+      background:'#'+chosen.colors[0],text:'#'+chosen.colors[1],accent:'#'+chosen.colors[2]}:null;
+    changed();
+  };
   const description = field('Description','textarea',file.content.description || '',builder);
+  const responseTasks = element('input');
+  responseTasks.type = 'checkbox';
+  responseTasks.checked = Boolean(file.content.createResponseTasks);
+  if (files.some(item => item.id === file.parent && item.type === 'Project' && !item.trash)) {
+    const rule = element('label', '', 'form-task-rule');
+    rule.append(responseTasks, 'Create a project task for each saved or imported response');
+    builder.append(rule);
+  }
   const cards = element('div','','form-questions');
   builder.append(cards);
   const detail = element('section','','form-detail');
   surface.append(toolbar,builder,detail);
   function changed() { editorForm.dispatchEvent(new Event('input',{bubbles:true})); }
   function markEdited() { builder.hidden = false; detail.replaceChildren(); }
+  let moveChecks=[];
+  function refreshMoves(){for(const check of moveChecks)check();}
   function renderFields() {
+    moveChecks=[];
     cards.replaceChildren();
     for (const [index, question] of fields.entries()) {
       const card = element('fieldset','','form-question');
@@ -170,7 +217,7 @@ function formEditor(file, surface, editorForm) {
           if(source)for(const value of source.options.map(v=>v.trim()).filter(Boolean))match.add(new Option(value,value));
           if(source?.options.includes(question.showIf?.value))match.value=question.showIf.value;
         }
-        const update=()=>{question.showIf=condition.value?{id:condition.value,value:match.value}:undefined;changed();};
+        const update=()=>{question.showIf=condition.value?{id:condition.value,value:match.value}:undefined;refreshMoves();changed();};
         condition.onchange=()=>{choices();update();}; match.onchange=update;choices();
       }
       if(choiceType(question.type)) {
@@ -203,9 +250,20 @@ function formEditor(file, surface, editorForm) {
         control.disabled = disabled;
         return control;
       };
+      const moveQuestion=(offset,name,icon)=>{
+        const neighbor=fields[index+offset];
+        const control=action(name,icon,()=>fields.splice(index+offset,0,fields.splice(index,1)[0]));
+        const check=()=>{
+          const crossesBranch=neighbor && (offset<0 ? question.showIf?.id===neighbor.id : neighbor.showIf?.id===question.id);
+          control.disabled=!neighbor || Boolean(crossesBranch);
+          control.title=crossesBranch?'The question that controls this branch must come first.':name;
+        };
+        moveChecks.push(check);check();
+        return control;
+      };
       actions.append(label,
-        action('Move question up','up',() => { fields.splice(index - 1,0,fields.splice(index,1)[0]); },index === 0),
-        action('Move question down','down',() => { fields.splice(index + 1,0,fields.splice(index,1)[0]); },index === fields.length-1),
+        moveQuestion(-1,'Move question up','up'),
+        moveQuestion(1,'Move question down','down'),
         action('Duplicate question','copy',() => fields.splice(index+1,0,{...structuredClone(question),id:crypto.randomUUID()})),
         action('Remove question','trash',() => fields.splice(index,1)));
       card.append(actions); cards.append(card);
@@ -320,17 +378,24 @@ function formEditor(file, surface, editorForm) {
     }
     render([]);
     const linked=()=>files.find(item=>item.responseSourceForm===file.id && !item.trash);
-    const live=button(linked()?'Open linked Sheet':'Link responses to Sheets',()=>{
-      let sheet=linked();
-      if(!sheet){
-        sheet={...create('Sheet',file.name+' · Linked responses'),parent:file.parent,responseSourceForm:file.id};
-        if(!save([...files,sheet]))return;
-        live.textContent='Open linked Sheet';
-      }
-      openWorkspaceFile(sheet);
+    const live=button(linked()?'Open linked Sheet':'Link responses to Sheets',async()=>{
+      live.disabled=true;
+      try {
+        const editor=activeEditor;
+        const source=editor.isNew() || editor.dirty() ? await editor.saveForInsertion() : editor.readFile();
+        if(activeEditor!==editor || !live.isConnected)return;
+        let sheet=linked();
+        if(!sheet){
+          sheet={...create('Sheet',source.name+' · Linked responses'),parent:source.parent,responseSourceForm:source.id};
+          if(!save([...files,sheet]))return;
+          live.textContent='Open linked Sheet';
+        }
+        openWorkspaceFile(sheet);
+      }catch(error){status.textContent=error.message;}
+      finally{live.disabled=false;}
     });
     detail.insertBefore(live,listing);
-    if(!keys || location.protocol==='file:')return;
+    if(!keys || !workspaceHasServer)return;
     const refresh=button('Refresh published responses',readPublished);
     detail.insertBefore(refresh,live);
     async function readPublished(){
@@ -359,7 +424,8 @@ function formEditor(file, surface, editorForm) {
       return;
     }
     builder.hidden = true;
-    detail.replaceChildren(element('h2','Preview'));
+    const heading=element('h2',brand?(fileName.value.trim() || file.name):'Preview');
+    styleFormHeading(heading,brand);detail.replaceChildren(heading);
     if (!questions.length) { detail.append(element('p','Add a question to preview this form.')); return; }
     if (description.value.trim()) detail.append(element('p',description.value.trim()));
     const readers = formAnswerControls(questions,detail);
@@ -379,5 +445,5 @@ function formEditor(file, surface, editorForm) {
   toolbar.append(ribbonGroup('Build',ribbonTool('Edit questions','form',markEdited,true),ribbonTool('Add question','plus',addQuestion,true)),
     ribbonGroup('View',ribbonTool('Preview questions','form',showPreview,true),ribbonTool('Responses','bullets',showResponses,true)));
   renderFields();
-  return () => { const definitions = schema(); return {description:description.value.trim(),fields:definitions,questions:definitions.map(q => q.label),responses:[...responses]}; };
+  return () => { const definitions = schema(); return {description:description.value.trim(),fields:definitions,questions:definitions.map(q => q.label),responses:[...responses],...(responseTasks.checked?{createResponseTasks:true}:{}),...(brand?{brand}:{})}; };
 }

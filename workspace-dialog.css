@@ -50,3 +50,6 @@ dialog.workspace-dialog::backdrop{background:#0009}
 .worksheet-unhide fieldset{min-width:0;max-height:40vh;overflow:auto;margin:0 0 14px;padding:6px 9px;border:1px solid #3b3b3b;border-radius:6px}
 .worksheet-unhide fieldset label{display:flex;align-items:center;gap:8px;padding:5px;overflow-wrap:anywhere}
 .worksheet-unhide fieldset input[type=checkbox]{width:auto;margin:0}
+
+:root{accent-color:#c6c6c6;-webkit-tap-highlight-color:rgba(255,255,255,.12)}
+::selection{background:#555;color:#fff}

@@ -13,7 +13,7 @@ async function verify(page,url,width) {
   const nav=name=>btn(name,page.locator('#nav')).click();
   const label=name=>page.getByLabel(name,{exact:true});
   const editor=page.locator('#editor');
-  assert.deepEqual(await page.locator('#nav [data-view]').evaluateAll(ns=>ns.map(n=>n.title).slice(12,17)),['Docs','Slides','Sheets','Charts','Notes']);
+  assert.deepEqual(await page.locator('#nav [data-view]').evaluateAll(ns=>ns.map(n=>n.title).slice(ns.findIndex(n=>n.title==='Docs')).slice(0,5)),['Docs','Slides','Sheets','Charts','Notes']);
   await nav('Charts');
   await btn('Weekly metrics').click();
   await btn('Use worksheet').click();
@@ -91,7 +91,7 @@ async function verify(page,url,width) {
   await btn('Report',editor).click();
   assert.equal(await page.locator('.report-kpi strong').textContent(),'18,146');
   await btn('Save',editor).click();await btn('Back to files').click();
-  await nav('Chats');await btn('New Scout chat').click();
+  await nav('Chats');await btn('New chat').click();await btn('New Scout chat').click();
   const prompt=page.locator('#assistant-prompt');
   await prompt.fill('Summarize my first thread');await prompt.press('Enter');
   await page.locator('.assistant-assistant').waitFor();
@@ -242,6 +242,76 @@ async function verifyLiveFeed(browser,origin) {
   }finally{await page.close();}
 }
 
+async function verifyOHLC(browser,origin){
+  const page=await browser.newPage();
+  try{
+    await page.goto(origin);
+    const click=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
+    await click('Charts',page.locator('#nav'));await click('New chart');await click('Choose data');
+    await page.getByLabel('CSV file').setInputFiles({name:'prices.csv',mimeType:'text/csv',
+      buffer:Buffer.from('Date,Open,High,Low,Close\nQ1,100,120,95,115\nQ1,115,130,110,125\nQ2,125,129,105,110')});
+    await click('Chart gallery');
+    const gallery=page.getByRole('dialog',{name:'Chart gallery'});
+    await gallery.getByLabel('Search chart types').fill('OHLC');
+    await gallery.locator('svg').last().waitFor();
+    await click('Insert chart',gallery);
+    assert.equal(await page.getByLabel('Open field',{exact:true}).inputValue(),'Open');
+    const plot=page.locator('.report-card.is-selected .report-plot');
+    await plot.locator('svg').waitFor();
+    const data=await plot.evaluate(el=>echarts.getInstanceByDom(el).getOption().series[0]);
+    assert.equal(data.type,'candlestick');
+    assert.deepEqual(data.data.map(p=>p.value),[[100,125,95,130],[125,110,105,129]]);
+    const download=page.waitForEvent('download');await click('Export visual values');
+    const csv=await readFile(await (await download).path(),'utf8');
+    assert.deepEqual(csv.split('\r\n')[1],'"Q1","100","130","95","125"');
+    await page.getByLabel('Visual type',{exact:true}).selectOption('waterfall');
+    for(const [type,root] of [['Slide','ppt'],['Doc','word']]){
+      await click('Insert into Office');
+      const insert=page.getByRole('dialog',{name:'Insert into Office'});
+      assert.equal(await insert.getByLabel('Insert as').inputValue(),'native');
+      await insert.getByLabel('Insert as').selectOption('image');
+      await insert.getByLabel('Destination').selectOption(type);
+      const name='Price waterfall '+type;
+      await insert.getByLabel('File name').fill(name);await click('Insert',insert);
+      await insert.getByRole('button',{name:'Open '+name}).waitFor();
+      const embedded=await page.evaluate(async({name,root})=>{
+        const pkg=await readOfficeArchive(await savedOfficeBlob(files.find(f=>f.name===name)));
+        const path=pkg.names.find(path=>path.startsWith(root+'/media/chart') && path.endsWith('.png'));
+        const bitmap=await createImageBitmap(await pkg.read(path,4*1024*1024));
+        const main=root==='ppt'?'ppt/slides/slide2.xml':'word/document.xml';
+        const doc=new DOMParser().parseFromString(await (await pkg.read(main,2*1024*1024)).text(),'application/xml');
+        const relpath=main.replace(/([^/]+)$/,'_rels/$1.rels');
+        const rels=new DOMParser().parseFromString(await (await pkg.read(relpath,2*1024*1024)).text(),'application/xml');
+        const link=doc.getElementsByTagNameNS('*','blip')[0].getAttributeNS(officeRelationships,'embed');
+        const rel=[...rels.documentElement.children].find(node=>node.getAttribute('Id')===link);
+        return [bitmap.width,bitmap.height,doc.getElementsByTagNameNS('*','parsererror').length,
+          new URL(rel.getAttribute('Target'),'https://package.test/'+main).pathname==='/'+path];
+      },{name,root});
+      assert.deepEqual(embedded,[1800,980,0,true]);
+      await click('Close dialog',insert);
+    }
+    await page.getByLabel('Visual type',{exact:true}).selectOption('candlestick');
+    const checks=await page.evaluate(async()=>{
+      const file=activeEditor.readFile(),report=file.content,v=report.pages[0].visuals.at(-1);
+      const points=chartGroups(report,v,report.rows),figure=reportOfficeVisual(v,points);
+      const exported={};
+      for(const [type,dir] of [['Doc','word'],['Slide','ppt']]){
+        const file=create(type,'Stock review');
+        const pkg=await readOfficeArchive(await insertOfficeVisuals(file,[figure],nativeExport[type][3](file)));
+        const part=pkg.names.find(path=>path.startsWith(dir+'/charts/chart') && path.endsWith('.xml'));
+        const doc=new DOMParser().parseFromString(await (await pkg.read(part,2*1024*1024)).text(),'application/xml');
+        exported[type]=[doc.getElementsByTagNameNS('*','stockChart').length,
+          [...doc.getElementsByTagNameNS('*','tx')].flatMap(tx=>[...tx.getElementsByTagNameNS('*','v')].map(v=>v.textContent))];
+      }
+      return {exported,valid:validChartReport(report),issue:reportPlotIssue(v,chartGroups(report,v,[['Q3','1','0','2','4']]))};
+    });
+    for(const [count,series] of Object.values(checks.exported)){assert.equal(count,1);assert.deepEqual(series,['Open','High','Low','Close']);}
+    assert.ok(checks.valid);assert.match(checks.issue,/between low and high/);
+    await page.getByLabel('File name').fill('Quarterly prices');await click('Save');await click('Back to files');await click('Quarterly prices');
+    assert.equal(await page.getByText('Candlestick (OHLC)',{exact:true}).filter({visible:true}).count()>0,true);
+  }finally{await page.close();}
+}
+
 async function verifyReshape(browser,origin) {
   const page=await browser.newPage();
   try {
@@ -319,21 +389,66 @@ async function verifyChartGallery(page,url,width) {
   });
   await page.getByRole('button',{name:'Visualization gallery',exact:true}).click();
   const type=page.getByLabel('Visual type',{exact:true}), plot=page.locator('.report-card.is-selected .report-plot');
-  const cases={stackBar:'bar',percentStack:'bar',step:'line',stackArea:'line',combo:'bar',waterfall:'custom',pareto:'bar',solidPie:'pie',rose:'pie',
+  const cases={column:'bar',bar:'bar',stack:'bar',line:'line',area:'line',pie:'pie',scatter:'scatter',
+    percentBar:'bar',percentArea:'line',stackBar:'bar',percentStack:'bar',step:'line',stackArea:'line',combo:'bar',waterfall:'custom',pareto:'bar',solidPie:'pie',rose:'pie',
     funnel:'funnel',treemap:'treemap',sunburst:'sunburst',sankey:'sankey',dot:'scatter',heatmap:'heatmap',histogram:'bar',boxplot:'boxplot',
     radar:'radar',gauge:'gauge',bubble:'scatter'};
   assert.equal(await type.locator('optgroup').count(),4);
   for(const [kind,renderedType] of Object.entries(cases)){
     await type.selectOption(kind);
+    if(kind==='boxplot')await page.getByLabel('Category',{exact:true}).selectOption('Region');
     await plot.locator('svg').waitFor({timeout:6000});
     const series=await plot.evaluate(el=>window.echarts.getInstanceByDom(el).getOption().series[0]);
     assert.equal(series.type,renderedType,kind);
     assert.ok(series.data.length,kind+' has data');
+    if(['percentStack','percentArea','percentBar'].includes(kind)){
+      await page.getByLabel('Series',{exact:true}).selectOption('Month');
+      await plot.locator('svg').waitFor();
+      const normalized=await plot.evaluate((el,horizontal)=>{
+        const option=echarts.getInstanceByDom(el).getOption(),axis=horizontal?option.xAxis:option.yAxis;
+        return {max:axis[0].max,sums:option.series[0].data.map((_,i)=>option.series.reduce((sum,s)=>sum+s.data[i].value,0))};
+      },kind==='percentBar');
+      assert.equal(normalized.max,1);assert.ok(normalized.sums.every(total=>Math.abs(total-1)<1e-8));
+      await page.getByLabel('Series',{exact:true}).selectOption('');
+    }
     if(kind==='combo')assert.equal(await plot.evaluate(el=>window.echarts.getInstanceByDom(el).getOption().series[1].type),'line');
     if(kind==='bubble')assert.ok(series.data.every(point=>point.value.length===3 && point.value[2]>0));
     if(kind==='histogram')assert.equal(series.data.reduce((sum,point)=>sum+point.value,0),6);
     if(kind==='boxplot')assert.deepEqual(series.data[0].value,[10,12.5,15,17.5,20]);
   }
+  const pages=page.getByRole('navigation',{name:'Report pages'});
+  const viewport=await page.evaluate(()=>innerHeight);
+  for(const section of ['Data','Report']){
+    await page.getByRole('button',{name:section,exact:true}).click();
+    const bounds=await pages.boundingBox();
+    assert.ok(bounds && Math.abs(viewport-bounds.y-bounds.height)<=2,section+' page strip at bottom');
+  }
+  await pages.getByRole('button',{name:'Duplicate report page'}).click();
+  assert.equal(await pages.locator('[aria-current=page]').innerText(),'Page 1 copy');
+  assert.ok(await pages.locator('.report-page-tabs').evaluate(strip=>strip.scrollWidth<=strip.clientWidth+1),'Two short page names fit side by side');
+  const pageTabs=pages.locator('.report-page-tabs button');
+  if(width>720)await pageTabs.last().dragTo(pageTabs.first());
+  else await pageTabs.last().press('Alt+ArrowLeft');
+  assert.deepEqual(await pageTabs.allTextContents(),['Page 1 copy','Page 1']);
+  await pages.locator('[aria-current=page]').press('Alt+ArrowRight');
+  assert.deepEqual(await pageTabs.allTextContents(),['Page 1','Page 1 copy']);
+  await pages.locator('[aria-current=page]').press('Home');
+  assert.equal(await pages.locator('[aria-current=page]').innerText(),'Page 1');
+  await pages.locator('[aria-current=page]').press('End');
+  await pages.getByRole('button',{name:'Remove report page'}).click();
+  assert.equal(await pages.locator('[aria-current=page]').innerText(),'Page 1');
+  await page.getByRole('button',{name:'Chart gallery',exact:true}).click();
+  const gallery=page.getByRole('dialog',{name:'Chart gallery'});
+  const search=gallery.getByRole('searchbox'),kinds=gallery.getByLabel('Chart types',{exact:true});
+  const available=await kinds.locator('option').evaluateAll(options=>options.map(option=>option.value).sort());
+  assert.deepEqual(available,[...Object.keys(cases),'candlestick','table','kpi'].sort());
+  await search.fill('unmatched');
+  assert.equal(await gallery.getByRole('button',{name:'Insert chart'}).isDisabled(),true);
+  await search.fill('100% stacked area');
+  await gallery.locator('.report-gallery-preview svg').waitFor();
+  await gallery.getByRole('button',{name:'Insert chart'}).click();
+  assert.equal(await type.inputValue(),'percentArea');
+  await page.getByRole('button',{name:'Remove visual',exact:true}).click();
   await type.selectOption('column');
   await page.getByLabel('Category',{exact:true}).selectOption('Region');
   if(width>720){
@@ -406,11 +521,25 @@ async function verifyChartGallery(page,url,width) {
       const opts=echarts.getInstanceByDom(el).getOption(),series=opts.series[0];
       return {titles:[opts.xAxis[0].name,opts.yAxis[0].name],bounds:[opts.yAxis[0].min,opts.yAxis[0].max],
         grid:opts.yAxis[0].splitLine.show,labels:series.label.show,zoom:opts.dataZoom.some(item=>item.type==='slider'),
-        median:series.markLine.data[0].yAxis,band:series.markArea.data[0].map(item=>item.yAxis),
+        median:opts.series.find(s=>s.markLine).markLine.data[0].yAxis,band:opts.series.find(s=>s.markArea).markArea.data[0].map(item=>item.yAxis),
         overlay:opts.series.find(item=>item.name==='Moving average').data};
     });
     assert.deepEqual(rendered,{titles:['Sales region','Total sales'],bounds:[0,100],grid:false,labels:true,zoom:true,
       median:37.5,band:[20,60],overlay:[null,22.5,47.5,62.5]});
+    const referenceLayout=await plot.evaluate(el=>{
+      const chart=echarts.getInstanceByDom(el);
+      const gridTop=el.getBoundingClientRect().top+chart.getModel().getComponent('grid').coordinateSystem.getRect().y;
+      const labels=[...el.querySelectorAll('svg text')].filter(node=>['Median · 37.5','Target range'].includes(node.textContent));
+      const series=chart.getOption().series;
+      chart.dispatchAction({type:'legendToggleSelect',name:series[0].name});
+      const color=series.find(item=>item.markLine).markLine.data[0].lineStyle.color;
+      const referenceVisible=[...el.querySelectorAll('svg path[stroke-dasharray]')].some(path=>
+        path.getAttribute('stroke')===color && path.getBBox().width>80);
+      chart.dispatchAction({type:'legendToggleSelect',name:series[0].name});
+      return {labels:labels.map(node=>node.textContent).sort(),above:labels.every(node=>node.getBoundingClientRect().bottom<gridTop),
+        referenceVisible,exported:chart.renderToSVGString().includes('Target range')};
+    });
+    assert.deepEqual(referenceLayout,{labels:['Median · 37.5','Target range'],above:true,referenceVisible:true,exported:true});
     async function addRule(op,value){
       await click('Add visual filter');
       const filter=page.getByRole('dialog',{name:'Add visual filter'});
@@ -425,7 +554,7 @@ async function verifyChartGallery(page,url,width) {
     await plot.locator('svg').waitFor();
     assert.deepEqual(await plot.evaluate(el=>{
       const opts=echarts.getInstanceByDom(el).getOption();
-      return [opts.xAxis[0].data,opts.series[0].markLine.data[0].yAxis];
+      return [opts.xAxis[0].data,opts.series.find(s=>s.markLine).markLine.data[0].yAxis];
     }),[['South','West'],62.5]);
     assert.ok(await page.evaluate(()=>{
       const report=activeEditor.readFile().content,page=report.pages[0],rows=chartFilteredRows(report,page);
@@ -503,6 +632,10 @@ async function verifyAdvancedAnalytics(page,url) {
     return [xml.querySelectorAll('parsererror').length,xml.querySelectorAll('svg').length,
       ...[...xml.documentElement.children].filter(el=>el.localName==='text').map(el=>el.textContent)];
   },svg),[0,3,'East','West']);
+  const raster=page.waitForEvent('download');await click('Export PNG');
+  const png=await readFile(await (await raster).path());
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.ok(png.readUInt32BE(16)>100 && png.readUInt32BE(20)>100);
   const values=page.waitForEvent('download');await click('Export visual values');
   assert.match(await readFile(await (await values).path(),'utf8'),/"West","2026-01","","20","18","23"/);
   await click('Save');await click('Back to files');await click('Advanced analytics');
@@ -605,6 +738,7 @@ async function main(){
     }
     await verifyPendingReply(browser,'http://127.0.0.1:'+server.address().port);
     await verifyLiveFeed(browser,'http://127.0.0.1:'+server.address().port);
+    await verifyOHLC(browser,'http://127.0.0.1:'+server.address().port);
     await verifyReshape(browser,'http://127.0.0.1:'+server.address().port);
     await verifyAccount(browser);
     console.log('Delayed assistant replies, fresh signed-in sessions and account isolation passed.');

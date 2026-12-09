@@ -17,39 +17,6 @@ async function loadCases() {
   return cases;
 }
 
-async function verifyLightweight(page) {
-  const button=name=>page.getByRole('button',{name,exact:true});
-  const open=async()=>{
-    await button('Actions for Weekly metrics').click();
-    await button('Open lightweight editor').click();
-  };
-  await open();
-  await button('Browse functions').click();
-  const library=page.getByRole('dialog',{name:'Function library'});
-  const names=await library.getByRole('option').allTextContents();
-  await library.getByRole('button',{name:'Cancel'}).click();
-  const cases={
-    AVERAGE:['AVERAGE(L1:L3)','4','6'],COUNT:['COUNT(L1:L3)','3','3'],
-    MAX:['MAX(L1:L3)','6','10'],MIN:['MIN(L1:L3)','2','2'],NA:['NA()','#N/A','#N/A'],
-    SUM:['SUM(L1:L3)','12','18'],XLOOKUP:['XLOOKUP(2,L1:L3,L2:L4)','4','10']
-  };
-  assert.deepEqual(names,Object.keys(cases).sort());
-  const cell=address=>page.getByRole('table',{name:'Worksheet cells'}).getByLabel(address,{exact:true});
-  async function enter(address,value){const input=cell(address);await input.fill(value);await input.press('Enter');}
-  for(const [i,value] of ['2','4','6','8'].entries())await enter('L'+(i+1),value);
-  for(const [i,[formula,expected]] of Object.values(cases).entries()){
-    await enter('M'+(i+1),'='+formula);
-    assert.equal(await cell('M'+(i+1)).inputValue(),expected,formula);
-  }
-  await button('Save').click();await button('Back to files').click();await open();
-  await enter('L2','10');
-  for(const [i,[formula,,expected]] of Object.values(cases).entries()){
-    assert.equal(await cell('M'+(i+1)).inputValue(),expected,formula);
-  }
-  await button('Save').click();await button('Back to files').click();
-  console.log('All seven lightweight functions passed before and after reopening and changing a referenced cell.');
-}
-
 function matches(expected,cell,now) {
   if (!cell?.formula) return false;
   const {type,value} = cell;
@@ -81,9 +48,9 @@ async function verifyWorkbook(page,origin,catalog,cases) {
   const frame=page.frameLocator('.office-frame');
   const ready=()=>frame.locator('#commands[aria-busy=false]').waitFor({timeout:120000});
   async function importBook(name,buffer) {
-    const pick=page.waitForEvent('filechooser');
-    await button('Import XLSX').click();
-    await (await pick).setFiles({name,mimeType:'application/octet-stream',buffer});
+    await page.locator('#nav [data-view=Sheets]').click();
+    const [pick]=await Promise.all([page.waitForEvent('filechooser',{timeout:15000}),button('Import XLSX').click({timeout:15000})]);
+    await pick.setFiles({name,mimeType:'application/octet-stream',buffer});
     await ready();
   }
   async function enter(entries) {
@@ -123,7 +90,6 @@ async function verifyWorkbook(page,origin,catalog,cases) {
       }]));
     },Array.from(buffer));
   }
-  await page.locator('#nav [data-view=Sheets]').click();
   await importBook('Function audit.xlsx',await fs.readFile(path.join(__dirname,'fixtures/sheet-function-inputs.xlsx')));
   await frame.getByRole('button',{name:'Browse functions'}).click();
   const library=frame.getByRole('dialog',{name:'Function library'});
@@ -191,11 +157,6 @@ async function verifyWorkbook(page,origin,catalog,cases) {
     const filter=process.env.FORMULA_TEST_ONLY && new RegExp(process.env.FORMULA_TEST_ONLY);
     const cases=filter ? catalog.filter(test=>filter.test(test.name)) : catalog;
     assert.ok(cases.length,'Choose at least one function to check');
-    const page=await browser.newPage({timezoneId:'UTC'});
-    await page.goto(origin);
-    await page.locator('#nav [data-view=Sheets]').click();
-    await verifyLightweight(page);
-    await page.close();
     const failures=[],unavailable=[];
     // Keep external-link recalculation separate from self-contained workbooks.
     for (const external of [false,true]) {

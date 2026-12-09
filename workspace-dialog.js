@@ -55,13 +55,13 @@ function workspaceAlert(message) { return workspaceDialog(message); }
 function workspaceConfirm(message, action) { return workspaceDialog(message, {action, cancel:true}); }
 function workspacePrompt(message, value = '') { return workspaceDialog(message, {value, cancel:true}); }
 
-function bindWorksheetMenu(trigger, actions, primary=false) {
+function bindWorksheetMenu(trigger, actions, primary=false, menuLabel='Worksheet actions') {
   trigger.setAttribute('aria-haspopup','menu');
   function open(event, atPointer=false) {
     event.preventDefault();
     const menu=document.createElement('div');
     menu.className='worksheet-menu';menu.popover='auto';menu.tabIndex=-1;
-    menu.setAttribute('role','menu');menu.setAttribute('aria-label','Worksheet actions');
+    menu.setAttribute('role','menu');menu.setAttribute('aria-label',menuLabel);
     for(const {label,disabled,action} of actions()){
       const item=document.createElement('button');
       item.type='button';item.textContent=label;item.setAttribute('role','menuitem');item.disabled=Boolean(disabled);
@@ -86,7 +86,26 @@ function bindWorksheetMenu(trigger, actions, primary=false) {
     menu.style.top=Math.max(4,Math.min(bottom-menu.offsetHeight,innerHeight-menu.offsetHeight-4))+'px';
     (menu.querySelector('button:enabled') || menu).focus({preventScroll:true});
   }
-  trigger.addEventListener('contextmenu',event=>open(event,Boolean(event.clientX || event.clientY)));
+  // Safari can light-dismiss a popover on the same pointer release that opens it.
+  // Let the secondary click finish before showing the menu. Keyboard and touch
+  // context menus also work when no mouse button is down.
+  let secondaryDown=false,contextEvent;
+  trigger.addEventListener('mousedown',event=>{
+    if(event.button!==2 && !(event.button===0 && event.ctrlKey))return;
+    secondaryDown=true;
+    const listeners=new AbortController();
+    function finish(event){
+      listeners.abort();secondaryDown=false;
+      const pending=contextEvent;contextEvent=undefined;
+      if(pending && event.type==='mouseup')setTimeout(()=>{if(trigger.isConnected)open(pending,true);},0);
+    }
+    for(const type of ['mouseup','pointercancel'])window.addEventListener(type,finish,{capture:true,signal:listeners.signal});
+  });
+  trigger.addEventListener('contextmenu',event=>{
+    event.preventDefault();
+    if(secondaryDown){contextEvent=event;return;}
+    open(event,Boolean(event.clientX || event.clientY));
+  });
   trigger.addEventListener('keydown',event=>{
     if(event.key==='ContextMenu' || event.key==='F10' && event.shiftKey)open(event);
   });
@@ -288,11 +307,11 @@ function chooseLookupFormula() {
     event.preventDefault();
     const key = fields.key.value.trim();
     const source = fields.source.value.trim(), result = fields.result.value.trim();
-    const searchVector = lookupVector(source), resultVector = lookupVector(result);
+    const shape=lookupOutputShape(source,result);
     if (!key) { fields.key.focus(); return; }
-    if (!searchVector || !resultVector || searchVector.length !== resultVector.length || searchVector.horizontal !== resultVector.horizontal) {
-      status.textContent = 'Use ranges with the same number of cells, both vertical or both horizontal.';
-      (!searchVector ? fields.source : fields.result).focus();
+    if (!shape) {
+      status.textContent = 'Use ranges with the same number of cells along the lookup row or column.';
+      (!lookupVector(source) ? fields.source : fields.result).focus();
       return;
     }
     const args = [argument(key),source,result];
@@ -360,4 +379,10 @@ function chooseTableSize({advanced = false, insert} = {}) {
     dialog.showModal();
     form.elements.columns.select();
   });
+}
+
+// Reopening a shared dialog can precede the queued close event from its file picker.
+function afterWorkspaceDialogClose(dialog,cleanup){
+  function closed(){if(dialog.open)return;dialog.removeEventListener('close',closed);cleanup();}
+  dialog.addEventListener('close',closed);
 }

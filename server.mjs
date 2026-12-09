@@ -12,12 +12,14 @@ import { pathToFileURL } from 'node:url';
 import {createReportSources} from './report-data-sources.mjs';
 
 const assets = new Set([
-  'slide-templates.js',
+  'shared-edit-merge.js','file-access.js','scout-board.js','scout-finance.js','financial-planning.js',
+  'messages.js', 'public-collab.js', 'whiteboards.js', 'office-connections.js', 'query-data.js', 'vendor/query/worker.js', 'slide-media.js', 'vendor/mail/postal-mime-4.2.1.js', 'vendor/mail/LICENSE.txt',
+  'slide-templates.js', 'brand-kits.js', 'office/fonts.js',
   'office/vendor/images_sifr_dark.zip', 'office/vendor/SIFR-LICENSE.txt',
-  'account-storage.js', 'assistant-actions.js', 'workspace-settings.js', 'office-package.js', 'vendor/math/tex-svg-3.2.2.js', 'vendor/math/LICENSE', 'vendor/plugin-icons.js', 'vendor/PLUGIN-ICONS.txt', 'vendor/fonts/instrument-sans.ttf', 'vendor/fonts/OFL.txt', 'vendor/calendar/fullcalendar-6.1.19.js', 'vendor/calendar/ical-2.2.1.js',
+  'account-storage.js', 'assistant-actions.js', 'workspace-settings.js', 'office-package.js', 'vendor/math/load-renderer.js', 'vendor/math/tex-svg-3.2.2.js', 'vendor/math/LICENSE', 'vendor/plugin-icons.js', 'vendor/PLUGIN-ICONS.txt', 'vendor/fonts/instrument-sans.ttf', 'vendor/fonts/OFL.txt', 'vendor/calendar/fullcalendar-6.1.19.js', 'vendor/calendar/ical-2.2.1.js',
   'workspace-dialog.js', 'workspace-dialog.css', 'zip-store.js', 'call.html', 'call-recorder.js', 'call.js', 'call.css', 'index.html', 'style.css', 'csv.js', 'workspace.js', 'notes.js', 'meetings.js', 'forms.js', 'office-editors.js',
   'chart-visual-options.js', 'chart-data.js', 'charts.js', 'charts.css', 'vendor/charts/echarts-6.0.0.min.js', 'vendor/charts/xlsx-0.20.3.min.js',
-  'chats.js', 'share-activity.js', 'recovery.js', 'projects.js', 'sharing.js', 'form-questions.js', 'office-export.js', 'native-office.js', 'office/frame.html', 'office/frame.js', 'office/player.js', 'office/animation-program.js', 'office/ribbon.js', 'office/validation.js', 'office/choice-dialog.js', 'office/choice-controls.js', 'office/editor-navigation.js', 'office/frame.css', 'office/runtime/ribbon.json', 'office/transfer.html', 'office/transfer.js', 'office/thread.js', 'office/editor-theme.js', 'office/vendor/zeta.js', 'plugins.js', 'connected-calendars.js', 'cloud-workspace.js', 'calendar.js', 'assistant.js', 'app.js'
+  'chats.js', 'share-activity.js', 'recovery.js', 'projects.js', 'sharing.js', 'form-questions.js', 'office-export.js', 'document-merge.js', 'native-office.js', 'office/frame.html', 'office/frame.js', 'office/player.js', 'office/animation-program.js', 'office/ribbon.js', 'office/validation.js', 'office/choice-dialog.js', 'office/choice-controls.js', 'office/editor-navigation.js', 'office/frame.css', 'office/runtime/ribbon.json', 'office/transfer.html', 'office/transfer.js', 'office/thread.js', 'office/editor-theme.js', 'office/vendor/zeta.js', 'plugins.js', 'connected-calendars.js', 'cloud-workspace.js', 'calendar.js', 'assistant.js', 'app.js'
 ]);
 const types = { zip:'application/zip', ttf:'font/ttf', txt:'text/plain; charset=utf-8', json: 'application/json', html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
 const standardReasoning = ['low','medium','high'];

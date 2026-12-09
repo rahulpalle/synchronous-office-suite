@@ -15,9 +15,18 @@ export function openBetaDatabase(directory) {
   const db=new DatabaseSync(join(directory,'workspace.sqlite'));
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS invites(key TEXT PRIMARY KEY,expires INTEGER NOT NULL,email TEXT);
+    CREATE TABLE IF NOT EXISTS shared_file_versions(key TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,password BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS recoveries(key TEXT PRIMARY KEY,account TEXT UNIQUE REFERENCES accounts(id),expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(key TEXT PRIMARY KEY,account TEXT REFERENCES accounts(id),expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS direct_messages(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender TEXT NOT NULL REFERENCES accounts(id), recipient TEXT NOT NULL REFERENCES accounts(id),
+      request TEXT NOT NULL, message TEXT NOT NULL, sent INTEGER NOT NULL,
+      UNIQUE(sender,request)
+    );
+    CREATE INDEX IF NOT EXISTS dm_outbox ON direct_messages(sender,recipient,id);
+    CREATE INDEX IF NOT EXISTS dm_inbox ON direct_messages(recipient,sender,id);
     CREATE TABLE IF NOT EXISTS state(account TEXT REFERENCES accounts(id),key TEXT,value TEXT NOT NULL,PRIMARY KEY(account,key));
     CREATE TABLE IF NOT EXISTS state_versions(account TEXT PRIMARY KEY REFERENCES accounts(id),revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS blobs(account TEXT REFERENCES accounts(id),key TEXT,data BLOB NOT NULL,PRIMARY KEY(account,key));
@@ -46,6 +55,9 @@ export function openBetaDatabase(directory) {
     END`);
   }
   if (!db.prepare('PRAGMA table_info(invites)').all().some(column=>column.name==='email')) db.exec('ALTER TABLE invites ADD COLUMN email TEXT');
+  if (!db.prepare('PRAGMA table_info(direct_messages)').all().some(column=>column.name==='reply_to')) {
+    db.exec('ALTER TABLE direct_messages ADD COLUMN reply_to INTEGER REFERENCES direct_messages(id)');
+  }
   if(!db.prepare('PRAGMA table_info(documents)').all().some(column=>column.name==='room'))db.exec('ALTER TABLE documents ADD COLUMN room TEXT');
   db.exec('UPDATE documents SET room=id WHERE room IS NULL; CREATE UNIQUE INDEX IF NOT EXISTS document_rooms ON documents(room)');
   return db;
@@ -126,10 +138,18 @@ export function writeState(db,id,key,value) {
   else db.prepare('INSERT INTO state VALUES(?,?,?) ON CONFLICT(account,key) DO UPDATE SET value=excluded.value').run(id,key,value);
 }
 export const fileKey='synchronous.files';
+export const accountStorageQuota=10_000_000_000;
 export function filesOf(db,id) {return JSON.parse(readState(db,id,fileKey) || '[]');}
 export function accountFileStorage(db,id) {
-  const {used}=db.prepare('SELECT COALESCE(SUM(length(data)),0) AS used FROM blobs WHERE account=?').get(id);
-  return {used,quota:512*1024*1024};
+  const {used}=db.prepare(`SELECT
+    (SELECT COALESCE(SUM(length(data)),0) FROM blobs WHERE account=?) +
+    (SELECT COALESCE(SUM(length(CAST(value AS BLOB))),0) FROM state
+       WHERE account=? AND key IN ('synchronous.files','synchronous.records')) AS used`).get(id,id);
+  return {used,quota:accountStorageQuota};
+}
+export function checkAccountFileQuota(db,id,additional=0) {
+  const {used,quota}=accountFileStorage(db,id);
+  requireValue(used+additional<=quota,413,'Your workspace has reached its 10 GB storage limit.');
 }
 export function accountFileSizes(db,id) {
   return db.prepare('SELECT key,length(data) AS bytes FROM blobs WHERE account=?').all(id);
@@ -147,8 +167,7 @@ export function assistantUsageSince(db,account,since) {
 export function putBlob(db,id,key,data) {
   const old=db.prepare('SELECT data FROM blobs WHERE account=? AND key=?').get(id,key);
   if(old){requireValue(Buffer.from(old.data).equals(data),409,'This version already contains different bytes.');return;}
-  const {used,quota}=accountFileStorage(db,id);
-  requireValue(used+data.length<=quota,413,'This beta workspace has reached its 512 MiB file limit.');
+  checkAccountFileQuota(db,id,data.length);
   db.prepare('INSERT INTO blobs VALUES(?,?,?)').run(id,key,data);
 }
 export async function body(req,limit) {

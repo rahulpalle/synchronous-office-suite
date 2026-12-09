@@ -36,22 +36,63 @@ const calendarFile = [
     await page.clock.setFixedTime(new Date('2027-03-01T18:00:00Z'));
     await page.goto('http://127.0.0.1:' + server.address().port);
     await nav('Calendar');
+    const today=page.locator('.fc-daygrid-day.fc-day-today');
+    assert.equal(await today.evaluate(cell=>getComputedStyle(cell).backgroundColor),'rgb(38, 38, 38)');
+    const nextDay=page.locator('.fc-daygrid-day[data-date="2027-03-02"]');
+    const cell=await nextDay.boundingBox();
+    await page.mouse.move(cell.x+10,cell.y+20);
+    await page.mouse.down();
+    const highlight=page.locator('.fc-highlight').first();
+    await highlight.waitFor();
+    assert.equal(await highlight.evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(255, 255, 255, 0.22)');
+    await page.mouse.up();
+    await page.keyboard.press('Escape');
     const monthHeading=page.locator('.calendar-toolbar h2');
-    const searchCalendar=page.getByLabel('Search calendar',{exact:true});
-    assert.equal(await page.locator('.calendar-view-letter').textContent(),'M');
+    const searchCalendar=page.getByRole('searchbox',{name:'Search this calendar'});
+    for(const width of [390,1366]){
+      await page.setViewportSize({width,height:850});
+      const header=await page.locator('.calendar-period').boundingBox();
+      const picker=await page.getByLabel('Calendar view',{exact:true}).boundingBox();
+      assert.ok(Math.abs(header.x+header.width-picker.x-picker.width)<1,'View picker aligns with the right edge');
+      const searchBounds=await searchCalendar.boundingBox();
+      for(const name of ['New event','Import calendar file','Export calendar','Share calendar link','Filter calendar','Select date','More calendar actions']){
+        const bounds=await page.getByLabel(name,{exact:true}).first().boundingBox();
+        assert.ok(bounds && Math.abs(bounds.y+bounds.height/2-searchBounds.y-searchBounds.height/2)<4,name+' aligns with search');
+      }
+    }
+    assert.equal(await page.locator('.calendar-view-label').textContent(),'Month');
     await page.getByRole('button',{name:'Next period',exact:true}).click();
-    assert.equal(await monthHeading.textContent(),'April 2027');
+    assert.equal(await monthHeading.textContent(),'Thu, Apr 1, 2027');
     await page.getByRole('button',{name:'Today',exact:true}).click();
-    assert.equal(await monthHeading.textContent(),'March 2027');
+    assert.equal(await monthHeading.textContent(),'Mon, Mar 1, 2027');
+    await page.getByLabel('Select date',{exact:true}).click();
+    await page.getByLabel('Go to date',{exact:true}).fill('2027-03-05');
+    assert.equal(await monthHeading.innerText(),'Fri, Mar 5, 2027');
+    await page.getByLabel('Select date',{exact:true}).click();
+    await page.getByRole('button',{name:'Today',exact:true}).click();
+    assert.equal(await monthHeading.innerText(),'Mon, Mar 1, 2027');
     const view = page.getByLabel('Calendar view');
-    for (const id of ['timeGridWeek','timeGridDay','listWeek','dayGridMonth']) {
+    assert.deepEqual(await view.locator('option').allTextContents(),['Day','Week','Month','Year','Agenda']);
+    for (const id of ['multiMonthYear','timeGridWeek','timeGridDay','listWeek','dayGridMonth']) {
       await view.selectOption(id);
       await page.locator('.fc-' + id + '-view').waitFor();
+      if(id==='multiMonthYear'){
+        const months=Array.from({length:12},(_,i)=>new Date(2027,i,1).toLocaleString('en-US',{month:'long'}));
+        const titles=page.locator('.fc-multimonth-title');
+        assert.deepEqual(await titles.allInnerTexts(),months);
+        assert.equal(await page.locator('.calendar-view-label').innerText(),'Year');
+        await page.getByRole('button',{name:'Next period'}).click();
+        assert.equal(await monthHeading.innerText(),'2028');
+        assert.deepEqual(await titles.allInnerTexts(),months);
+        await page.getByRole('button',{name:'Open June 2028'}).press('Enter');
+        assert.equal(await view.inputValue(),'dayGridMonth');
+        assert.match(await monthHeading.innerText(),/Jun 1, 2028/);
+        await page.getByRole('button',{name:'Today',exact:true}).click();
+      }
     }
     await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     assert.ok((await page.locator('.fc-dayGridMonth-view').boundingBox()).height > 450);
     for (let i=0; i<2; i++) {
-      await searchCalendar.click();
       const choose = page.waitForEvent('filechooser');
       await page.getByRole('button',{name:'Import calendar file'}).click();
       await (await choose).setFiles({name:'March.ics',mimeType:'text/calendar',buffer:Buffer.from(calendarFile)});
@@ -122,7 +163,6 @@ const calendarFile = [
     await dialog.getByLabel('Calendar invite reminder').selectOption('10');
     await dialog.getByLabel('Show as').selectOption('free');
     await dialog.getByRole('button',{name:'Save',exact:true}).click();
-    await searchCalendar.click();
     await page.getByLabel('Search this calendar').fill('ops@example.test');
     await page.getByText('Availability check',{exact:true}).waitFor();
     await page.locator('.fc-event').filter({hasText:'Design check'}).first().waitFor({state:'detached'});

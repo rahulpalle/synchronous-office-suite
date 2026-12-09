@@ -31,7 +31,23 @@ function formAnswerEntries(q,value){
   if(isFormGrid(q.type))return q.rows.map((row,i)=>({id:q.id+'/'+row.id,question:q.label+' · '+row.label,answer:value[i]}));
   return [{id:q.id,question:q.label,answer:value}];
 }
-if(typeof module!=='undefined' && module.exports) module.exports={formVisibility,formScore,isFormGrid,validGridAnswer,formAnswerEntries};
+function validFormBrand(brand){
+  return brand && typeof brand==='object' && Object.keys(brand).every(key=>['name','background','text','accent','headingFont','logo'].includes(key)) &&
+    typeof brand.name==='string' && brand.name.trim().length>0 && brand.name.length<=70 &&
+    [brand.background,brand.text,brand.accent].every(value=>typeof value==='string' && /^#[a-f0-9]{6}$/i.test(value)) &&
+    typeof brand.headingFont==='string' && /^[a-z0-9 -]{1,60}$/i.test(brand.headingFont) &&
+    typeof brand.logo==='string' && (brand.logo==='' || brand.logo.length<=132000 && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(brand.logo));
+}
+function styleFormHeading(heading,brand){
+  if(!validFormBrand(brand))return;
+  heading.classList.add('form-brand-heading');
+  heading.style.backgroundColor=brand.background;heading.style.color=brand.text;
+  heading.style.borderColor=brand.accent;heading.style.fontFamily=brand.headingFont+', sans-serif';
+  if(brand.logo){
+    const logo=document.createElement('img');logo.src=brand.logo;logo.alt='';heading.prepend(logo);
+  }
+}
+if(typeof module!=='undefined' && module.exports) module.exports={formVisibility,formScore,isFormGrid,validGridAnswer,formAnswerEntries,validFormBrand};
 
 function formAnswerControls(questions, host) {
   function node(tag, text, className) {

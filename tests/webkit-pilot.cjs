@@ -16,7 +16,7 @@ const {webkit}=require('playwright');
     const nav=page.locator('#nav');
     const btn=(p,s)=>p.getByRole('button',{name:s,exact:true});
     const routes=await nav.locator('button[data-view]').evaluateAll(nodes=>nodes.map(n=>n.title));
-    assert.equal(routes.length,20,'Application must initialize on WebKit');
+    assert.equal(routes.length,21,'Application must initialize on WebKit');assert.ok(routes.includes('Messages'));
     for(const route of routes) {
       await btn(nav,route).click();
       assert.equal(await page.locator('#crumb').textContent(),route);
@@ -34,7 +34,7 @@ const {webkit}=require('playwright');
     for(const [route,label] of [['Docs','Operating plan'],['Sheets','Weekly metrics'],['Slides','Weekly review'],['Drawings','Workflow map']]) {
       await btn(nav,route).click();await btn(page,label).click();
       const frame=page.frameLocator('.office-frame');
-      await frame.getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:90000});
+      await page.locator('.office-frame:not([data-opening])').waitFor({timeout:120000});
       if(route==='Docs'){
         await frame.getByRole('tab',{name:'Table',exact:true}).click();
         await btn(frame,'Table…').click();
@@ -62,6 +62,6 @@ const {webkit}=require('playwright');
       await btn(page,'Back to files').click();
     }
     assert.deepEqual(errors,[]);
-    console.log('WebKit passed 20 narrow-screen destinations, note editing, file actions and native save in Writer, Calc, Impress and Draw.');
+    console.log('WebKit passed '+routes.length+' narrow-screen destinations, note editing, file actions and native save in Writer, Calc, Impress and Draw.');
   }finally{await browser?.close();server.closeAllConnections();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

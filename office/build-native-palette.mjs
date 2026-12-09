@@ -81,5 +81,24 @@ export function buildNativePalette(source) {
       comments.writeUInt32LE(0xcacaca, 96 + author * 4);
     }
   }
+  // Calc paints PivotChart field controls as chart shapes. VButton's
+  // constructor packs the arrow and fill into a single 64-bit store. The
+  // row and legend renderers override the fill for the Data caption.
+  function pivotColor(start, length, hash, offset, value) {
+    const fn = wasm.subarray(start, start + length);
+    if (createHash('sha256').update(fn).digest('hex') !== hash)
+      throw Error('Review the native PivotChart field controls for this engine release.');
+    let i = offset + 1;
+    while (fn[i] & 128) {
+      fn[i++] = Number(value & 127n) | 128;
+      value >>= 7n;
+    }
+    if (value > 63n) throw Error('PivotChart color exceeds its native palette slot.');
+    fn[i] = Number(value);
+  }
+  pivotColor(45102127, 79, '86865ca532dd66746daec055aea77bdbdf4194529ab19bf2e41ba22caddae486', 56, 0x29292900d0d0d0n);
+  pivotColor(44866215, 14230, '1f2dc37b79156941b9bbcd96dca3e910cbef65d93ae60cb7ee33fefcdd77bbf1', 3903, 0x262626n);
+  pivotColor(45081148, 14187, '366838cda906d348e8693551547adfb93bb67c861554fd2c1544a30500ef8ad7', 6020, 0x262626n);
+  pivotColor(45104642, 2863, '06abf0c948ee51a9784a165e0599f699c84eaf905e43771f89423b6903730056', 940, 0x454545n);
   return brotliCompressSync(includeCalcAddins(wasm), {params:{[constants.BROTLI_PARAM_QUALITY]:5}});
 }

@@ -86,13 +86,13 @@ function showForm(item, closesAt, schemaRevision) {
 }
 async function showSharedReport(pages) {
   const host=node('section'),tabs=node('nav'),cards=node('div');cards.className='shared-report-cards';
-  tabs.setAttribute('aria-label','Report pages');host.append(tabs,cards);content.append(host);
+  tabs.setAttribute('aria-label','Report pages');host.append(cards,tabs);content.append(host);
   async function script(path) {
     await new Promise((resolve,reject)=>{const el=node('script');el.src=path;el.onload=resolve;el.onerror=reject;document.head.append(el);});
   }
   let engine;
-  try {await script('/shared/chart-visual-options.js');await script('/shared/chart-data.js');await script('/shared/plot.js');engine=window.echarts;} catch {}
-  let plots=[],watch=new ResizeObserver(entries=>{for(const {target} of entries)engine?.getInstanceByDom(target)?.resize();});
+  try {await script('/shared/chart-visual-options.js');await script('/shared/query-data.js');await script('/shared/chart-data.js');await script('/shared/plot.js');engine=window.echarts;} catch {}
+  let plots=[],watch=new ResizeObserver(entries=>{for(const {target} of entries)resizeReportPlot(engine.getInstanceByDom(target));});
   function dispose(){watch.disconnect();for(const chart of plots)chart.dispose();plots=[];}
   let pageIndex=0,selection;
   function draw(){
@@ -116,7 +116,7 @@ async function showSharedReport(pages) {
         const plot=node('div');plot.className='shared-plot';parent.append(plot);
         const chart=engine.init(plot,null,{renderer:'svg'});plots.push(chart);watch.observe(plot);
         const messages=[];
-        chart.setOption(reportPlotOption(visual,values,messages));
+        drawReportPlot(chart,visual,values,messages);
         for(const message of messages){const note=node('p',message);note.className='shared-plot-message';parent.append(note);}
         chart.on('click',event=>{if(interactive && v.x && event.data?.category!==undefined)choose(event.data.category);});
         return true;
@@ -141,7 +141,8 @@ async function showSharedReport(pages) {
       const detail=node('details');detail.open=!canPlot && v.kind!=='kpi';detail.append(node('summary','View values'));
       const table=node('table'),header=table.createTHead().insertRow();
       const tableValues=panelValues || points,intervals=tableValues.some(point=>point.interval);
-      for(const title of [...(panelValues?['Panel']:[]),v.x || 'Category',...(v.series?[v.series]:[]),v.y || 'Value',
+      const stock=v.kind==='candlestick';
+      for(const title of [...(panelValues?['Panel']:[]),v.x || 'Category',...(v.series?[v.series]:[]),...(stock?['Open','High','Low','Close']:[v.y || 'Value']),
         ...(intervals?['Lower bound','Upper bound']:[])]) header.append(node('th',title));
       const body=table.createTBody();let shown=0;
       const more=action('Show more values',moreRows);
@@ -151,7 +152,8 @@ async function showSharedReport(pages) {
           if(panelValues)row.insertCell().textContent=pt.panel || '(blank)';
           row.insertCell().append(v.x && interactive?action(pt.x || '(blank)',()=>choose(pt.x)):node('span',pt.x || 'Total'));
           if(v.series)row.insertCell().textContent=pt.series;
-          row.insertCell().textContent=typeof chartFormat==='function'?chartFormat(pt.value,v.format):String(pt.value ?? '—');
+          const values=stock?[0,3,2,1].map(index=>pt.ohlc?.[index]):[pt.value];
+          for(const value of values)row.insertCell().textContent=typeof chartFormat==='function'?chartFormat(value,v.format):String(value ?? '—');
           if(intervals)for(const bound of pt.interval || [null,null])row.insertCell().textContent=
             typeof chartFormat==='function'?chartFormat(bound,v.format):String(bound ?? '—');
         }
@@ -314,6 +316,7 @@ function discussion(data, preview) {
     document.getElementById('title').textContent=item.name;document.title=item.name+' · Synchronous';
     if(item.type==='Calendar'){showSharedCalendar(item.calendar);return;}
     if (item.type==='Form') {
+      styleFormHeading(document.getElementById('title'),item.brand);
       if(data.accepting) showForm(item,data.closesAt,data.schemaRevision);
       else content.append(node('p','The owner has closed this form to responses.'));
       return;

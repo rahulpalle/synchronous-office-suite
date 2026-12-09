@@ -49,53 +49,56 @@ async function main(){
       save([...files,...fixtures]);
       return {before,ids:fixtures.map(file=>file.id)};
     });
-    const open=async(id,lightweight=true)=>{
-      await page.evaluate(({id,lightweight})=>openWorkspaceFile(files.find(file=>file.id===id),false,{lightweight}),{id,lightweight});
+    const frame=page.frameLocator('.office-frame');
+    const open=async id=>{
+      await page.evaluate(id=>openWorkspaceFile(files.find(file=>file.id===id)),id);
       await page.waitForFunction(id=>activeEditor?.readFile().id===id,id);
-      if(!lightweight)await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
+      await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
     };
     await open(fileIds[0]);
     await button('Scout').click();
     await page.locator('#assistant-document-context').click();
     await page.getByRole('radio',{name:'Use current Office selection'}).check();
-    const selectLastParagraph=()=>page.locator('.document-page').evaluate(doc=>{
-      const range=document.createRange();range.selectNodeContents(doc.lastElementChild);
-      const selection=window.getSelection();
-      doc.focus();selection.removeAllRanges();selection.addRange(range);
-      doc.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+    const selectLastParagraph=()=>frame.locator('#qtcanvas').evaluate(canvas=>{
+      canvas.focus();
+      officeThread.postMessage({kind:'move-text-cursor',boundary:'end',extend:false});
+      officeThread.postMessage({kind:'move-text-cursor',boundary:'line-start',extend:true});
     });
     await selectLastParagraph();
     await send('Set selected cells to 42');
     await page.locator('#assistant-status').filter({hasText:'Select cells in a spreadsheet'}).waitFor();
-    assert.match(await page.locator('.document-page').textContent(),/old text/);
+    assert.match(await page.evaluate(id=>files.find(f=>f.id===id).content,fileIds[0]),/old text/);
     await apply('Rewrite this more plainly','Working doc');
-    assert.deepEqual(await page.evaluate(id=>documentContent(files.find(file=>file.id===id)).textContent,fileIds[0]),'Keep this paragraphnew text');
+    assert.match(await page.evaluate(id=>files.find(file=>file.id===id).officeExcerpt,fileIds[0]),/Keep this paragraph\s+new text/);
     await selectLastParagraph();
     await send('Rewrite the stale selection');
     await Promise.race([reviewing.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Model did not receive the selected text.')),12000).unref())]);
-    await page.locator('.document-page').evaluate(doc=>{
-      doc.lastElementChild.textContent='Newer user edit';
-      doc.dispatchEvent(new InputEvent('input',{bubbles:true}));
-    });
+    await frame.locator('#qtcanvas').focus();
+    await page.keyboard.type('Newer user edit');
     continueReview.resolve();
-    await page.locator('#assistant-status').filter({hasText:'The file changed'}).waitFor();
-    assert.match(await page.locator('.document-page').textContent(),/Newer user edit/);
+    await page.locator('#assistant-status').filter({hasText:'The file or selection changed'}).waitFor();
     await button('Save').click();
+    await page.waitForFunction(id=>files.find(f=>f.id===id).officeExcerpt.includes('Newer user edit'),fileIds[0]);
     await open(fileIds[1]);
     await page.locator('#assistant-model-trigger').click();
     await page.locator('#assistant-model').selectOption('local');
     await page.locator('#assistant-model-trigger').click();
-    await page.locator('.sheet-grid input').nth(1).click();
-    await apply('Set selected cells to 42','Working sheet');
-    assert.deepEqual(await page.evaluate(id=>workbookSheets(files.find(file=>file.id===id).content)[0].rows,fileIds[1]),[['Keep','42'],['Keep too','12']]);
-    await open(fileIds[2]);
-    await page.getByRole('textbox',{name:'Slide body'}).evaluate(field=>{field.focus();field.setSelectionRange(5,8);});
-    await apply('Replace selection with fresh','Working deck');
-    assert.deepEqual(await page.evaluate(id=>files.find(file=>file.id===id).content.map(slide=>slide.slice(0,2)),fileIds[2]),
-      [['Keep title','long fresh body'],['Keep next slide','Other']]);
-    await open(fileIds[3],false);
-    const frame=page.frameLocator('.office-frame');
     const address=frame.getByRole('textbox',{name:'Cell address'});
+    await address.fill('B1');await address.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('.office-frame').contentDocument.querySelector('#cell-address').dataset.selection==='B1');
+    await apply('Set selected cells to 42','Working sheet');
+    const rows=await page.evaluate(async id=>{
+      const lib=await chartLibrary('workbook'),file=files.find(f=>f.id===id);
+      const book=lib.read(await (await savedOfficeBlob(file)).arrayBuffer());
+      return lib.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{header:1,raw:false});
+    },fileIds[1]);
+    assert.deepEqual(rows,[['Keep','42'],['Keep too','12']]);
+    await open(fileIds[2]);
+    await frame.locator('#qtcanvas').focus();await page.keyboard.press('Tab');
+    await apply('Replace selection with fresh','Working deck');
+    const excerpt=await page.evaluate(id=>files.find(f=>f.id===id).officeExcerpt,fileIds[2]);
+    assert.match(excerpt,/fresh/);assert.match(excerpt,/Other/);
+    await open(fileIds[3]);
     await address.fill('B1',{timeout:90000});await address.press('Enter',{timeout:90000});
     await page.waitForFunction(()=>document.querySelector('.office-frame').contentDocument.querySelector('#cell-address').dataset.selection==='B1');
     await apply('Set selected cells to =SUM(20;22)','Native sheet');
@@ -106,7 +109,7 @@ async function main(){
       return [book.Sheets[book.SheetNames[0]].A1.v,book.Sheets[book.SheetNames[0]].B1.f];
     },fileIds[3]);
     assert.deepEqual(saved,['Keep','SUM(20,22)']);
-    await open(fileIds[4],false);
+    await open(fileIds[4]);
     await frame.getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:90000});
     await frame.locator('#qtcanvas').evaluate(canvas=>{
       canvas.focus();
@@ -115,7 +118,7 @@ async function main(){
     });
     await apply('Replace selection with new native text','Native doc');
     assert.match(await page.evaluate(id=>files.find(file=>file.id===id).officeExcerpt,fileIds[4]),/Keep this line\s+new native text/);
-    await open(fileIds[5],false);
+    await open(fileIds[5]);
     await frame.getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:90000});
     await frame.locator('#qtcanvas').focus();
     await page.keyboard.press('Tab');
@@ -126,7 +129,7 @@ async function main(){
     assert.ok(slideText.includes('Title to edit') || slideText.includes('Body to keep'));
     assert.deepEqual(await page.evaluate(()=>files.filter(file=>['Doc','Sheet','Slide'].includes(file.type)).map(file=>file.id)),[...before,...fileIds]);
     assert.deepEqual(errors,[]);
-    console.log('Passed in-place selection edits in lightweight and embedded document, spreadsheet, and presentation editors.');
-  }finally{await browser.close();server.closeAllConnections();server.close();}
+    console.log('Passed in-place selection edits in full document, spreadsheet, and presentation editors, including concurrent edits.');
+  }catch(error){console.error('Scout:',await page.locator('#assistant-status').textContent(),'Office:',await page.locator('.office-notice:visible').allTextContents());throw error;}finally{await browser.close();server.closeAllConnections();server.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

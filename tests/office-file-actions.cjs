@@ -134,7 +134,7 @@ async function checkPreview(page, section, file) {
       const source=await response.text();
       const open="officeThread.postMessage({ kind: 'open', name: documentName";
       assert.ok(source.includes(open));
-      await route.fulfill({response,body:source.replace(open,"return; "+open)});
+      await route.fulfill({status:200,contentType:"application/javascript",headers:{"Cache-Control":"no-store"},body:source.replace(open,"return; "+open)});
     },{times:1});
   }
   await page.getByRole('button',{name:file,exact:true}).click();
@@ -197,14 +197,17 @@ async function checkPreview(page, section, file) {
   await page.getByRole('button',{name:'Back to files',exact:true}).click();
 }
 (async()=>{
-  const {createWorkspaceHandler}=await import('../server.mjs');
-  const server=createServer(createWorkspaceHandler({apiKey:'',models:[]}));
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  let browser;
+  let origin=process.env.OFFICE_TEST_ORIGIN,server,browser;
+  if(!origin){
+    const {createWorkspaceHandler}=await import('../server.mjs');
+    server=createServer(createWorkspaceHandler({apiKey:'',models:[]}));
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    origin='http://127.0.0.1:'+server.address().port;
+  }
   try{
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
     const page=await browser.newPage({viewport:{width:1440,height:900}});
-    await page.goto('http://127.0.0.1:'+server.address().port);
+    await page.goto(origin);
     for(const [section,file] of Object.entries({Docs:'Operating plan',Sheets:'Weekly metrics',Slides:'Weekly review',Drawings:'Workflow map'})){
       if(process.argv[2] && process.argv[2]!==section) continue;
       try {await checkPreview(page,section,file);}
@@ -214,5 +217,5 @@ async function checkPreview(page, section, file) {
       }
       console.log(section+' created a printable PDF from the open file.');
     }
-  }finally{await browser?.close();server.closeAllConnections();server.close();}
+  }finally{await browser?.close();server?.closeAllConnections();server?.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

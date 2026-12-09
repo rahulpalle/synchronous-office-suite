@@ -147,31 +147,47 @@ function renderMailbox(key,host) {
   const root=element('section','','account-workspace');
   root.append(mailboxSelector(key));host.append(root);
   modelAccount(key,root,()=>{
-    const toolbar=element('div','','mailbox-toolbar'),list=element('div','','account-results');
+    const toolbar=element('div','','mailbox-toolbar library-toolbar'),list=element('div','','account-results');
     let folder='inbox',term='',generation=0;
+    let loaded=[], nextPage=null, readFilter=0, subjectOrder=0;
+    function visibleMail() {
+      const shown=loaded.filter(item=>!readFilter || Boolean(item.unread)===(readFilter===1));
+      if(subjectOrder) shown.sort((a,b)=>(subjectOrder===1?1:-1)*libraryCollator.compare(a.subject || '',b.subject || ''));
+      return shown;
+    }
+    function drawMail() {
+      const shown=visibleMail();
+      list.replaceChildren();
+      for (const item of shown) {
+        const row=button('',()=>readCloudMail(key,item,load),'mailbox-row');
+        row.classList.toggle('unread-message',!!item.unread);
+        row.append(element('span',item.subject),element('small',folder==='sent'||folder==='drafts'?item.to:item.from),
+          element('time',item.date && !isNaN(Date.parse(item.date)) ? new Date(item.date).toLocaleString() : ''));
+        list.append(row);
+      }
+      if (!shown.length) list.append(element('p',nextPage?'No matches in loaded messages.':'No messages found.'));
+      if (nextPage) list.append(button('More messages',()=>load(nextPage)));
+    }
     const folders=accountSelect('Mail folder',{inbox:'Inbox',sent:'Sent',drafts:'Drafts',trash:'Trash'},folder,v=>{folder=v;load();});
     const search=accountSearch('Search '+cloudApps[key],q=>{term=q;load();});
-    toolbar.append(folders,ribbonTool('Compose message','mail',()=>composeCloudMail(key,{},load),true),search,
-      ribbonTool('Refresh mailbox','recent',()=>load()),disconnectAccount(key,root,render));
+    toolbar.append(search,pageCreate('New email','mail',()=>composeCloudMail(key,{},load)),emailImportButton(mail=>composeCloudMail(key,mail,load),true),ribbonTool('Refresh mailbox','recent',()=>load()),disconnectAccount(key,root,render),folders,
+      ...toolbarChoiceMenu('Filter email','filter',['All loaded messages','Unread','Read'],index=>{readFilter=index;drawMail();}),
+      ...toolbarChoiceMenu('Sort email','sort',['Mailbox order','Subject A–Z','Subject Z–A'],index=>{subjectOrder=index;drawMail();}),
+      ...toolbarMore('More email actions', [['Export loaded list',()=>chartExportCsv(cloudApps[key]+' '+folder,[['Subject','From','To','Date'],...visibleMail().map(m=>[m.subject,m.from,m.to,m.date])])],['Manage accounts',()=>openWorkspaceSettings('connections')]]));
     root.append(toolbar,list);
     async function load(cursor) {
       const request=++generation;
-      if (!cursor) list.replaceChildren();
+      if (!cursor) {loaded=[];list.replaceChildren();}
+      nextPage=null;
+      if(cursor) drawMail();
       const progress=element('p','Loading messages…');progress.setAttribute('role','status');list.append(progress);
       try {
         const page=await accountRequest(key,'list?'+new URLSearchParams({folder,q:term,...(cursor?{cursor}:{})}));
         if (request!==generation || !list.isConnected) return;
-        progress.remove();
-        for (const item of page.items) {
-          const row=button('',()=>readCloudMail(key,item,load),'mailbox-row');
-          row.classList.toggle('unread-message',!!item.unread);
-          row.append(element('span',item.subject),element('small',folder==='sent'||folder==='drafts'?item.to:item.from),
-            element('time',item.date && !isNaN(Date.parse(item.date)) ? new Date(item.date).toLocaleString() : ''));
-          list.append(row);
-        }
-        if (!list.children.length && !page.next) list.append(element('p','No messages found.'));
-        if (page.next) {const more=button('More messages',()=>{more.remove();load(page.next);});list.append(more);}
-      } catch(error) {if(request===generation) progress.textContent=error.message;}
+        loaded.push(...page.items);
+        nextPage=page.next;
+        drawMail();
+      } catch(error) {if(request===generation) {nextPage=cursor;drawMail();progress.textContent=error.message;list.append(progress);}}
     }
     load();
   });
@@ -281,6 +297,7 @@ function composeCloudMail(key,initial,refresh) {
   const send=button('Send message',()=>submit(true),'primary');
   form.onsubmit=e=>e.preventDefault();
   actions.append(save,send);form.append(actions,status);
+  if (initial.attachments?.length) add(initial.attachments);
   async function submit(deliver) {
     if (save.disabled || send.disabled) return;
     to.required=deliver;

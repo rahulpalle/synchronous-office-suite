@@ -31,8 +31,8 @@ async function calendarAccounts() {
     content.append(button('Done',() => dialog.close()));
   } catch(error) { status.textContent = error.message; }
 }
-async function attachConnectedCalendars(calendar,host,destination,search,warning) {
-  if (location.protocol === 'file:') return;
+async function attachConnectedCalendars(calendar,host,destination,search,warning,matchesTiming) {
+  if (!workspaceHasServer) return;
   try {
     const accounts = await cloudCalendarRequest('status');
     if (!host.isConnected || calendarState.instance !== calendar) return;
@@ -46,7 +46,7 @@ async function attachConnectedCalendars(calendar,host,destination,search,warning
             const params = new URLSearchParams({start:range.start.toISOString(),end:range.end.toISOString()});
             const {events} = await cloudCalendarRequest(provider + '/events?' + params);
             const query = search.value.trim().toLowerCase();
-            done(events.filter(item => [item.title,item.location,...item.guests].some(v => v.toLowerCase().includes(query))).map(event => ({
+            done(events.filter(item => matchesTiming(item.allDay) && [item.title,item.location,...item.guests].some(v => v.toLowerCase().includes(query))).map(event => ({
               id:provider + ':' + event.id,title:event.title,start:event.start,end:event.end,allDay:event.allDay,extendedProps:{provider,remote:event}
             })));
             warning.querySelector('[data-provider="' + provider + '"]')?.remove();

@@ -22,10 +22,28 @@ function applyWorkspaceColors(css,bridge,factory) {
   fontList.setPropertyValue('ShowFontBoxWYSIWYG',false);
   access.commitChanges();
 }
-function hideDesktopControls(frame) {
+function hideDesktopControls(frame,css,bridge,moduleName,onTextToolbar) {
   const layout=frame.getPropertyValue('LayoutManager');
   const menu='private:resource/menubar/menubar';
+  const textToolbar='private:resource/toolbar/'+(moduleName==='swriter'?'drawtextobjectbar':'textobjectbar');
   const hidden=[];
+  let desktop=false,pending=false;
+  const queue=css.awt.AsyncCallback.create(bridge.getUnoComponentContext());
+  const replaceTextToolbar=bridge.unoObject([css.awt.XCallback],{notify(){
+    pending=false;
+    if(desktop || !layout.isElementVisible(textToolbar))return;
+    if(!hidden.includes(textToolbar))hidden.push(textToolbar);
+    layout.hideElement(textToolbar);
+    onTextToolbar();
+  }});
+  // Context changes run inside native layout. Finish that layout before replacing the bar.
+  layout.addLayoutManagerEventListener(bridge.unoObject([css.frame.XLayoutManagerListener],{
+    disposing(){},
+    layoutEvent(_source,event){
+      if(desktop || pending || event!==css.frame.LayoutManagerEvents.UIELEMENT_VISIBLE)return;
+      pending=true;queue.addCallback(replaceTextToolbar,null);
+    }
+  }));
   function hide() {
     layout.lock();
     try {
@@ -41,6 +59,7 @@ function hideDesktopControls(frame) {
   }
   hide();
   return show=>{
+    desktop=show;
     if(!show) {hide();return;}
     for(const url of new Set([menu,...hidden])) layout.showElement(url);
   };

@@ -1,4 +1,4 @@
-function writeStoredZip(parts, type) {
+function writeStoredZip(parts, type, asBytes = false) {
   const encoder = new TextEncoder();
   const crcTable = Uint32Array.from({length:256},(_, index)=>{
     let crc=index;
@@ -40,7 +40,18 @@ function writeStoredZip(parts, type) {
   end.setUint16(10, central.length / 2, true);
   end.setUint32(12, centralSize, true);
   end.setUint32(16, offset, true);
-  return new Blob([...local, ...central, end.buffer], {type});
+  const chunks = [...local, ...central, end.buffer];
+  if (asBytes) {
+    const bytes = new Uint8Array(offset + centralSize + end.byteLength);
+    let position = 0;
+    for (const chunk of chunks) {
+      const view = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      bytes.set(view, position);
+      position += view.byteLength;
+    }
+    return bytes;
+  }
+  return new Blob(chunks, {type});
 }
 
 if(typeof module!=='undefined')module.exports=writeStoredZip;
