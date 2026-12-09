@@ -568,15 +568,15 @@ function renderHome() {
   calendar.setAttribute('aria-label','File activity for the current week and previous '+(homeActivityWeeks-1)+' weeks');
   const counts=readHomeActivity(),today=new Date();
   const firstDay=new Date(today);
-  const todayWeekday=(today.getDay()+6)%7;
+  const todayWeekday=today.getDay();
   const daysShown=(homeActivityWeeks-1)*7+todayWeekday+1;
   firstDay.setDate(today.getDate()-daysShown+1);
   calendar.style.setProperty('--activity-weeks',homeActivityWeeks);
   const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
   const dayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
-  for (const [label,row] of [['Mon',1],['Wed',3],['Fri',5]]) {
+  for (const [index,label] of ['Su','M','T','W','Th','F','Sa'].entries()) {
     const weekday=element('span',label,'home-activity-weekday');
-    weekday.style.gridRow=row;
+    weekday.style.gridRow=index+1;
     weekday.setAttribute('aria-hidden','true');
     calendar.append(weekday);
   }
