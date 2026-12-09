@@ -215,6 +215,8 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel-link[data-home-card="Notifications"] .outline-icon{color:#c9ed69}
 .home-panel-link[data-home-card="Activity"] .outline-icon{color:#75dfad}
 .home-panel-link[data-home-card="Plugins"] .outline-icon{color:#bf9cff}
+.home-panel-link .outline-icon{background:color-mix(in srgb,currentColor 15%,transparent);border-radius:4px;padding:2px}
+.home-panel-link[data-home-card="Notifications"] .outline-icon path{fill:currentColor;fill-opacity:.3}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

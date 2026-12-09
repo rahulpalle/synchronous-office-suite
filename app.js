@@ -530,7 +530,7 @@ function renderHome() {
     card('Recents', 'recent', 'Recent', fileRows(available.filter(file => !isContainer(file)))),
     card('Starred', 'star', 'Starred', fileRows(available.filter(file => file.starred))),
     card('Drafts', 'draft', 'Drafts', drafts, 'No email drafts.'),
-    card('Scheduled', 'calendar', 'Scheduled', recordRows(upcoming), 'Nothing scheduled.'),
+    card('Scheduled', 'scheduled', 'Scheduled', recordRows(upcoming), 'Nothing scheduled.'),
   );
   const plugins = card('Plugins', 'plug', 'Plugins', []);
   const installed = pluginApps.filter(app => addedPlugins.has(app.name));
