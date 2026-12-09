@@ -436,13 +436,143 @@ function recordHomeActivity(count) {
       Object.entries(activity).filter(([day])=>day>=activityDateKey(earliest)))));
   } catch {}
 }
+function renderActivityHeatmap(target) {
+  const tooltip=element('div','','home-activity-tooltip');
+  tooltip.setAttribute('popover','manual');
+  tooltip.setAttribute('role','tooltip');
+  target.append(tooltip);
+  function showActivityTooltip(dot,label) {
+    const rect=dot.getBoundingClientRect();
+    tooltip.textContent=label;
+    if(!tooltip.matches(':popover-open')) tooltip.showPopover();
+    const width=tooltip.offsetWidth,height=tooltip.offsetHeight;
+    tooltip.style.left=Math.max(8,Math.min(rect.left+rect.width/2-width/2,innerWidth-width-8))+'px';
+    tooltip.style.top=(rect.top>=height+12 ? rect.top-height-6 : rect.bottom+6)+'px';
+  }
+  const calendar=element('div','','home-activity-grid');
+  calendar.setAttribute('role','group');
+  let visibleWeeks=0;
+  homeActivityObserver=new ResizeObserver(([entry])=>{
+    if(!entry.contentRect.width) return;
+    const styles=getComputedStyle(calendar);
+    const square=parseFloat(styles.getPropertyValue('--activity-square'));
+    const gap=parseFloat(styles.columnGap);
+    const weeks=Math.max(1,Math.min(homeActivityMaxWeeks,Math.floor((entry.contentRect.width-26)/(square+gap))));
+    if(weeks===visibleWeeks) return;
+    visibleWeeks=weeks;
+    tooltip.hidePopover();
+    calendar.replaceChildren();
+    calendar.setAttribute('aria-label','File activity for '+weeks+' weeks');
+    const counts=readHomeActivity(),today=new Date();
+    const monthEnd=new Date(today.getFullYear(),today.getMonth()+1,0);
+    const daysShown=(weeks-1)*7+monthEnd.getDay()+1;
+    const firstDay=new Date(monthEnd);
+    firstDay.setDate(monthEnd.getDate()-daysShown+1);
+    calendar.style.setProperty('--activity-weeks',weeks);
+    const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
+    const dayFormat=new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'});
+    for (const [label,row] of [['Mon',3],['Wed',5],['Fri',7]]) {
+      const weekday=element('span',label,'home-activity-weekday');
+      weekday.style.gridRow=row;
+      weekday.setAttribute('aria-hidden','true');
+      calendar.append(weekday);
+    }
+    const secondWeekEnd=new Date(firstDay);
+    secondWeekEnd.setDate(firstDay.getDate()+13);
+    const dots=[];
+    for(let index=0;index<daysShown;index++){
+      const day=new Date(firstDay);
+      day.setDate(firstDay.getDate()+index);
+      const column=2+Math.floor(index/7);
+      const count=Number(counts[activityDateKey(day)]) || 0;
+      const upcoming=day>today;
+      const label=upcoming ? dayFormat.format(day)+' · Upcoming' :
+        count+' '+(count===1?'commit':'commits')+' on '+dayFormat.format(day);
+      const dot=button('',()=>showActivityTooltip(dot,label),'home-activity-dot');
+      dot.style.gridRow=2+index%7;
+      dot.style.gridColumn=column;
+      dot.dataset.level=upcoming?'future':count===0?'0':count<3?'1':count<6?'2':'3';
+      dot.setAttribute('aria-label',label);
+      const isToday=activityDateKey(day)===activityDateKey(today);
+      if(isToday) dot.setAttribute('aria-current','date');
+      dot.tabIndex=isToday?0:-1;
+      dot.addEventListener('pointerenter',()=>showActivityTooltip(dot,label));
+      dot.addEventListener('pointerleave',()=>{if(document.activeElement!==dot) tooltip.hidePopover();});
+      dot.addEventListener('focus',()=>showActivityTooltip(dot,label));
+      dot.addEventListener('blur',()=>tooltip.hidePopover());
+      dot.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){
+          tooltip.hidePopover();
+          return;
+        }
+        const shift={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7}[event.key];
+        if(!shift) return;
+        event.preventDefault();
+        const target=dots[index+shift];
+        if(!target) return;
+        dot.tabIndex=-1;
+        target.tabIndex=0;
+        target.focus();
+      });
+      dots.push(dot);
+      calendar.append(dot);
+      if(day.getDate()===1 || (index===0 && day.getMonth()===secondWeekEnd.getMonth())){
+        const month=element('span',monthFormat.format(day),'home-activity-month');
+        month.style.gridColumn=column;
+        month.setAttribute('aria-hidden','true');
+        calendar.append(month);
+      }
+    }
+  });
+  homeActivityObserver.observe(calendar);
+  target.append(calendar);
+}
+
+function renderActivityPage(target) {
+  const page=element('section','','activity-page');
+  const heatmap=element('section','','activity-page-panel');
+  heatmap.append(element('h2','Commit history'));
+  renderActivityHeatmap(heatmap);
+
+  const daily=element('section','','activity-page-panel');
+  daily.append(element('h2','Daily commits'));
+  const today=activityDateKey(new Date());
+  const days=Object.entries(readHomeActivity())
+    .map(([key,count])=>({key, day:new Date(key+'T00:00:00'), count:Number(count)}))
+    .filter(({key,day,count})=>key<=today && Number.isFinite(day.getTime()) && Number.isFinite(count) && count>0)
+    .sort((a,b)=>b.key.localeCompare(a.key));
+  if(!days.length){
+    daily.append(element('p','No commits recorded in this browser yet.','home-empty'));
+  } else {
+    const format=new Intl.DateTimeFormat(undefined,{dateStyle:'long'});
+    const table=element('table','','activity-page-table');
+    table.setAttribute('aria-label','Daily commits recorded in this browser');
+    const headings=table.createTHead().insertRow();
+    for(const label of ['Date','Commits']){
+      const column=element('th',label);
+      column.scope='col';
+      headings.append(column);
+    }
+    const body=table.createTBody();
+    for(const {key,day,count} of days){
+      const row=body.insertRow();
+      const date=element('time',format.format(day));
+      date.dateTime=key;
+      row.insertCell().append(date);
+      row.insertCell().textContent=count.toLocaleString();
+    }
+    daily.append(table);
+  }
+  page.append(heatmap,daily);
+  target.append(page);
+}
+
 function homeNotificationText() {
   const sync=$('workspace-sync-error');
   return sync.hidden ? '' : sync.textContent.trim();
 }
 
 function renderHome() {
-  homeActivityObserver?.disconnect();
   const home = $('home-grid');
   const available = files.filter(file => !file.trash).sort((a, b) => b.updated - a.updated);
   const apps = [
@@ -564,96 +694,9 @@ function renderHome() {
     card('Folders', 'folder', 'Folders', byType('Folder')),
     card('Chats', 'scout', 'Chats', byType('Chat')),
     card('Reviews', 'review', null, [], 'Review requests aren’t available yet.'));
-  const activity=card('Activity','activity','Recent',[]);
-  const tooltip=element('div','','home-activity-tooltip');
-  tooltip.setAttribute('popover','manual');
-  tooltip.setAttribute('role','tooltip');
-  activity.append(tooltip);
-  function showActivityTooltip(dot,label) {
-    const rect=dot.getBoundingClientRect();
-    tooltip.textContent=label;
-    if(!tooltip.matches(':popover-open')) tooltip.showPopover();
-    const width=tooltip.offsetWidth,height=tooltip.offsetHeight;
-    tooltip.style.left=Math.max(8,Math.min(rect.left+rect.width/2-width/2,innerWidth-width-8))+'px';
-    tooltip.style.top=(rect.top>=height+12 ? rect.top-height-6 : rect.bottom+6)+'px';
-  }
-  const calendar=element('div','','home-activity-grid');
-  calendar.setAttribute('role','group');
-  let visibleWeeks=0;
-  homeActivityObserver=new ResizeObserver(([entry])=>{
-    if(!entry.contentRect.width) return;
-    const styles=getComputedStyle(calendar);
-    const square=parseFloat(styles.getPropertyValue('--activity-square'));
-    const gap=parseFloat(styles.columnGap);
-    const weeks=Math.max(1,Math.min(homeActivityMaxWeeks,Math.floor((entry.contentRect.width-26)/(square+gap))));
-    if(weeks===visibleWeeks) return;
-    visibleWeeks=weeks;
-    tooltip.hidePopover();
-    calendar.replaceChildren();
-    calendar.setAttribute('aria-label','File activity for '+weeks+' weeks');
-    const counts=readHomeActivity(),today=new Date();
-    const monthEnd=new Date(today.getFullYear(),today.getMonth()+1,0);
-    const daysShown=(weeks-1)*7+monthEnd.getDay()+1;
-    const firstDay=new Date(monthEnd);
-    firstDay.setDate(monthEnd.getDate()-daysShown+1);
-    calendar.style.setProperty('--activity-weeks',weeks);
-    const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
-    const dayFormat=new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'});
-    for (const [label,row] of [['Mon',3],['Wed',5],['Fri',7]]) {
-      const weekday=element('span',label,'home-activity-weekday');
-      weekday.style.gridRow=row;
-      weekday.setAttribute('aria-hidden','true');
-      calendar.append(weekday);
-    }
-    const secondWeekEnd=new Date(firstDay);
-    secondWeekEnd.setDate(firstDay.getDate()+13);
-    const dots=[];
-    for(let index=0;index<daysShown;index++){
-      const day=new Date(firstDay);
-      day.setDate(firstDay.getDate()+index);
-      const column=2+Math.floor(index/7);
-      const count=Number(counts[activityDateKey(day)]) || 0;
-      const upcoming=day>today;
-      const label=upcoming ? dayFormat.format(day)+' · Upcoming' :
-        count+' '+(count===1?'commit':'commits')+' on '+dayFormat.format(day);
-      const dot=button('',()=>showActivityTooltip(dot,label),'home-activity-dot');
-      dot.style.gridRow=2+index%7;
-      dot.style.gridColumn=column;
-      dot.dataset.level=upcoming?'future':count===0?'0':count<3?'1':count<6?'2':'3';
-      dot.setAttribute('aria-label',label);
-      const isToday=activityDateKey(day)===activityDateKey(today);
-      if(isToday) dot.setAttribute('aria-current','date');
-      dot.tabIndex=isToday?0:-1;
-      dot.addEventListener('pointerenter',()=>showActivityTooltip(dot,label));
-      dot.addEventListener('pointerleave',()=>{if(document.activeElement!==dot) tooltip.hidePopover();});
-      dot.addEventListener('focus',()=>showActivityTooltip(dot,label));
-      dot.addEventListener('blur',()=>tooltip.hidePopover());
-      dot.addEventListener('keydown',event=>{
-        if(event.key==='Escape'){
-          tooltip.hidePopover();
-          return;
-        }
-        const shift={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7}[event.key];
-        if(!shift) return;
-        event.preventDefault();
-        const target=dots[index+shift];
-        if(!target) return;
-        dot.tabIndex=-1;
-        target.tabIndex=0;
-        target.focus();
-      });
-      dots.push(dot);
-      calendar.append(dot);
-      if(day.getDate()===1 || (index===0 && day.getMonth()===secondWeekEnd.getMonth())){
-        const month=element('span',monthFormat.format(day),'home-activity-month');
-        month.style.gridColumn=column;
-        month.setAttribute('aria-hidden','true');
-        calendar.append(month);
-      }
-    }
-  });
-  homeActivityObserver.observe(calendar);
-  activity.querySelector('.home-empty').replaceWith(calendar);
+  const activity=card('Activity','activity','Activity',[]);
+  activity.querySelector('.home-empty').remove();
+  renderActivityHeatmap(activity);
   const openNotifications=()=>$('notifications-toggle').click();
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
@@ -699,6 +742,7 @@ function syncSidebarSelection() {
   }
 }
 function render() {
+  homeActivityObserver?.disconnect();
   closeFileMenu();
   syncAssistantConversation();
   refreshAssistantContext();
@@ -707,7 +751,7 @@ function render() {
   $('nav').replaceChildren();
   const providerLinks = providerViews.map(label => [label, connectors[label]]);
   const groups = [
-    [['Home', 'home'], ['Plugins', 'plug'], ['Recent', 'recent'], ['Scheduled', 'calendar'], ['Starred', 'star'], ['Drafts', 'draft']],
+    [['Home', 'home'], ['Plugins', 'plug'], ['Recent', 'recent'], ['Activity', 'chart'], ['Scheduled', 'calendar'], ['Starred', 'star'], ['Drafts', 'draft']],
     [...providerLinks, ['Messages', 'message']],
     sidebarTypes.map(type => [types[type][1], types[type][0]]),
     [['Trash', 'trash']]
@@ -728,6 +772,7 @@ function render() {
   syncSidebarSelection();
   const connector = connectors[view];
   const messages = view === 'Messages';
+  const activity = view === 'Activity';
   const notes = view === 'Notes' && !$('search').value.trim();
   disposeCalendar();
   disposeMessages();
@@ -738,8 +783,8 @@ function render() {
   $('home-grid').hidden = !home;
   $('workspace-content').classList.toggle('calendar-content', view === 'Calendar');
   $('plugin-catalog').hidden = !plugins;
-  $('connector').hidden = !connector && !notes && !messages;
-  $('file-section').hidden = Boolean(connector) || plugins || home || notes || messages;
+  $('connector').hidden = !connector && !notes && !messages && !activity;
+  $('file-section').hidden = Boolean(connector) || plugins || home || notes || messages || activity;
   $('folders').replaceChildren();
   $('file-section').querySelector('.project-board')?.remove();
   $('file-section').querySelector('.report-library')?.remove();
@@ -749,6 +794,7 @@ function render() {
     renderPluginCatalog();
     return;
   }
+  if (activity) { renderActivityPage($('local-workspace')); return; }
   if (notes) { renderNotes($('local-workspace')); return; }
   if (messages) { renderMessages($('local-workspace')); return; }
   if (connector) {
