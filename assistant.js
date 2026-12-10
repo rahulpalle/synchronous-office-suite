@@ -1139,7 +1139,6 @@ async function runAssistantMessage(value) {
     if (assistantThreadId === id) {
       $('assistant-status').textContent = error.name === 'TimeoutError' ? 'The model request timed out.' : message;
       $('assistant-prompt').value ||= prompt;
-      if(!error.status || error.status===429 || error.status>=500) $('assistant-status').textContent+=' The prompt is ready to retry.';
       for (const source of attached) assistantAttachments.set(source.key,source);
       refreshAssistantContext();
     } else assistantDrafts.set(id,{prompt,attachments:attached.map(s=>[s.key,s])});
