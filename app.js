@@ -862,6 +862,18 @@ function homeNotificationText() {
   return sync.hidden ? '' : sync.textContent.trim();
 }
 
+function workspaceAppIcon(name) {
+  if (!$('home-icon-' + name)) return outlineIcon(name);
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('class', 'home-app-icon');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  const artwork = document.createElementNS(icon.namespaceURI, 'use');
+  artwork.setAttribute('href', '#home-icon-' + name);
+  icon.append(artwork);
+  return icon;
+}
+
 function renderHome() {
   const home = $('home-grid');
   const available = files.filter(file => !file.trash).sort((a, b) => b.updated - a.updated);
@@ -872,24 +884,13 @@ function renderHome() {
     ['Calendar', 'calendar'],
     ...sidebarTypes.map(type => [types[type][1], types[type][0]])
   ];
-  function appIcon(name) {
-    if (!$('home-icon-' + name)) return outlineIcon(name);
-    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    icon.setAttribute('class', 'home-app-icon');
-    icon.setAttribute('viewBox', '0 0 24 24');
-    icon.setAttribute('aria-hidden', 'true');
-    const artwork = document.createElementNS(icon.namespaceURI, 'use');
-    artwork.setAttribute('href', '#home-icon-' + name);
-    icon.append(artwork);
-    return icon;
-  }
   const launcher = element('section', '', 'home-launcher');
   const shortcuts = element('div', '', 'home-shortcuts');
   launcher.setAttribute('aria-label', 'Application shortcuts');
   launcher.append(shortcuts);
   for (const [label, icon] of apps) {
     const shortcut = button('', () => navigate(label), 'home-shortcut');
-    shortcut.append(appIcon(icon), element('span', label === 'Email' ? 'Mail' : label === 'Project' ? 'Projects' : label));
+    shortcut.append(workspaceAppIcon(icon), element('span', label === 'Email' ? 'Mail' : label === 'Project' ? 'Projects' : label));
     shortcuts.append(shortcut);
   }
   const date = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
@@ -911,7 +912,7 @@ function renderHome() {
       ? button('', typeof destination === 'function' ? destination : () => navigate(destination), 'home-panel-link')
       : element('span', '', 'home-panel-link');
     link.dataset.homeCard = title;
-    link.append(appIcon(icon), element('span', title));
+    link.append(workspaceAppIcon(icon), element('span', title));
     if (destination) link.append(element('span', '›', 'home-panel-arrow'));
     heading.append(link);
     panel.append(heading);
@@ -923,7 +924,7 @@ function renderHome() {
     for (const {title, icon:rowIcon, detail, open} of rows.slice(0, homePreviewLimit)) {
       const row = element('li');
       const item = button('', open, 'home-item');
-      item.append(appIcon(rowIcon || icon));
+      item.append(workspaceAppIcon(rowIcon || icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
       row.append(item);

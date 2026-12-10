@@ -339,7 +339,8 @@ function syncAssistantConversation() {
             if (matchMedia('(max-width:1000px)').matches) toggleAssistant(false);
             openWorkspaceFile(current);
           },'assistant-file-link');
-          if (!link.record && types[target.type]) open.prepend(outlineIcon(types[target.type][0]));
+          const icon=link.record ? (target.type==='meeting'?'video':target.type==='event'?'calendar':'draft') : types[target.type]?.[0];
+          if(icon)open.prepend(workspaceAppIcon(icon));
           entry.append(open);
         }
       }
@@ -1222,32 +1223,36 @@ async function runAssistantMessage(value) {
 
 function renderAssistantContextTabs(project,mode,detail) {
   const strip=$('assistant-attachments');
-  const tabs=[...assistantAttachments.values()].map(({key,name})=>({key,name,icon:'doc'}));
+  const tabs=[...assistantAttachments.values()].map(({key,name,file,matrix,image,plugin})=>{
+    const extension=name.split('.').pop().toLowerCase();
+    const uploadIcon={xlsx:'sheet',ods:'sheet',csv:'sheet',tsv:'sheet',pptx:'slide',odp:'slide'}[extension];
+    return {key,name,icon:types[file?.type]?.[0] || (plugin?'plug':image?'picture':matrix?'sheet':uploadIcon || 'doc')};
+  });
   if(mode!=='off'){
     const name={selection:'Office selection',page:'This page only',folder:'Entire folder',workspace:'Entire workspace'}[mode];
-    tabs.unshift({key:mode,name,icon:'documentSearch',detail});
+    tabs.unshift({key:mode,name,icon:'documentSearch',detail,kind:'scope'});
   }
-  if(project)tabs.unshift({key:project.id,name:project.name,icon:'project'});
+  if(project)tabs.unshift({key:project.id,name:project.name,icon:'project',kind:'project'});
   const signature=JSON.stringify(tabs);
   if(strip.dataset.signature===signature)return;
   strip.dataset.signature=signature;
   strip.hidden=!tabs.length;
-  strip.replaceChildren(...tabs.map(({key,name,icon,detail})=>{
+  strip.replaceChildren(...tabs.map(({key,name,icon,detail,kind})=>{
     const tab=element('div','','assistant-context-tab');
     const label=element('span',name);
     label.title=detail || name;
     const remove=button('',()=>{
-      if(icon==='project')assistantProjects.set(assistantThreadId,'current');
-      else if(icon==='documentSearch')setWorkspacePreference('assistantContext','off');
+      if(kind==='project')assistantProjects.set(assistantThreadId,'current');
+      else if(kind==='scope')setWorkspacePreference('assistantContext','off');
       else assistantAttachments.delete(key);
       refreshAssistantContext();
       $('assistant-prompt').focus({preventScroll:true});
     },'assistant-context-remove');
-    const description=icon==='documentSearch'?'Clear reading scope':(icon==='project'?'Clear project ':'Remove attachment ')+name;
+    const description=kind==='scope'?'Clear reading scope':(kind==='project'?'Clear project ':'Remove attachment ')+name;
     remove.setAttribute('aria-label',description);
     remove.title=description;
     remove.append(outlineIcon('close'));
-    tab.append(outlineIcon(icon),label,remove);
+    tab.append(workspaceAppIcon(icon),label,remove);
     return tab;
   }));
 }

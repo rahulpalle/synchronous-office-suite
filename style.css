@@ -416,7 +416,7 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .assistant-attachments{display:flex;align-items:end;gap:4px;overflow-x:auto;scrollbar-width:none}
 .assistant-context-tab{display:flex;align-items:center;gap:5px;flex:none;max-width:72%;padding:3px 4px 3px 8px;border:1px solid #38383c;border-bottom:0;border-radius:8px 8px 0 0;background:#28282b;color:#e3e3e6;font-size:12px}
 .assistant-context-tab>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.assistant-context-tab .outline-icon{width:14px;height:14px;flex:none}
+.assistant-context-tab :is(.home-app-icon,.outline-icon){width:14px;height:14px;flex:none}
 .assistant-context-remove{display:grid;place-items:center;width:21px;height:21px;flex:none;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted)}
 .assistant-context-remove:hover,.assistant-context-remove:focus-visible{background:#3c3c40;color:var(--text)}
 .assistant-compose-area{position:relative;margin:4px 10px 10px}
@@ -873,7 +873,7 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 #assistant-model-trigger:hover,.assistant-model-control[open] #assistant-model-trigger{background:#303034}
 #assistant-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .assistant-file-link{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-top:8px;padding:7px 10px;border:0;background:var(--chrome-selected);color:#e4e4e6;font-size:12px;text-align:start}
-.assistant-file-link .outline-icon{width:15px;height:15px}
+.assistant-file-link :is(.home-app-icon,.outline-icon){width:15px;height:15px;flex:none}
 
 .form-navigation{display:flex;align-items:center;gap:8px;margin:12px 0}.form-navigation strong{margin-right:auto;font-size:13px;color:#bbb}.form-navigation[hidden],.response-question[hidden]{display:none}
 
