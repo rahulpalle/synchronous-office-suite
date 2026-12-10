@@ -88,8 +88,14 @@ export function createScoutHandler({apiKey,anthropicKey,models=[],assistantGrant
         return reply(400, { error: 'Choose up to four supported image or video previews.' });
       }
       const guest=request.scoutGuest;
-      if(guest && (!guestModel || payload?.model!==guestModel || images.length || (payload?.artifactType && payload.artifactType!=='Doc') || payload?.selectionKind)){
-        return reply(400,{error:'Guest Scout supports text chat and local Docs. Sign in for attachments, AI editing, and other file types.'});
+      if(guest && (!guestModel || payload?.model!==guestModel)){
+        return reply(400,{error:'Choose the available Claude model to use Scout as a guest.'});
+      }
+      if(guest && (images.length || payload?.selectionKind)){
+        return reply(400,{error:'Sign in to use attachments or edit a file with Scout.'});
+      }
+      if(guest && payload?.artifactType && payload.artifactType!=='Doc'){
+        return reply(400,{error:'Ask Scout to create a Doc, or sign in to create this file type.'});
       }
       const usePersonal=Boolean(linked && payload?.model==='personal:'+linked.model);
       if (!payload || (!usePersonal && !available.includes(payload.model)) || !Array.isArray(payload.messages) ||

@@ -484,6 +484,7 @@ function assistantArtifactType(prompt) {
   if (!match) return null;
   const name=match[0].toLowerCase();
   if (/presentation|deck|slides|powerpoint/.test(name)) return 'Slide';
+  if (name==='report' && assistantGuestMode) return 'Doc';
   if (/report|dashboard|chart/.test(name)) return 'Chart';
   if (/form|survey|questionnaire/.test(name)) return 'Form';
   if (/spreadsheet|workbook|sheet/.test(name)) return 'Sheet';
@@ -744,7 +745,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
           images:sources.filter(source=>source.image).map(source=>source.image)}),
         signal:request.signal});
       const result=await response.json();
-      if(!response.ok)throw Error(result.error || 'The model request failed.');
+      if(!response.ok)throw Object.assign(Error(result.error || 'The model request failed.'),{status:response.status});
       if((result.actions || result.draft) && !allowActions && !artifactType)throw Error('Ask Scout directly to make this change.');
       return result;
     }finally{clearTimeout(timeout);}
@@ -1074,7 +1075,7 @@ async function runAssistantMessage(value) {
     if (assistantThreadId === id) {
       $('assistant-status').textContent = error.name === 'TimeoutError' ? 'The model request timed out.' : message;
       $('assistant-prompt').value ||= prompt;
-      $('assistant-status').textContent+=' The prompt is ready to retry.';
+      if(!error.status || error.status===429 || error.status>=500) $('assistant-status').textContent+=' The prompt is ready to retry.';
       for (const source of attached) assistantAttachments.set(source.key,source);
       refreshAssistantContext();
     } else assistantDrafts.set(id,{prompt,attachments:attached.map(s=>[s.key,s])});
