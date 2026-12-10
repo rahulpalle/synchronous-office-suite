@@ -313,8 +313,8 @@ export default async function handler(req,res){
           await auth.meter('scout-global',400);
         }else{
           const ip=req.headers['x-vercel-forwarded-for'] || req.socket.remoteAddress || '';
-          await auth.meterDaily('scout-guest-'+sha(String(ip)),12);
-          await auth.meterDaily('scout-guest-global',36);
+          await auth.meterDaily('scout-guest-'+sha(String(ip)),24);
+          await auth.meterDaily('scout-guest-global',72);
         }
       }
       req.workspaceAccount=user;
