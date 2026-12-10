@@ -376,7 +376,7 @@ function openAssistantThread(id, focusTab = false, container = null) {
     for (const [key,value] of draft?.attachments || []) assistantAttachments.set(key,value);
     refreshAssistantContext();
     $('assistant-prompt').value = draft?.prompt || '';
-    $('assistant-status').textContent = assistantRequests.has(id) ? 'Waiting for the model…' : '';
+    $('assistant-status').textContent = '';
   }
   showAssistantHistory(false);
   toggleAssistant(true);
@@ -868,7 +868,7 @@ async function runAssistantMessage(value) {
   $('assistant-prompt').value = '';
   assistantAttachments.clear();
   refreshAssistantContext();
-  $('assistant-status').textContent = model==='local' || sampleFinancialDashboard ? '' : 'Waiting for the model…';
+  $('assistant-status').textContent = '';
   let committed=false;
   try {
     const actionsEnabled=assistantActionsEnabled();
@@ -882,7 +882,6 @@ async function runAssistantMessage(value) {
       }
     }
     if(!useSelection && !attached.length && scoutFinanceIntent(prompt)){
-      if(assistantThreadId===id)$('assistant-status').textContent='Building the financial project…';
       await buildScoutFinanceProject(prompt,parent,id,request);
       if(assistantThreadId===id)$('assistant-status').textContent='';
       return;
@@ -900,7 +899,6 @@ async function runAssistantMessage(value) {
           request.signal.throwIfAborted();
           if(!assistantConversation(id) || !assistantActionsEnabled())return;
           request.committing=true;request.artifactId=crypto.randomUUID();syncAssistantConversation();
-          if(assistantThreadId===id)$('assistant-status').textContent='Building slides from workbook charts…';
           const name=source.name+' chart review', subtitle=visuals.length+' editable '+(visuals.length===1?'chart':'charts')+' from '+(worksheet || source.name);
           const record={...create('Slide',name,[[name,subtitle,'cover','',{background:'#000000',color:'#F3F3F3'}]]),id:request.artifactId,parent};
           const deck=await saveReportArtifact(record,undefined,visuals);
@@ -918,7 +916,6 @@ async function runAssistantMessage(value) {
       if(!actionsEnabled || !contextEditor.buildScoutPivot)throw Error('Enable workspace actions and open the workbook for editing to build pivot charts.');
       request.signal.throwIfAborted();
       request.committing=true;syncAssistantConversation();
-      if(assistantThreadId===id)$('assistant-status').textContent='Building pivot charts in Sheets…';
       const {file,result}=await contextEditor.buildScoutPivot(pivotPlan);
       committed=true;
       const change=pivotPlan.change;
@@ -988,7 +985,6 @@ async function runAssistantMessage(value) {
     let chartSource;
     if (!sampleFinancialDashboard && ['Slide','Chart'].includes(artifactType) && !attached.length &&
         scope?.item?.type==='Sheet' && contextEditor?.readChartWorksheet) {
-      if(assistantThreadId===id)$('assistant-status').textContent='Reading worksheet…';
       const worksheet=prompt.match(/(?:tab|worksheet)\s+["“]([^"”]+)["”]/i)?.[1];
       const {matrix,tab}=await contextEditor.readChartWorksheet(request.signal,worksheet);
       const text=tab+'\n'+matrix.map(row=>row.join('\t')).join('\n').slice(0,12000);
@@ -1044,7 +1040,6 @@ async function runAssistantMessage(value) {
     if(artifactType) {
       request.committing=true;syncAssistantConversation();
       request.artifactId=crypto.randomUUID();
-      if(assistantThreadId===id)$('assistant-status').textContent=artifactType==='Slide'?'Building presentation…':'Creating file…';
       artifact=await assistantBuildArtifact(artifactType,prompt,sources,parent,draft,request.artifactId,sampleFinancialDashboard);
       reply='Created '+artifact.name+(sampleFinancialDashboard ? ' with 12 months of sample financial data and editable charts.' : '.');
     } else if(model==='local') reply=localAssistantReply(prompt,scope,attachments,conversation);
