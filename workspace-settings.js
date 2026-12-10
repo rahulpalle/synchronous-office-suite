@@ -36,7 +36,7 @@ function renderAssistantModelControls() {
 function resolvedAssistantModel() {
   const preferred=$('settings-model').value;
   if (preferred && preferred!==':auto') return preferred;
-  const connected=[...$('assistant-model').options];
+  const connected=[...$('assistant-model').options].filter(option=>option.value!==':auto');
   return (connected.find(option=>option.value.startsWith('personal:')) || connected[0])?.value || 'local';
 }
 
@@ -47,9 +47,8 @@ function applyWorkspacePreference(name) {
   else if(name==='assistantModel'){
     const picker=$('assistant-model');
     control.value=[...control.options].some(option=>option.value===value)?value:':auto';
-    picker.value=resolvedAssistantModel();
-    picker.hidden=picker.options.length===0;
-    picker.size=picker.options.length===1 ? 1 : Math.max(2,Math.min(4,picker.options.length));
+    picker.value=[...picker.options].some(option=>option.value===value)?value:':auto';
+    picker.size=Math.max(2,Math.min(4,picker.options.length));
   }else if(control)control.value=value;
   switch(name){
     case 'compact':document.body.classList.toggle('compact',control.checked);break;
@@ -94,8 +93,8 @@ async function refreshAssistantModels() {
     assistantGuestMode=guest===true;
     reasoningLevelsByModel=reasoningLevels || {};
     for(const select of [$('assistant-model'),$('settings-model')]){
-      select.replaceChildren();
-      if(select.id==='settings-model')select.replaceChildren(new Option('Auto',':auto'),new Option('Built-in','local'));
+      select.replaceChildren(new Option('Auto',':auto'));
+      if(select.id==='settings-model')select.add(new Option('Built-in','local'));
       for(const name of models || [])select.add(new Option(name==='claude-opus-5-5'?'Claude Opus 5.5':name,name));
     }
     setPersonalModelOption(personalModel);

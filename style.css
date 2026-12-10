@@ -867,7 +867,6 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 #assistant-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .assistant-model-menu{padding:12px}
 .assistant-model-menu select{display:block;background:#29292c;padding:5px 7px}
-.assistant-model-menu select[size="1"]{appearance:none}
 .assistant-model-menu option{padding:3px 6px;border-radius:4px}
 .assistant-file-link{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-top:8px;padding:7px 10px;border:0;background:var(--chrome-selected);color:#e4e4e6;font-size:12px;text-align:start}
 .assistant-file-link .outline-icon{width:15px;height:15px}
