@@ -293,11 +293,11 @@
       <input id="assistant-media" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/*" multiple hidden>
       <details id="assistant-project-menu" class="catalog-options" name="scout-menu">
         <summary class="icon-button" id="assistant-projects" aria-label="Scout project"></summary>
-        <div id="assistant-workspace" class="assistant-add-menu scout-popup" role="group" aria-label="Scout projects"></div>
+        <div id="assistant-workspace" class="assistant-add-menu scout-popup scout-choice-menu" role="group" aria-label="Scout projects"></div>
       </details>
       <details id="assistant-context-menu" class="catalog-options" name="scout-menu">
         <summary class="icon-button" id="assistant-document-context" aria-label="Scout reading scope" aria-describedby="assistant-context"></summary>
-        <div class="assistant-add-menu assistant-context-options scout-popup" role="group" aria-label="Scout reading scope options">
+        <div class="assistant-add-menu assistant-context-options scout-popup scout-choice-menu" role="group" aria-label="Scout reading scope options">
           <label><input type="radio" name="assistant-reading-scope" value="selection">Use current Office selection</label>
           <label><input type="radio" name="assistant-reading-scope" value="page" checked>Read this page only</label>
           <label><input type="radio" name="assistant-reading-scope" value="folder">Read the entire folder</label>
@@ -309,9 +309,7 @@
       <span class="sr-only" id="assistant-context"></span>
       <details class="assistant-model-control" id="assistant-model-menu" name="scout-menu">
         <summary id="assistant-model-trigger" title="Scout model options"><span class="sr-only">Scout model options, </span><span id="assistant-model-label">Scout</span></summary>
-        <div class="assistant-model-menu scout-popup">
-          <select id="assistant-model" aria-label="Model" size="2"><option value=":auto">Auto</option></select>
-        </div>
+        <div id="assistant-model-options" class="assistant-add-menu scout-popup scout-choice-menu" role="group" aria-label="Scout models"></div>
       </details>
       <button id="assistant-mic" type="button" class="icon-button" aria-label="Start dictation" title="Start dictation"></button>
       <button id="assistant-stop" type="button" class="icon-button" hidden aria-label="Stop response" title="Stop response"></button>

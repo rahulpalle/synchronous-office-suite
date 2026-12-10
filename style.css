@@ -435,10 +435,12 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .assistant-add-menu button:is(:hover,:focus-visible,[aria-pressed=true]){background:#29292c}
 .assistant-add-menu button[aria-pressed=true]::after{content:'';flex:none;width:5px;height:9px;margin-inline-start:auto;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 .assistant-add-menu .outline-icon{width:15px;height:15px;color:var(--nav-icon-hover)}
-.assistant-context-options label{display:flex;align-items:center;gap:7px;padding:6px 8px;font-size:12px;cursor:pointer;border-radius:6px}
-.assistant-context-options label:is(:hover,:focus-within){background:#262628}
-.assistant-context-options label:has(:disabled){color:var(--muted);cursor:default}
-.assistant-context-options input[type=radio]{flex:none;width:13px;height:13px;margin:0;accent-color:#bdbdc1}
+.scout-choice-menu :is(button,label){position:relative;display:flex;align-items:center;gap:8px;min-height:32px;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer}
+.scout-choice-menu :is(button:focus-visible,label:has(:focus-visible)){outline:none;background:#38383c}
+.scout-choice-menu label:is(:hover,:has(:checked)):not(:has(:disabled)){background:#29292c}
+.scout-choice-menu label:has(:disabled){color:var(--muted);cursor:default}
+.scout-choice-menu label:has(:checked)::after{content:'';flex:none;width:5px;height:9px;margin-inline-start:auto;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.scout-choice-menu input[type=radio]{position:absolute;width:1px;height:1px;margin:0;opacity:0}
 #assistant-context-detail{padding:5px 8px 2px;margin:0;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 #assistant-mic[aria-pressed=true]{background:#383838}
 @media(max-width:1000px){
@@ -865,9 +867,6 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 #assistant-model-trigger:hover,.assistant-model-control[open] #assistant-model-trigger{background:#303034}
 #assistant-model-trigger::after{content:"";flex:none;width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}
 #assistant-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.assistant-model-menu{padding:12px}
-.assistant-model-menu select{display:block;background:#29292c;padding:5px 7px}
-.assistant-model-menu option{padding:3px 6px;border-radius:4px}
 .assistant-file-link{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-top:8px;padding:7px 10px;border:0;background:var(--chrome-selected);color:#e4e4e6;font-size:12px;text-align:start}
 .assistant-file-link .outline-icon{width:15px;height:15px}
 

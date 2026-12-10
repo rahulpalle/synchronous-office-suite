@@ -1244,10 +1244,6 @@ function initializeAssistant() {
     $('assistant-context-menu').open=false;
     $('assistant-document-context').focus();
   };
-  $('assistant-model').onchange = () => {
-    setWorkspacePreference('assistantModel',$('assistant-model').value);
-    $('assistant-status').textContent = resolvedAssistantModel() === 'local' ? '' : 'Sending shares the selected context and conversation with the configured provider.';
-  };
   document.addEventListener('click',event=>{
     const openMenu=$('assistant-form').querySelector('details[open]');
     if(openMenu && !openMenu.contains(event.target))openMenu.open=false;

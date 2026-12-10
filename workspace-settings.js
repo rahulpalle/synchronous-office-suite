@@ -27,8 +27,8 @@ function renderAssistantModelControls() {
   const effort=workspacePreference('assistantEffort');
   $('settings-effort').value=workspacePreference('assistantEffortAuto')==='true' ? 'auto' : /^[0-3]$/.test(effort) ? effort : '1';
   const model=resolvedAssistantModel();
-  const modelOption=[...$('assistant-model').options].find(option=>option.value===model);
-  const modelLabel=modelOption?.text || 'Scout';
+  const modelOption=[...$('settings-model').options].find(option=>option.value===model);
+  const modelLabel=model==='local' ? 'Scout' : modelOption?.text || 'Scout';
   $('assistant-model-label').textContent=modelLabel;
   $('assistant-model-trigger').title=modelLabel+' · Model options';
 }
@@ -36,7 +36,7 @@ function renderAssistantModelControls() {
 function resolvedAssistantModel() {
   const preferred=$('settings-model').value;
   if (preferred && preferred!==':auto') return preferred;
-  const connected=[...$('assistant-model').options].filter(option=>option.value!==':auto');
+  const connected=[...$('settings-model').options].filter(option=>![':auto','local'].includes(option.value));
   return (connected.find(option=>option.value.startsWith('personal:')) || connected[0])?.value || 'local';
 }
 
@@ -45,10 +45,16 @@ function applyWorkspacePreference(name) {
   const control=$(workspacePreferences[name][0]);
   if(control?.type==='checkbox')control.checked=value==='true';
   else if(name==='assistantModel'){
-    const picker=$('assistant-model');
     control.value=[...control.options].some(option=>option.value===value)?value:':auto';
-    picker.value=[...picker.options].some(option=>option.value===value)?value:':auto';
-    picker.size=Math.max(2,Math.min(4,picker.options.length));
+    $('assistant-model-options').replaceChildren(...[...control.options].filter(option=>option.value!=='local').map(option=>{
+      const row=button(option.text,()=>{
+        setWorkspacePreference('assistantModel',option.value);
+        $('assistant-model-menu').open=false;
+        $('assistant-model-trigger').focus();
+      });
+      row.setAttribute('aria-pressed',String(option.value===control.value));
+      return row;
+    }));
   }else if(control)control.value=value;
   switch(name){
     case 'compact':document.body.classList.toggle('compact',control.checked);break;
@@ -67,10 +73,9 @@ function setWorkspacePreference(name,value) {
   catch(error){applyWorkspacePreference(name);$('settings-status').textContent=error.message;}
 }
 function setPersonalModelOption(model){
-  for(const select of [$('assistant-model'),$('settings-model')]){
-    for(const option of [...select.options])if(option.value.startsWith('personal:'))option.remove();
-    if(model)select.add(new Option(model+' · Personal','personal:'+model));
-  }
+  const select=$('settings-model');
+  for(const option of [...select.options])if(option.value.startsWith('personal:'))option.remove();
+  if(model)select.add(new Option(model+' · Personal','personal:'+model));
   $('settings-model-disconnect').hidden=!model;
 }
 let pendingAssistantModels;
@@ -92,11 +97,9 @@ async function refreshAssistantModels() {
     const {models,personalModel,personalStorage,reasoningLevels,guest}=signedOut?{}:await response.json();if(request!==modelRequest)return;
     assistantGuestMode=guest===true;
     reasoningLevelsByModel=reasoningLevels || {};
-    for(const select of [$('assistant-model'),$('settings-model')]){
-      select.replaceChildren(new Option('Auto',':auto'));
-      if(select.id==='settings-model')select.add(new Option('Built-in','local'));
-      for(const name of models || [])select.add(new Option(name==='claude-opus-5-5'?'Claude Opus 5.5':name,name));
-    }
+    const select=$('settings-model');
+    select.replaceChildren(new Option('Auto',':auto'),new Option('Built-in','local'));
+    for(const name of models || [])select.add(new Option(name==='claude-opus-5-5'?'Claude Opus 5.5':name,name));
     setPersonalModelOption(personalModel);
     applyWorkspacePreference('assistantModel');
     $('settings-key-storage').textContent=personalStorage==='account'?'Your API key is encrypted in your account.':'The server keeps this connection in memory for up to 12 hours.';
