@@ -1251,12 +1251,6 @@ function initializeAssistant() {
     $('assistant-document-context').focus();
   };
   $('assistant-model').onchange = () => {
-    if ($('assistant-model').selectedOptions[0]?.dataset.settings !== undefined) {
-      $('assistant-model-menu').open=false;
-      applyWorkspacePreference('assistantModel');
-      openWorkspaceSettings('assistant');
-      return;
-    }
     setWorkspacePreference('assistantModel',$('assistant-model').value);
     $('assistant-status').textContent = resolvedAssistantModel() === 'local' ? '' : 'Sending shares the selected context and conversation with the configured provider.';
   };

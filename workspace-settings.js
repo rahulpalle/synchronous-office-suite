@@ -41,8 +41,9 @@ function renderAssistantEffort() {
 
 function resolvedAssistantModel() {
   const select = $('assistant-model');
+  if ($('settings-model').value==='local') return 'local';
   if (select.value !== ':auto') return select.value;
-  const connected = [...select.options].filter(option => ![':auto', 'local', ':settings'].includes(option.value));
+  const connected = [...select.options].filter(option => option.value!==':auto');
   return (connected.find(option => option.value.startsWith('personal:')) || connected[0])?.value || 'local';
 }
 
@@ -53,7 +54,8 @@ function applyWorkspacePreference(name) {
   else if(name==='assistantModel'){
     const picker = $('assistant-model');
     for(const select of [control,picker])select.value=[...select.options].some(o=>o.value===value)?value:':auto';
-    picker.hidden=![...picker.options].some(option=>![':auto','local',':settings'].includes(option.value));
+    picker.hidden=picker.options.length<2;
+    picker.size=Math.max(2,Math.min(4,picker.options.length));
     const model = resolvedAssistantModel();
     picker.title = picker.value === ':auto' ? 'Auto uses ' + (model === 'local' ? 'Built-in' : model.replace(/^personal:/,'')) : picker.selectedOptions[0].text;
   }else control.value=name==='assistantEffort' && !/^[0-3]$/.test(value) ? '1' : value;
@@ -76,7 +78,7 @@ function setWorkspacePreference(name,value) {
 function setPersonalModelOption(model){
   for(const select of [$('assistant-model'),$('settings-model')]){
     for(const option of [...select.options])if(option.value.startsWith('personal:'))option.remove();
-    if(model)select.add(new Option(model+' · Personal','personal:'+model),select.querySelector('[data-settings]'));
+    if(model)select.add(new Option(model+' · Personal','personal:'+model));
   }
   $('settings-model-disconnect').hidden=!model;
 }
@@ -100,12 +102,10 @@ async function refreshAssistantModels() {
     assistantGuestMode=guest===true;
     reasoningLevelsByModel=reasoningLevels || {};
     for(const select of [$('assistant-model'),$('settings-model')]){
-      select.replaceChildren(new Option('Auto',':auto'),new Option('Built-in','local'));
-      for(const name of models || [])select.add(new Option(name,name));
+      select.replaceChildren(new Option('Auto',':auto'));
+      if(select.id==='settings-model')select.add(new Option('Built-in','local'));
+      for(const name of models || [])select.add(new Option(name==='claude-opus-5-5'?'Claude Opus':name,name));
     }
-    const settingsOption=new Option('Model settings…',':settings');
-    settingsOption.dataset.settings='';
-    $('assistant-model').add(settingsOption);
     setPersonalModelOption(personalModel);
     applyWorkspacePreference('assistantModel');
     $('settings-key-storage').textContent=personalStorage==='account'?'Your API key is encrypted in your account.':'The server keeps this connection in memory for up to 12 hours.';
