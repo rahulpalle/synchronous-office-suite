@@ -110,7 +110,7 @@ async function refreshAssistantModels() {
     applyWorkspacePreference('assistantModel');
     $('settings-key-storage').textContent=personalStorage==='account'?'Your API key is encrypted in your account.':'The server keeps this connection in memory for up to 12 hours.';
     if(!$('settings-model-id').value || personalModel)$('settings-model-id').value=personalModel || '';
-    status.textContent=assistantGuestMode?'Guest Scout supports text chats and local Docs. Sign in to use attachments or edit files with AI.':
+    status.textContent=assistantGuestMode?'Guest Scout creates files in this browser. Sign in for attachments, AI editing, and cloud sharing.':
       signedOut?'Sign in to use connected Scout models.':(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
       'Built-in actions are ready. Connect a model for open-ended requests.';
   }catch(error){if(request===modelRequest)status.textContent='Could not refresh connected models. Built-in actions are available.';}

@@ -840,7 +840,7 @@ async function runAssistantMessage(value) {
     /^(?:(?:please|can you|could you|would you|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dashboard[.!?]?$/i.test(prompt.replace(/\s+/g,' '));
   const model = resolvedAssistantModel();
   if(assistantGuestMode && model!=='local' && (useSelection || attached.length)){
-    $('assistant-status').textContent='Sign in for AI file work, or remove attachments and choose another reading scope to chat as a guest.';
+    $('assistant-status').textContent='Sign in to use attachments or edit existing files with Scout.';
     return;
   }
   if (model==='local' && attached.some(source=>source.image)) {
@@ -979,7 +979,7 @@ async function runAssistantMessage(value) {
     }
     let localActions;
     try{
-      if(!(assistantGuestMode && model!=='local' && artifactType==='Doc' && !/^\s*(?:(?:please|can you|could you)\s+)*(?:create|make|add)\s+(?:(?:me|a|an|new)\s+)*(?:blank|empty)\b/i.test(prompt))){
+      if(!(assistantGuestMode && model!=='local' && artifactType && !/^\s*(?:(?:please|(?:can|could) (?:you|u))\s+)*(?:create|make|add)\s+(?:(?:me|a|an|new)\s+)*(?:blank|empty)\b/i.test(prompt))){
         localActions=assistantLocalActions(prompt);
       }
     }catch(error){if(model==='local')throw error;}
