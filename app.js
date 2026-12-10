@@ -558,7 +558,7 @@ function renderActivityHeatmap(target) {
     const daysShown=(weeks-1)*7+monthEnd.getDay()+1;
     const firstDay=new Date(monthEnd);
     firstDay.setDate(monthEnd.getDate()-daysShown+1);
-    calendar.style.setProperty('--activity-weeks',weeks);
+    target.style.setProperty('--activity-weeks',weeks);
     const monthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
     const dayFormat=new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'});
     for (const [label,row] of [['Mon',3],['Wed',5],['Fri',7]]) {
