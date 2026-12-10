@@ -7,6 +7,7 @@ const assistantDrafts = new Map();
 const assistantProjects = new Map();
 const assistantDraftParents = new Map();
 const assistantContextLimit = 36000;
+const scoutOfficeUploads={docx:'Doc',odt:'Doc',pptx:'Slide',odp:'Slide',xlsx:'Sheet',ods:'Sheet'};
 let assistantRecognition;
 
 function assistantFileText(file) {
@@ -919,7 +920,7 @@ async function runAssistantMessage(value) {
       if(source.fileId) {
         const file=scope.items?.find(f=>f.id===source.fileId && !f.trash);
         if(file)attached.push({key:file.id,name:file.name,file,text:assistantFileText(file)});
-      } else if(!source.reattach) attached.push({key:'upload:'+source.name,name:source.name,text:source.text,matrix:source.matrix});
+      } else if(!source.reattach) attached.push({key:'upload:'+source.name,name:source.name,text:source.text,matrix:source.matrix,fileType:source.fileType,plugin:source.plugin});
       else { $('assistant-status').textContent='Reattach '+source.name+' to use its full dataset again.';return; }
     }
   }
@@ -947,7 +948,7 @@ async function runAssistantMessage(value) {
   const request=new AbortController();
   assistantRequests.set(id,request);
   if (!writeAssistantMessage(thread,'user',submittedPrompt,{scopeId:selectedScope,contextLabel:scope?.label || '',attachmentNames:attachments.map(([name])=>name),
-    sources:attached.map(s=>s.file?{name:s.name,fileId:s.file.id}:s.image || s.matrix && JSON.stringify(s.matrix).length>24000?{name:s.name,reattach:true}:{name:s.name,text:s.text,matrix:s.matrix})})) {
+    sources:attached.map(s=>s.file?{name:s.name,fileId:s.file.id}:s.image || s.matrix && JSON.stringify(s.matrix).length>24000?{name:s.name,reattach:true}:{name:s.name,text:s.text,matrix:s.matrix,fileType:s.fileType,plugin:s.plugin})})) {
     assistantRequests.delete(id);
     syncAssistantConversation();
     return;
@@ -1223,11 +1224,9 @@ async function runAssistantMessage(value) {
 
 function renderAssistantContextTabs(project,mode,detail) {
   const strip=$('assistant-attachments');
-  const tabs=[...assistantAttachments.values()].map(({key,name,file,matrix,image,plugin})=>{
-    const extension=name.split('.').pop().toLowerCase();
-    const uploadIcon={xlsx:'sheet',ods:'sheet',csv:'sheet',tsv:'sheet',pptx:'slide',odp:'slide'}[extension];
-    return {key,name,icon:types[file?.type]?.[0] || (plugin?'plug':image?'picture':matrix?'sheet':uploadIcon || 'doc')};
-  });
+  const tabs=[...assistantAttachments.values()].map(({key,name,file,fileType,matrix,image,plugin})=>({
+    key,name,icon:types[file?.type || fileType]?.[0] || (plugin?'plug':image?'picture':matrix?'sheet':'doc')
+  }));
   if(mode!=='off'){
     const name={selection:'Office selection',page:'This page only',folder:'Entire folder',workspace:'Entire workspace'}[mode];
     tabs.unshift({key:mode,name,icon:'documentSearch',detail,kind:'scope'});
@@ -1256,13 +1255,13 @@ function renderAssistantContextTabs(project,mode,detail) {
     return tab;
   }));
 }
-function addAssistantAttachment(name, text, file, matrix, image, plugin=false) {
+function addAssistantAttachment(name, text, {file,matrix,image,plugin,fileType}={}) {
   const key=file?.id || 'upload:'+name;
   if (assistantAttachments.size >= 4 && !assistantAttachments.has(key)) {
     $('assistant-status').textContent = 'Attach up to four files per message.';
     return;
   }
-  assistantAttachments.set(key,{key,name,text:text.slice(0,12000),file,matrix,image,plugin});
+  assistantAttachments.set(key,{key,name,text:text.slice(0,12000),file,matrix,image,plugin,fileType});
   if (text.length > 12000) $('assistant-status').textContent = 'Attached the first 12,000 characters of ' + name + '.';
   refreshAssistantContext();
 }
@@ -1409,24 +1408,36 @@ function initializeAssistant() {
     const uploadThread = assistantThreadId;
     for (const file of [...event.target.files].slice(0, 4)) {
       const ext=file.name.split('.').pop().toLowerCase();
-      const type=({docx:'Doc',odt:'Doc',pptx:'Slide',odp:'Slide',xlsx:'Sheet',ods:'Sheet'})[ext];
-      if (file.size > (type ? 16*1024*1024 : 256*1024) || !type && !['txt','md','csv','tsv','json','log'].includes(ext)) {
-        $('assistant-status').textContent = 'Choose an Office file up to 16 MB or a text file up to 256 KB.';
+      const type=scoutOfficeUploads[ext];
+      const portable=ext==='sync' || ext==='syncfile';
+      if (file.size > (type || portable ? 16*1024*1024 : 256*1024) || !type && !portable && !['txt','md','csv','tsv','json','log'].includes(ext)) {
+        $('assistant-status').textContent = 'Choose an Office or Synchronous file up to 16 MB or a text file up to 256 KB.';
         continue;
       }
       try {
-        let text,matrix;
-        if(type==='Sheet') {
-          const lib=await chartLibrary('workbook'),book=lib.read(await file.arrayBuffer(),{type:'array',sheetRows:10002});
+        let text,matrix,fileType=type,blob=file,record;
+        if(portable){
+          const {manifest,blocks}=await inspectArchive(file);
+          if(manifest.kind!=='synchronous-file' || manifest.files.length!==1)throw Error('Choose an exported Synchronous file.');
+          record=manifest.files[0];
+          fileType=record.type;
+          blob=blocks.get(record.officeBlob)?.blob;
+        }
+        if(fileType==='Sheet' && blob) {
+          const lib=await chartLibrary('workbook'),book=lib.read(await blob.arrayBuffer(),{type:'array',sheetRows:10002});
           matrix=lib.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{header:1,defval:'',blankrows:false});
           chartDataset(matrix);
           text=matrix.map(row=>row.join('\t')).join('\n');
-        } else if(type) text=(await officeContext(file,type)).officeExcerpt;
+        } else if(record?.type==='Sheet'){
+          matrix=workbookSheets(record.content)[0].rows;
+          text=matrix.map(row=>row.join('\t')).join('\n');
+        } else if(fileType && blob) text=(await officeContext(blob,fileType)).officeExcerpt;
+        else if(record) text=assistantFileText(record);
         else text=await file.text();
         if (assistantThreadId !== uploadThread) break;
         if(!matrix && ext==='csv')matrix=parseCSV(text);
         if(!matrix && ext==='tsv')matrix=text.trim().split(/\r?\n/).map(row=>row.split('\t'));
-        addAssistantAttachment(file.name,text,undefined,matrix);
+        addAssistantAttachment(file.name,text,{matrix,fileType});
       }
       catch { $('assistant-status').textContent = 'Could not read ' + file.name + '.'; }
     }
@@ -1523,11 +1534,14 @@ function initializeAssistantAttachments() {
         dialog.close();
         $('assistant-file').click();
       },'record-row');
-      const entries = files.filter(file=>!file.trash && !file.assistantChat).map(file=>
-        button(file.name+' · '+file.type,()=>{
-          addAssistantAttachment(file.name,assistantFileText(file),file);
+      const entries = files.filter(file=>!file.trash && !file.assistantChat).map(file=>{
+        const row=button('',()=>{
+          addAssistantAttachment(file.name,assistantFileText(file),{file});
           finish();
-        },'record-row'));
+        },'record-row scout-file-picker-row');
+        row.append(workspaceAppIcon(types[file.type]?.[0] || 'doc'),element('span',file.name+' · '+file.type));
+        return row;
+      });
       openScoutPicker('Files and folders',[upload,...entries]);
     }],
     ['assistant-add-media','picture',()=>{
@@ -1554,7 +1568,7 @@ function initializeAssistantAttachments() {
     ['assistant-add-plugin','plug',()=>{
       const installed = pluginApps.filter(app=>addedPlugins.has(app.name)).map(app=>
         button(app.name,()=>{
-          addAssistantAttachment(app.name,app.name+' · '+app.description,undefined,undefined,undefined,true);
+          addAssistantAttachment(app.name,app.name+' · '+app.description,{plugin:true});
           finish();
         },'record-row'));
       const browse = button('Browse plugins',()=>{dialog.close();navigate('Plugins');},'record-row');
@@ -1574,7 +1588,7 @@ function initializeAssistantAttachments() {
         const image = await assistantMediaPreview(file);
         if(tab!==assistantThreadId)break;
         const caption = file.type.startsWith('video/') ? 'Preview frame from '+file.name : 'Image: '+file.name;
-        addAssistantAttachment(file.name,caption,undefined,undefined,image);
+        addAssistantAttachment(file.name,caption,{image});
       } catch (error) {
         if(tab===assistantThreadId)$('assistant-status').textContent = error.message;
       }

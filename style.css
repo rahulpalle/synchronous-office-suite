@@ -436,6 +436,9 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .scout-popup .dialog-content{padding:2px 6px 6px}
 .scout-popup .record-row{background:transparent;border:0;border-radius:7px;overflow-wrap:anywhere}
 .scout-popup .record-row:hover{background:var(--chrome-hover)}
+.scout-popup .scout-file-picker-row{justify-content:flex-start}
+.scout-file-picker-row :is(.home-app-icon,.outline-icon){width:16px;height:16px;flex:none}
+.scout-popup .scout-file-picker-row span{color:inherit;min-width:0}
 .scout-project-divider{margin:5px 7px;border:0;border-top:1px solid #39393d}
 .assistant-add-menu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;font-size:12px;overflow-wrap:anywhere}
 .assistant-add-menu button:is(:hover,:focus-visible,[aria-pressed=true]){background:#29292c}
