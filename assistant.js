@@ -894,7 +894,7 @@ async function runAssistantMessage(value) {
   const attachments = attached.map(source=>[source.name,source.text]);
   let artifactType = assistantArtifactType(prompt);
   const sampleFinancialDashboard = !useSelection && !attached.length &&
-    /^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) das(?:h)?board\b/i.test(prompt.replace(/\s+/g,' '));
+    /^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dash?b(?:oa|ao)rd\b/i.test(prompt.replace(/\s+/g,' '));
   if(sampleFinancialDashboard)artifactType='Chart';
   const model = resolvedAssistantModel();
   if(assistantGuestMode && model!=='local' && (useSelection || attached.length)){
