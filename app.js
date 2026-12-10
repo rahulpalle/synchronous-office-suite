@@ -833,6 +833,25 @@ function renderActivityPage(target) {
   const heatmap=element('section','','activity-page-panel activity-commits-panel');
   heatmap.append(element('h2','Commits'));
   renderActivityHeatmap(heatmap);
+  const today=new Date(),start=new Date(today);
+  start.setDate(today.getDate()-29);
+  const first=activityDateKey(start),last=activityDateKey(today);
+  const contributions=Object.entries(readHomeActivity()).reduce((total,[date,count])=>
+    date>=first && date<=last ? total+(Number(count) || 0) : total,0);
+  const footer=element('div','','activity-commits-footer');
+  footer.append(element('span','You have '+contributions.toLocaleString()+
+    (contributions===1?' contribution':' contributions')+' in the last 30 days'));
+  const legend=element('span','','activity-commits-legend');
+  legend.append(element('span','Less'));
+  for(let level=0;level<4;level++){
+    const swatch=element('span','','home-activity-dot');
+    swatch.dataset.level=level;
+    swatch.setAttribute('aria-hidden','true');
+    legend.append(swatch);
+  }
+  legend.append(element('span','More'));
+  footer.append(legend);
+  heatmap.append(footer);
 
   page.append(renderActivityAnalytics(heatmap));
   target.append(page);
