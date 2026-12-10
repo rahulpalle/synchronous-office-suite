@@ -317,7 +317,9 @@ function syncAssistantConversation() {
     history.replaceChildren(...messages.map(message => {
       const role = message.role === 'assistant' ? 'assistant' : 'user';
       const entry = element('article','','assistant-message assistant-'+role);
-      entry.append(element('strong',role === 'user' ? 'You' : 'Scout'),element('p',message.text));
+      if (role === 'user') entry.setAttribute('aria-label','You');
+      else entry.append(element('strong','Scout'));
+      entry.append(element('p',message.text));
       if(/^[0-9a-f-]{36}$/.test(message.sharedFileId)){
         const url=new URL(location.pathname,location.origin);url.searchParams.set('sharedFile',message.sharedFileId);
         const link=element('a','Open restricted link','assistant-file-link');link.href=url.href;entry.append(link);
