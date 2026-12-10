@@ -133,12 +133,12 @@ async function exportSynchronousFile(file,editorBytes) {
     downloadFile(record.name+'.sync',archive.type,archive);
   } catch(e){await workspaceAlert(e.message);}
 }
-async function openSynchronousFile(upload) {
+async function openSynchronousFile(upload,{parent=folder,open=true}={}) {
   const {manifest,blocks}=await inspectArchive(upload);
   archiveCheck(manifest.kind==='synchronous-file' && manifest.version===1 && manifest.files.length===1 &&
     roleFileTypes.has(manifest.files[0].type),'Choose an exported Synchronous file (.sync).');
   const source=nativeFileRecord(manifest.files[0]);
-  const file={...source,id:crypto.randomUUID(),parent:folder || null,updated:Date.now(),starred:false};
+  const file={...source,id:crypto.randomUUID(),parent:parent || null,updated:Date.now(),starred:false};
   for(const key of ['officeBlob','meetingArchiveKey']){
     if(!source[key])continue;
     const block=blocks.get(source[key]);
@@ -146,7 +146,7 @@ async function openSynchronousFile(upload) {
   }
   if(!save([...files,file]))throw Error('Could not store this file in the workspace.');
   if(window.betaAccount)await betaFlush();
-  openWorkspaceFile(file);
+  if(open)openWorkspaceFile(file);
   return file;
 }
 function chooseSynchronousFile(){

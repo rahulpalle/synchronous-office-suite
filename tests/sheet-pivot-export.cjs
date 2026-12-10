@@ -21,7 +21,7 @@ async function run(){
     await page.goto(url);
     await page.locator('#new').click();
     const choose=page.waitForEvent('filechooser');
-    await page.getByRole('button',{name:'Import Office file',exact:true}).click();
+    await page.getByRole('button',{name:'Import Files',exact:true}).click();
     const fixture=await readFile(path.join(__dirname,'fixtures','quarterly-pivot.xlsx'));
     await (await choose).setFiles({name:process.env.PIVOT_PROOF_NAME || 'Quarterly revenue.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:fixture});
     const frame=page.frameLocator('.office-frame');

@@ -51,9 +51,9 @@ const {join}=require('node:path');
       const bytes=Buffer.concat(buffers);assert.equal(download.suggestedFilename(),name+'.sync');
       if(process.env.SYNCHRONOUS_QA_OUTPUT){await mkdir(process.env.SYNCHRONOUS_QA_OUTPUT,{recursive:true});await download.saveAs(join(process.env.SYNCHRONOUS_QA_OUTPUT,download.suggestedFilename()));}
       await destination.goto(base);await destination.locator('#new').click();
-      const chosen=destination.waitForEvent('filechooser');await btn(destination,'Open Synchronous file').click();
+      const chosen=destination.waitForEvent('filechooser');await btn(destination,'Import Files').click();
       const chooser=await chosen;
-      assert.equal(await chooser.element().getAttribute('accept'),'.sync,.syncfile');
+      assert.match(await chooser.element().getAttribute('accept'),/^\.sync,\.syncfile,/);
       const filename=type==='Note' ? name+'.syncfile' : download.suggestedFilename();
       await chooser.setFiles({name:filename,mimeType:'application/octet-stream',buffer:bytes});
       await destination.waitForFunction(name=>activeEditor?.readFile?.()?.name===name,name,{timeout:30000});

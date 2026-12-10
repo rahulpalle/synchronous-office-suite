@@ -1799,21 +1799,77 @@ function createOption(type) {
   item.append(icon(type), 'New ' + type);
   return item;
 }
-const importOption = button('', () => {
-  toggleMenu(false);
-  $('csv').click();
-});
-importOption.append(outlineIcon('import'), 'Import CSV');
+function chooseWorkspaceImport(directory=false) {
+  const input=element('input');
+  input.type='file';
+  input.multiple=true;
+  if(directory) input.setAttribute('webkitdirectory','');
+  else input.accept=['.sync','.syncfile','.csv',...Object.keys(officeExtensions).map(extension=>'.'+extension)].join(',');
+  const destination=folder;
+  input.onchange=()=>{
+    const uploads=[...input.files];
+    if(uploads.length && closeEditor(()=>importWorkspaceSelection(uploads,destination,directory))){
+      void importWorkspaceSelection(uploads,destination,directory);
+    }
+  };
+  input.click();
+}
+async function importWorkspaceSelection(uploads,destination,directory) {
+  const folders=new Map();
+  const problems=[];
+  let imported;
+  for(const upload of uploads){
+    const extension=upload.name.split('.').at(-1).toLowerCase();
+    const synchronous=extension==='sync' || extension==='syncfile';
+    const officeType=Object.hasOwn(officeExtensions,extension) && officeExtensions[extension];
+    try{
+      if(!synchronous && !officeType && extension!=='csv') throw Error('Unsupported file type');
+      if(officeType && !canRunOffice) throw Error('Office import requires the full editor');
+      let parent=destination;
+      const path=directory ? upload.webkitRelativePath.split('/').slice(0,-1) : [];
+      let prefix='';
+      for(const name of path){
+        prefix+='/'+name;
+        if(!folders.has(prefix)){
+          const entry={...create('Folder',name),parent};
+          if(!save([...files,entry])) throw Error('Could not save the folder');
+          folders.set(prefix,entry.id);
+        }
+        parent=folders.get(prefix);
+      }
+      if(synchronous){
+        imported=await openSynchronousFile(upload,{parent,open:false});
+      } else {
+        const name=upload.name.replace(/\.[^.]*$/,'') || 'Untitled';
+        const file={...create(officeType || 'Sheet',name),parent};
+        if(officeType) imported=await commitOfficeBlob({...file,officeExtension:extension},undefined,upload);
+        else {
+          file.content=parseCSV(await upload.text());
+          if(!save([...files,file])) throw Error('Could not save the spreadsheet');
+          imported=file;
+        }
+      }
+    }catch(error){problems.push(upload.name+' — '+error.message);}
+  }
+  if(problems.length) await workspaceAlert('Some files could not be imported. '+problems.slice(0,5).join(' · ')+(problems.length>5?' · '+(problems.length-5)+' more':''));
+  if(!imported) return;
+  if(!directory && uploads.length===1) openWorkspaceFile(imported);
+  else if(directory) navigate('Home',folders.values().next().value || destination);
+  else navigate(destination?'Home':'Recent',destination);
+}
+function importMenuOption(label,action){
+  const item=button('',()=>{toggleMenu(false);action();});
+  item.append(outlineIcon('import'),label);
+  return item;
+}
 $('new-menu').replaceChildren(
+  importMenuOption('Import Files',()=>chooseWorkspaceImport()),
+  importMenuOption('Import Folders',()=>chooseWorkspaceImport(true)),
+  importMenuOption('Import Projects',()=>importProjectsCsv()),
+  element('hr', '', 'menu-divider'),
   ...quickCreate.map(createOption),
-  button('Build workflow', () => { toggleMenu(false); projectWorkflowDialog(); }),
-  button('Financial planning pack', () => { toggleMenu(false); openFinancialPlan(); }),
   element('hr', '', 'menu-divider'),
-  ...fileTypes.filter(type => !quickCreate.includes(type)).map(createOption),
-  element('hr', '', 'menu-divider'),
-  button('Open Synchronous file',()=>{toggleMenu(false);chooseSynchronousFile();}),
-  ...(canRunOffice ? [button('Import Office file', () => { toggleMenu(false); importOfficeFile(); })] : []),
-  importOption
+  ...fileTypes.filter(type => !quickCreate.includes(type)).map(createOption)
 );
 $('brand').onclick = event => { event.preventDefault(); navigate('Home'); };
 $('new').textContent = '';

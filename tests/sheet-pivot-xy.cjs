@@ -22,7 +22,7 @@ async function run() {
     await page.goto(url);
     await page.locator('#new').click();
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', {name: 'Import Office file', exact: true}).click();
+    await page.getByRole('button', {name: 'Import Files', exact: true}).click();
     await (await chooser).setFiles(path.join(__dirname, 'fixtures', 'market-pivot.xlsx'));
     const editor = page.frameLocator('.office-frame');
     await editor.locator('#commands[aria-busy="false"]').waitFor();
