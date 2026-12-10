@@ -35,7 +35,11 @@ function renderAssistantEffort() {
   slider.style.setProperty('--effort-fill',(Number(slider.value)/3*100)+'%');
   $('assistant-effort-label').value=label;
   $('assistant-effort-label').hidden=auto;
-  $('assistant-model-label').textContent=auto ? 'Auto' : label;
+  const model=resolvedAssistantModel();
+  const modelOption=[...$('assistant-model').options].find(option=>option.value===model);
+  const modelLabel=model==='claude-opus-5-5' ? 'Claude Opus 5.5' : modelOption?.text || 'Scout';
+  $('assistant-model-label').textContent=modelLabel;
+  $('assistant-model-trigger').title=modelLabel+' · Model and reasoning options';
   slider.title = !auto && effective && actual!==label ? 'This model uses '+actual+' for this setting.' : '';
 }
 

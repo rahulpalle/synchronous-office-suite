@@ -858,7 +858,7 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
   outline:none;background:#38383c;color:#fff
 }
 #assistant-send:focus-visible{outline:none;background:#bdbdc5;color:#111}
-.assistant-model-control{min-width:0;max-width:min(138px,38%);margin-inline-start:auto;color:#d0d0d4;font-size:12px}
+.assistant-model-control{min-width:0;max-width:min(180px,50%);margin-inline-start:auto;color:#d0d0d4;font-size:12px}
 #assistant-model-trigger{display:flex;align-items:center;gap:6px;min-height:30px;padding:0 8px;border-radius:7px;cursor:pointer;list-style:none}
 #assistant-model-trigger::-webkit-details-marker{display:none}
 #assistant-model-trigger .outline-icon{width:16px;height:16px;stroke-width:1.9}
