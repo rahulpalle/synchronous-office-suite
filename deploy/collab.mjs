@@ -288,7 +288,7 @@ const scoutRoutes=new Map([
 ]);
 const scout=createScoutHandler({
   apiKey:process.env.OPENAI_API_KEY,
-  anthropicKey:process.env.ANTHROPIC_API_KEY,
+  anthropicKey:process.env.ANTHROPIC_API_KEY || process.env.Claudekey,
   models:(process.env.SYNCHRONOUS_MODELS || 'gpt-6.2-sol,claude-opus-5-5').split(',').map(value=>value.trim()).filter(Boolean),
   secure:true
 });
