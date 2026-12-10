@@ -30,6 +30,7 @@ export function workspaceFileStore(env=process.env) {
   return {
     makeId:makeWorkspaceId,read:path=>request('read',path),
     revision:(id,user)=>rpc('synchronous_file_revision',{file_id:id,member_name:user}),
+    library:(user,after)=>rpc('synchronous_file_library',{member_name:user,after_id:after}),
     write:(path,value,options={})=>request('write',path,value,options.ifMatch??null,options.ttlDays??null),
     insert:async(path,value)=>(await request('insert',path,value)).value,
     meter:(key,limit)=>request('meter','meter/'+key+'/'+Math.floor(Date.now()/3600000),limit,null,1),

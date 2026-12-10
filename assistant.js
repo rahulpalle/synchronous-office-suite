@@ -730,7 +730,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
     }
     const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),manualEffort ? 95000 : 45000);
     try {
-      const response=await fetch('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},
+      const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
           images:sources.filter(source=>source.image).map(source=>source.image)}),
         signal:request.signal});
@@ -1051,6 +1051,7 @@ async function runAssistantMessage(value) {
     if (assistantThreadId === id) {
       $('assistant-status').textContent = error.name === 'TimeoutError' ? 'The model request timed out.' : message;
       $('assistant-prompt').value ||= prompt;
+      $('assistant-status').textContent+=' The prompt is ready to retry.';
       for (const source of attached) assistantAttachments.set(source.key,source);
       refreshAssistantContext();
     } else assistantDrafts.set(id,{prompt,attachments:attached.map(s=>[s.key,s])});

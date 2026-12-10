@@ -809,10 +809,10 @@ async function loadActivityModelUsage(target) {
   status.setAttribute('role','status');
   target.append(chart);
   drawActivityModels(chart);
-  if(!workspaceHasServer) return;
+  if(!workspaceHasServer && !workspaceStaticPreview) return;
   target.append(status);
   try {
-    const response=await fetch('/api/assistant/usage?days=30',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response=await fetch(scoutEndpoint('usage','days=30'),{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(response.status===401 || response.status===403){
       status.textContent='Sign in to view your Scout model usage.';
       return;
@@ -991,7 +991,7 @@ function renderHome() {
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
   statusCards.append(
-    card('Shared', 'link', null, fileRows(available.filter(file=>existingSharedId(file))), 'No shared files opened here yet.'),
+    card('Shared', 'link', workspaceStaticPreview ? 'Shared' : null, fileRows(available.filter(file=>existingSharedId(file))), 'No shared files opened here yet.'),
     card('Notifications', 'bell', openNotifications,
       notification?[{title:notification,open:openNotifications}]:[], 'No notifications yet.'),
     activity,
@@ -1043,7 +1043,7 @@ function render() {
   $('nav').replaceChildren();
   const providerLinks = providerViews.map(label => [label, connectors[label]]);
   const groups = [
-    [['Home', 'home'], ['Plugins', 'plug'], ['Recent', 'recent'], ['Activity', 'chart'], ['Scheduled', 'calendar'], ['Starred', 'star'], ['Drafts', 'draft']],
+    [['Home', 'home'], ['Plugins', 'plug'], ['Recent', 'recent'], ...(workspaceStaticPreview?[['Shared','link']]:[]), ['Activity', 'chart'], ['Scheduled', 'calendar'], ['Starred', 'star'], ['Drafts', 'draft']],
     [...providerLinks, ['Messages', 'message']],
     sidebarTypes.map(type => [types[type][1], types[type][0]]),
     [['Trash', 'trash']]
@@ -1065,6 +1065,7 @@ function render() {
   const connector = connectors[view];
   const messages = view === 'Messages';
   const activity = view === 'Activity';
+  const shared = workspaceStaticPreview && view === 'Shared';
   const notes = view === 'Notes' && !$('search').value.trim();
   disposeCalendar();
   disposeMessages();
@@ -1075,8 +1076,8 @@ function render() {
   $('home-grid').hidden = !home;
   $('workspace-content').classList.toggle('calendar-content', view === 'Calendar');
   $('plugin-catalog').hidden = !plugins;
-  $('connector').hidden = !connector && !notes && !messages && !activity;
-  $('file-section').hidden = Boolean(connector) || plugins || home || notes || messages || activity;
+  $('connector').hidden = !connector && !notes && !messages && !activity && !shared;
+  $('file-section').hidden = Boolean(connector) || plugins || home || notes || messages || activity || shared;
   $('folders').replaceChildren();
   $('file-section').querySelector('.project-board')?.remove();
   $('file-section').querySelector('.report-library')?.remove();
@@ -1086,6 +1087,7 @@ function render() {
     renderPluginCatalog();
     return;
   }
+  if (shared) { renderSharedLibrary($('local-workspace')); return; }
   if (activity) { renderActivityPage($('local-workspace')); return; }
   if (notes) { renderNotes($('local-workspace')); return; }
   if (messages) { renderMessages($('local-workspace')); return; }

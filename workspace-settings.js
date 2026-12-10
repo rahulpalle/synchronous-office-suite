@@ -83,12 +83,14 @@ function setPersonalModelOption(model){
 async function loadAssistantModels() {
   const request=++modelRequest;
   const status=$('settings-model-state'),refresh=$('settings-model-refresh');
-  if(!workspaceHasServer){status.textContent='Built-in actions are available. Connected models require a workspace server.';refresh.hidden=true;$('settings-personal-model').hidden=true;return;}
+  if(!workspaceHasServer && !workspaceStaticPreview){status.textContent='Built-in actions are available.';refresh.hidden=true;$('settings-personal-model').hidden=true;return;}
+  if(workspaceStaticPreview)$('settings-personal-model').hidden=true;
   refresh.disabled=true;
   try{
-    const response=await fetch('/api/assistant/models',{cache:'no-store',signal:AbortSignal.timeout(10000)});
-    if(!response.ok)throw Error('Could not load models from the workspace server.');
-    const {models,personalModel,personalStorage,reasoningLevels}=await response.json();if(request!==modelRequest)return;
+    const response=await fetch(scoutEndpoint('models'),{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const signedOut=response.status===401 && workspaceStaticPreview;
+    if(!response.ok && !signedOut)throw Error('Could not load models from the workspace server.');
+    const {models,personalModel,personalStorage,reasoningLevels}=signedOut?{}:await response.json();if(request!==modelRequest)return;
     reasoningLevelsByModel=reasoningLevels || {};
     for(const select of [$('assistant-model'),$('settings-model')]){
       select.replaceChildren(new Option('Auto',':auto'),new Option('Built-in','local'));
@@ -101,7 +103,7 @@ async function loadAssistantModels() {
     applyWorkspacePreference('assistantModel');
     $('settings-key-storage').textContent=personalStorage==='account'?'Your API key is encrypted in your account.':'The server keeps this connection in memory for up to 12 hours.';
     if(!$('settings-model-id').value || personalModel)$('settings-model-id').value=personalModel || '';
-    status.textContent=(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
+    status.textContent=signedOut?'Sign in to use connected Scout models.':(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
       'Built-in actions are ready. Connect a model for open-ended requests.';
   }catch(error){if(request===modelRequest)status.textContent='Could not refresh connected models. Built-in actions are available.';}
   finally{if(request===modelRequest)refresh.disabled=false;}
@@ -189,11 +191,12 @@ async function loadSettingsUsage() {
   const daily=$('settings-usage-days');
   exportButton.hidden=table.hidden=daily.hidden=true;
   $('settings-usage-metrics').replaceChildren();
-  if (!workspaceHasServer) {status.textContent='AI usage requires a workspace server.';return;}
+  if (!workspaceHasServer && !workspaceStaticPreview) {status.textContent='AI usage requires a workspace server.';return;}
   status.textContent='Loading AI usage…';
   const days=$('settings-usage-range').value;
   try {
-    const response=await fetch('/api/assistant/usage?days='+days,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response=await fetch(scoutEndpoint('usage','days='+days),{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(response.status===401 && workspaceStaticPreview)throw Error('Sign in to view Scout usage.');
     if(!response.ok)throw Error('Could not load AI usage.');
     const {rows,scope}=await response.json();
     if(request!==usageRequest)return;
@@ -580,6 +583,10 @@ function initializeWorkspaceSettings(){
     });
   }
   function showSignedInProfile(user){
+    if(workspaceStaticPreview){
+      void loadAssistantModels();
+      if(view==='Shared')render();
+    }
     const name=workspaceStorage.getItem(displayNameKey) || user;
     const heading=element('strong',name,'sidebar-account-name');
     function quotaOption(label,section,unavailable){

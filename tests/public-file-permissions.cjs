@@ -58,7 +58,18 @@ const {chromium}=require('playwright');
       },{path,data});
       return {status:()=>result.code,json:()=>result.body};
     };
-    await viewer.goto(link);
+    if(!server){
+      for(const [i,page] of pages.entries()){
+        const matches=await page.evaluate(async id=>
+          (await fileAccountRequest(null,'file-list')).items.filter(item=>item.id===id),id);
+        if(i===3) assert.deepEqual(matches,[]);
+        else assert.deepEqual(matches,[{id,name,type:'Note',role:['owner','editor','viewer'][i]}]);
+      }
+      await viewer.goto(base);
+      await btn(viewer.locator('#nav'),'Shared').click();
+      await btn(viewer,name+' Viewer').click();
+    } else await viewer.goto(link);
+
     await btn(viewer,'View file').click();await viewer.locator('.access-controls pre').getByText('Ready for review').waitFor();
     assert.equal(await btn(viewer,'Open in editor').count(),0);
     assert.equal((await api(other,'file-open')).status(),404);

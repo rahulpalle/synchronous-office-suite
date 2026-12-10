@@ -42,7 +42,7 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
     meetingNetworkConfig:meetingNetwork(env),
     meetingArchiveDirectory:resolve(directory,'meeting-archives'),
     reportSources,scheduledReportSource:scheduled?.cached,
-    apiKey:env.OPENAI_API_KEY || '',models:(env.SYNCHRONOUS_MODELS || '').split(',').map(s=>s.trim()).filter(Boolean),
+    apiKey:env.OPENAI_API_KEY || '',anthropicKey:env.ANTHROPIC_API_KEY || '',models:(env.SYNCHRONOUS_MODELS || '').split(',').map(s=>s.trim()).filter(Boolean),
     queryModel:fetcher,shareService:shares,
     assistantUsage:{read:(account,since)=>assistantUsageSince(db,account,since),record:(account,row)=>recordAssistantUsage(db,account,row)}});
   const name=url.protocol==='https:'?'__Host-synchronous':'synchronous_test';

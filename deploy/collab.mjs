@@ -1,6 +1,7 @@
 import {randomBytes, createHash, scrypt, timingSafeEqual} from 'node:crypto';
 import {sharedFileAction} from './shared-files.mjs';
 import {workspaceFileStore} from './workspace-storage.mjs';
+import {createScoutHandler} from '../scout-server.mjs';
 import {promisify} from 'node:util';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -280,13 +281,39 @@ async function append(user,id,data){
   await insert(base+'events/'+eventName(key,receipt.started),event);
   return {ok:true};
 }
+const scoutRoutes=new Map([
+  ['scout-models',['GET','/api/assistant/models']],
+  ['scout-usage',['GET','/api/assistant/usage']],
+  ['scout',['POST','/api/assistant']]
+]);
+const scout=createScoutHandler({
+  apiKey:process.env.OPENAI_API_KEY,
+  anthropicKey:process.env.ANTHROPIC_API_KEY,
+  models:(process.env.SYNCHRONOUS_MODELS || 'gpt-6.2-sol,claude-opus-5-5').split(',').map(value=>value.trim()).filter(Boolean),
+  secure:true
+});
 export default async function handler(req,res){
   res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
   try{
     const url=new URL(req.url,'https://local.invalid'),action=url.searchParams.get('action'),id=url.searchParams.get('room') || '';
     const workspace=url.searchParams.get('space')==='files';
-    if(workspace)check(['signup','login','session','logout','file-open','file-head','file-create','file-save','file-access'].includes(action),404,'File action unavailable.');
+    const scoutRoute=workspace && scoutRoutes.get(action);
+    if(workspace && !scoutRoute)check(['signup','login','session','logout','file-open','file-head','file-list','file-create','file-save','file-access'].includes(action),404,'File action unavailable.');
     const auth=workspace?{...workspaceFileStore(),cookie:'__Host-synchronous-files'}:legacyAuth;
+    if(scoutRoute){
+      const [method,path]=scoutRoute;
+      check(req.method===method,405,'Scout action unavailable.');
+      const user=await session(req,auth);
+      check(user,401,'Sign in to use connected Scout models.');
+      if(method==='POST'){
+        const origin=req.headers.origin;
+        check(origin && new URL(origin).host===req.headers.host && req.headers['sec-fetch-site']!=='cross-site',403,'Open Scout in the workspace.');
+        await auth.meter('scout-'+sha(user),40);
+        await auth.meter('scout-global',400);
+      }
+      req.workspaceAccount=user;
+      return await scout(req,res,path,(status,value)=>{res.statusCode=status;json(res,value);});
+    }
     if(req.method==='POST'){
       const origin=req.headers.origin;
       check(origin && new URL(origin).host===req.headers.host && req.headers['sec-fetch-site']!=='cross-site',403,'Open this action in the workspace.');
@@ -304,6 +331,12 @@ export default async function handler(req,res){
       const user=await session(req,auth);
       if(action==='session')return json(res,{user});
       check(user,401,'Sign in to your workspace account.');
+      if(workspace && action==='file-list'){
+        const after=url.searchParams.get('after') || '';
+        check(!after || idPattern.test(after),400,'Invalid file cursor.');
+        const items=await auth.library(user,after);
+        return json(res,{items:items.slice(0,100),next:items.length>100?items[99].id:null});
+      }
       if(workspace && action==='file-head'){
         const fileId=url.searchParams.get('id');
         check(idPattern.test(fileId || ''),404,'Shared file unavailable.');

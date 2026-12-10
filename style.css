@@ -1076,3 +1076,8 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 @container(min-width:1200px){
   .activity-page-panel{padding:20px}
 }
+
+.shared-library-list{display:grid;gap:4px}
+.shared-library-list .home-item{grid-template-columns:18px minmax(0,1fr) auto;padding:8px}
+.shared-library-list .home-item:hover{background:var(--chrome-hover)}
+.shared-library-list .home-item>span:last-child{color:var(--muted)}

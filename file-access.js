@@ -11,6 +11,43 @@ async function roleRequest(action,id,data){
   const url='/beta/shared-files?'+new URLSearchParams({action,...(id?{id}:{})});
   return (await betaRequest(url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})).json();
 }
+function renderSharedLibrary(target){
+  const section=element('section','','activity-page-panel');
+  const status=element('p','','home-empty');
+  status.setAttribute('role','status');
+  const list=element('div','','shared-library-list');
+  const more=button('Show more',()=>load());
+  more.hidden=true;
+  section.append(status,list,more);
+  target.append(section);
+  let after='';
+  async function load(){
+    more.disabled=true;
+    status.textContent='Loading shared files…';
+    try{
+      const account=await fileAccountRequest(null,'session');
+      if(!account.user){
+        status.textContent='Sign in to see your shared files.';
+        return;
+      }
+      const {items,next}=await fileAccountRequest(null,'file-list',{after});
+      if(!section.isConnected)return;
+      for(const item of items){
+        const name=element('span',item.name,'home-item-title');
+        const role=element('span',item.role[0].toUpperCase()+item.role.slice(1));
+        const row=button('',()=>showFileAccess(null,item.id,true),'home-item');
+        row.append(outlineIcon(types[item.type]?.[0] || 'doc'),name,role);
+        list.append(row);
+      }
+      status.textContent=list.childElementCount?'':'No shared files yet.';
+      status.hidden=!status.textContent;
+      after=next;
+      more.hidden=!after;
+    }catch(error){status.hidden=false;status.textContent=error.message;}
+    finally{more.disabled=false;}
+  }
+  void load();
+}
 function workingLink(file,user){
   if(!file)return null;
   return JSON.parse(workspaceStorage.getItem('synchronous.file-link.'+(window.betaAccount?.id || user)+'.'+file.id) || 'null');

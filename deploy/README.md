@@ -37,6 +37,10 @@ New restricted file links use the dedicated **Synchronous Office Workspace** Sup
 
 **Export Synchronous file** creates a portable `.sync` containing the current revision. **New → Import Files** imports an independent editable copy and accepts older `.syncfile` downloads. For collaboration, open **Share**, grant the recipient's file account **Editor** access, and copy the restricted link.
 
+The **Shared** library lists files by their cloud ID after sign-in, with Owner, Editor, and Viewer roles. Apply the Shared library migration before deploying the browser and API changes.
+
+Connected Scout models on the public workspace require server-side Vercel Production secrets `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY`. The default model IDs are `gpt-6.2-sol` and `claude-opus-5-5`, with optional overrides in `SYNCHRONOUS_MODELS`. The public endpoint uses the file-account session and limits requests per account and across the deployment.
+
 To exercise the live service, set `WORKSPACE_TEST_URL=https://synchronousoffice.vercel.app` and run `npm run test:public-messages` with Playwright Chromium installed (or set `CHROME_PATH` to a Chrome executable). This creates disposable accounts and private test conversations on that deployment.
 
 ### Vercel front door for the signed-in beta
