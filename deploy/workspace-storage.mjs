@@ -21,10 +21,10 @@ export function workspaceFileStore(env=process.env) {
     const body=await response.text();
     return body?JSON.parse(body):null;
   }
-  async function request(operation,path,value=null,expected=null,ttl=null){
+  async function request(operation,path,value=null,expected=null,ttl=null,limitMessage='Hourly limit reached. Try again later.'){
     const result=await rpc('synchronous_file_store',{operation,path,payload:value,expected,ttl});
     if(result?.conflict)throw Object.assign(Error('The file changed. Reload the latest version.'),{status:412});
-    if(result?.limited)throw Object.assign(Error('Hourly limit reached. Try again later.'),{status:429});
+    if(result?.limited)throw Object.assign(Error(limitMessage),{status:429});
     return result;
   }
   return {
@@ -34,6 +34,8 @@ export function workspaceFileStore(env=process.env) {
     write:(path,value,options={})=>request('write',path,value,options.ifMatch??null,options.ttlDays??null),
     insert:async(path,value)=>(await request('insert',path,value)).value,
     meter:(key,limit)=>request('meter','meter/'+key+'/'+Math.floor(Date.now()/3600000),limit,null,1),
+    meterDaily:(key,limit)=>request('meter','meter/daily-'+key+'/'+Math.floor(Date.now()/86400000),limit,null,2,
+      'Guest Scout’s daily allowance is used up. It resets at midnight UTC.'),
     remove:path=>request('delete',path)
   };
 }

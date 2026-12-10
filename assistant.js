@@ -474,7 +474,7 @@ function scoutPivotPlan(prompt, sources) {
 }
 
 function assistantArtifactType(prompt) {
-  const command=prompt.match(/^(?:(?:please|can you|could you|would you|help me)\s+)*(?:create|make|build|generate|draft|turn|convert|combine|merge|transform|prepare|write|put together)\b(?:\s+me\b)?(.+)/i);
+  const command=prompt.match(/^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:create|make|build|generate|draft|turn|convert|combine|merge|transform|prepare|write|put together)\b(?:\s+me\b)?(.+)/i);
   if (!command) return null;
   const request=command[1].split(/\b(?:into|as)\s+(?:an?\s+)?/i).at(-1).split(/\b(?:from|based on|using)\b/i)[0];
   if(/^\s*(?:an? |some |new )*(?:tasks?|projects?|folders?|events?|meetings?|emails?)\b/i.test(request))return null;
