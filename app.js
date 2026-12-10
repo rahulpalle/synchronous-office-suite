@@ -742,7 +742,7 @@ function renderActivityAnalytics(heatmap) {
       const {day,value}=week[index];
       const label=weekdayFormat.format(day)+': '+duration(value);
       bar.setAttribute('aria-label',label);
-      fill.style.height=value ? 'max(2px, '+Math.min(100,value/(12*3600000)*100)+'%)' : '0';
+      fill.style.height=Math.min(100,value/(12*3600000)*100)+'%';
       fill.classList.toggle('today',index===now.getDay());
     });
   };
