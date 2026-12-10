@@ -308,18 +308,9 @@
       </details>
       <span class="sr-only" id="assistant-context"></span>
       <details class="assistant-model-control" id="assistant-model-menu" name="scout-menu">
-        <summary id="assistant-model-trigger" title="Scout model and reasoning options"><span class="sr-only">Scout model and reasoning options, </span><span id="assistant-model-label">Scout</span></summary>
+        <summary id="assistant-model-trigger" title="Scout model options"><span class="sr-only">Scout model options, </span><span id="assistant-model-label">Scout</span></summary>
         <div class="assistant-model-menu scout-popup">
-          <div class="assistant-effort-heading">
-            <strong id="assistant-effort-brand">Scout</strong>
-            <output id="assistant-effort-label" for="assistant-effort">Medium</output>
-            <label class="assistant-effort-auto">
-              <span>Auto</span>
-              <input id="assistant-effort-auto" type="checkbox" role="switch" aria-label="Automatic reasoning effort" checked>
-            </label>
-          </div>
-          <input type="range" id="assistant-effort" min="0" max="3" value="1" step="1" aria-label="Reasoning effort" aria-valuetext="Medium">
-          <select id="assistant-model" aria-label="Model" size="2" hidden><option value=":auto">Auto</option></select>
+          <select id="assistant-model" aria-label="Model" size="2" hidden></select>
         </div>
       </details>
       <button id="assistant-mic" type="button" class="icon-button" aria-label="Start dictation" title="Start dictation"></button>

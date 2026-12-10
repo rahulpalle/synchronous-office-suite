@@ -783,7 +783,7 @@ const scoutErrorMessage=error=>internalScoutError(error)?'Something went wrong. 
 async function sendAssistantMessage(value) {
   const thread=assistantThreadId;
   try {
-    if(value.trim() && workspaceStaticPreview && $('assistant-model').value===':auto' && resolvedAssistantModel()==='local'){
+    if(value.trim() && workspaceStaticPreview && workspacePreference('assistantModel')===':auto' && resolvedAssistantModel()==='local'){
       await loadAssistantModels();
       if(assistantThreadId!==thread || $('assistant-panel').inert) return;
     }
@@ -1231,7 +1231,6 @@ function initializeAssistant() {
   $('assistant-close').append(outlineIcon('close'));
   $('assistant').append(outlineIcon('scout'));
   $('assistant-model-trigger').prepend(outlineIcon('scout'));
-  $('assistant-effort-brand').prepend(outlineIcon('scout'));
   $('assistant-add-icon').append(outlineIcon('plus'));
   $('assistant-projects').prepend(outlineIcon('project'));
   $('assistant-document-context').prepend(outlineIcon('documentSearch'));

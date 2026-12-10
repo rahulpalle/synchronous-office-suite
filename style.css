@@ -866,19 +866,9 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 #assistant-model-trigger::after{content:"";flex:none;width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}
 #assistant-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .assistant-model-menu{padding:12px}
-.assistant-model-menu select{display:block;background:#29292c;padding:5px 7px;margin-top:10px}
+.assistant-model-menu select{display:block;background:#29292c;padding:5px 7px}
+.assistant-model-menu select[size="1"]{appearance:none}
 .assistant-model-menu option{padding:3px 6px;border-radius:4px}
-.assistant-effort-heading{display:flex;align-items:center;gap:5px;margin-bottom:9px;font-size:13px;line-height:20px}
-#assistant-effort-brand{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--text)}
-#assistant-effort-brand .outline-icon{width:17px;height:17px;color:var(--nav-icon);stroke-width:1.9}
-#assistant-effort-label{color:var(--muted)}
-.assistant-effort-auto{display:inline-flex;align-items:center;gap:6px;margin-inline-start:auto;color:var(--muted);cursor:pointer}
-.assistant-effort-auto #assistant-effort-auto{appearance:none;flex:none;width:28px;height:16px;padding:0;margin:0;border:1px solid #69696e;border-radius:999px;background:radial-gradient(circle at 7px center,#a9a9ae 4px,transparent 4.5px) #38383c;cursor:pointer}
-.assistant-effort-auto #assistant-effort-auto:checked{border-color:#bcbcc0;background:radial-gradient(circle at 19px center,#1b1b1d 4px,transparent 4.5px) #c8c8cb}
-#assistant-effort{appearance:none;display:block;width:100%;height:22px;margin:0;padding:0;border:0;border-radius:20px;background:linear-gradient(to right,#dedee0 0 var(--effort-fill,33%),#37373a var(--effort-fill,33%) 100%);cursor:pointer}
-#assistant-effort:disabled{opacity:.35;cursor:default}
-#assistant-effort::-webkit-slider-thumb{appearance:none;width:22px;height:22px;border-radius:50%;background:#fafafa;box-shadow:0 1px 4px #0005}
-#assistant-effort::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:#fafafa;box-shadow:0 1px 4px #0005}
 .assistant-file-link{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-top:8px;padding:7px 10px;border:0;background:var(--chrome-selected);color:#e4e4e6;font-size:12px;text-align:start}
 .assistant-file-link .outline-icon{width:15px;height:15px}
 

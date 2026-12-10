@@ -2,8 +2,8 @@ const workspacePreferences={
   compact:['compact','false'], sidebarCollapsed:['settings-sidebar','false'], sidebarMotion:['settings-motion','system'],
   defaultFileView:['settings-view','auto'], assistantModel:['settings-model',':auto'],
   assistantContext:['settings-context','true'], assistantActions:['settings-actions','true'],
-  assistantMemory:['settings-memory-enabled','false'], assistantEffort:['assistant-effort','1'],
-  assistantEffortAuto:['assistant-effort-auto','true']
+  assistantMemory:['settings-memory-enabled','false'], assistantEffort:[null,'1'],
+  assistantEffortAuto:[null,'true']
 };
 const workspacePreference=name=>workspaceStorage.getItem('synchronous.'+name) ?? workspacePreferences[name][1];
 const assistantActionsEnabled=()=>workspacePreference('assistantActions')!=='false';
@@ -19,59 +19,47 @@ const assistantEffortLevels = [['low','Light'],['medium','Medium'],['high','High
 function currentAssistantEffort() {
   const model = resolvedAssistantModel().replace(/^personal:/,'');
   const allowed = Object.hasOwn(reasoningLevelsByModel,model) ? reasoningLevelsByModel[model] : [];
-  const preferred = assistantEffortLevels[Number($('assistant-effort').value)]?.[0];
+  const preferred = assistantEffortLevels[Number(workspacePreference('assistantEffort'))]?.[0];
   return allowed.includes(preferred) ? preferred : allowed.at(-1);
 }
 
-function renderAssistantEffort() {
-  const slider = $('assistant-effort');
-  const auto = workspacePreference('assistantEffortAuto')==='true';
-  const [,label] = assistantEffortLevels[Number(slider.value)];
-  slider.disabled=auto;
-  $('settings-effort').value=auto ? 'auto' : slider.value;
-  const effective = currentAssistantEffort();
-  const actual = assistantEffortLevels.find(([id])=>id===effective)?.[1];
-  slider.setAttribute('aria-valuetext',label);
-  slider.style.setProperty('--effort-fill',(Number(slider.value)/3*100)+'%');
-  $('assistant-effort-label').value=label;
-  $('assistant-effort-label').hidden=auto;
+function renderAssistantModelControls() {
+  const effort=workspacePreference('assistantEffort');
+  $('settings-effort').value=workspacePreference('assistantEffortAuto')==='true' ? 'auto' : /^[0-3]$/.test(effort) ? effort : '1';
   const model=resolvedAssistantModel();
   const modelOption=[...$('assistant-model').options].find(option=>option.value===model);
-  const modelLabel=model==='claude-opus-5-5' ? 'Claude Opus 5.5' : modelOption?.text || 'Scout';
+  const modelLabel=modelOption?.text || 'Scout';
   $('assistant-model-label').textContent=modelLabel;
-  $('assistant-model-trigger').title=modelLabel+' · Model and reasoning options';
-  slider.title = !auto && effective && actual!==label ? 'This model uses '+actual+' for this setting.' : '';
+  $('assistant-model-trigger').title=modelLabel+' · Model options';
 }
 
 function resolvedAssistantModel() {
-  const select = $('assistant-model');
-  if ($('settings-model').value==='local') return 'local';
-  if (select.value !== ':auto') return select.value;
-  const connected = [...select.options].filter(option => option.value!==':auto');
-  return (connected.find(option => option.value.startsWith('personal:')) || connected[0])?.value || 'local';
+  const preferred=$('settings-model').value;
+  if (preferred && preferred!==':auto') return preferred;
+  const connected=[...$('assistant-model').options];
+  return (connected.find(option=>option.value.startsWith('personal:')) || connected[0])?.value || 'local';
 }
 
 function applyWorkspacePreference(name) {
   const value=workspacePreference(name);
   const control=$(workspacePreferences[name][0]);
-  if(control.type==='checkbox')control.checked=value==='true';
+  if(control?.type==='checkbox')control.checked=value==='true';
   else if(name==='assistantModel'){
-    const picker = $('assistant-model');
-    for(const select of [control,picker])select.value=[...select.options].some(o=>o.value===value)?value:':auto';
-    picker.hidden=picker.options.length<2;
-    picker.size=Math.max(2,Math.min(4,picker.options.length));
-    const model = resolvedAssistantModel();
-    picker.title = picker.value === ':auto' ? 'Auto uses ' + (model === 'local' ? 'Built-in' : model.replace(/^personal:/,'')) : picker.selectedOptions[0].text;
-  }else control.value=name==='assistantEffort' && !/^[0-3]$/.test(value) ? '1' : value;
+    const picker=$('assistant-model');
+    control.value=[...control.options].some(option=>option.value===value)?value:':auto';
+    picker.value=resolvedAssistantModel();
+    picker.hidden=picker.options.length===0;
+    picker.size=picker.options.length===1 ? 1 : Math.max(2,Math.min(4,picker.options.length));
+  }else if(control)control.value=value;
   switch(name){
     case 'compact':document.body.classList.toggle('compact',control.checked);break;
     case 'sidebarCollapsed':if(!narrowSidebar.matches && !activeEditor)restoreSidebar();break;
     case 'sidebarMotion':document.body.classList.toggle('without-sidebar-motion',value==='off');break;
     case 'defaultFileView':if(!activeEditor)render();break;
     case 'assistantContext':control.checked=assistantReadingMode()!=='off';refreshAssistantContext();break;
-    case 'assistantModel':renderAssistantEffort();refreshAssistantContext();break;
+    case 'assistantModel':renderAssistantModelControls();refreshAssistantContext();break;
     case 'assistantEffort':
-    case 'assistantEffortAuto':renderAssistantEffort();break;
+    case 'assistantEffortAuto':renderAssistantModelControls();break;
     case 'assistantActions':refreshAssistantContext();break;
   }
 }
@@ -106,9 +94,9 @@ async function refreshAssistantModels() {
     assistantGuestMode=guest===true;
     reasoningLevelsByModel=reasoningLevels || {};
     for(const select of [$('assistant-model'),$('settings-model')]){
-      select.replaceChildren(new Option('Auto',':auto'));
-      if(select.id==='settings-model')select.add(new Option('Built-in','local'));
-      for(const name of models || [])select.add(new Option(name==='claude-opus-5-5'?'Claude Opus':name,name));
+      select.replaceChildren();
+      if(select.id==='settings-model')select.replaceChildren(new Option('Auto',':auto'),new Option('Built-in','local'));
+      for(const name of models || [])select.add(new Option(name==='claude-opus-5-5'?'Claude Opus 5.5':name,name));
     }
     setPersonalModelOption(personalModel);
     applyWorkspacePreference('assistantModel');
@@ -482,11 +470,11 @@ function initializeWorkspaceSettings(){
     };
   }
   for(const [name,[id]] of Object.entries(workspacePreferences)){
+    if(!id) continue;
     const input=$(id);
     input.onchange=()=>setWorkspacePreference(name,input.type==='checkbox'?String(input.checked):input.value);
     if(name!=='defaultFileView')applyWorkspacePreference(name);
   }
-  $('assistant-effort').oninput=renderAssistantEffort;
   $('settings-effort').onchange=event=>{
     const value=event.target.value;
     if(value!=='auto')setWorkspacePreference('assistantEffort',value);
