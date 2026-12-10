@@ -152,7 +152,18 @@ export function createScoutHandler({apiKey,anthropicKey,models=[],assistantGrant
           method:'POST',headers:{Authorization:'Bearer '+(usePersonal?linked.key:apiKey),'Content-Type':'application/json'},
           body:JSON.stringify(parameters),signal
         });
-        if (!result.ok) return reply(502, { error: 'The provider rejected the request. Check the model and API credentials.' });
+        if (!result.ok) {
+          if (claude) {
+            const failure = await result.json().catch(() => null);
+            const message = failure?.error?.message || '';
+            const detail = result.status === 401 ? 'Check the Claude API key.' :
+              /credit balance|billing|payment/i.test(message) ? 'Check API credits and billing in the Claude Console.' :
+              result.status === 403 || result.status === 404 ? 'Check this Claude workspace’s access to the selected model.' :
+              'Check the selected model and Claude Console.';
+            return reply(502, {error: 'Claude rejected the request (HTTP '+result.status+'). '+detail});
+          }
+          return reply(502, {error: 'The provider rejected the request. Check the model and API credentials.'});
+        }
         const raw=await result.json();
         const data=claude ? claudeScoutResponse(raw) : raw;
         const tokens = value=>Number.isSafeInteger(value) && value>=0 ? value : 0;
