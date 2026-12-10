@@ -242,7 +242,8 @@ export function createScoutHandler({apiKey,anthropicKey,models=[],assistantGrant
         }
         const text = (data.output ?? []).flatMap(item => item.content ?? [])
           .filter(item => item.type === 'output_text' && typeof item.text === 'string').map(item => item.text).join('\n').trim();
-        return text ? reply(200, { text }) : reply(502, { error: 'The model returned no text.' });
+        return text ? reply(200, { text }) : reply(502, { error: raw.stop_reason==='max_tokens' ?
+          'Claude ran out of room to finish. Try a smaller request.' : 'Scout didn’t get a complete reply. You can resend your request.' });
       } catch (error) {
         return reply(error.name === 'TimeoutError' ? 504 : 502, { error: 'The model request could not be completed.' });
       } finally {

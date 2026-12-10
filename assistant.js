@@ -358,11 +358,11 @@ function syncAssistantConversation() {
 
 function renderAssistantProgress(history,request) {
   let line=history.querySelector('.assistant-progress');
-  if(!request){
+  const text=request?.progress;
+  if(!text){
     line?.remove();
     return;
   }
-  const text=request.progress || 'Thinking';
   if(line?.textContent===text)return;
   const follow=history.scrollHeight-history.scrollTop-history.clientHeight<40;
   if(!line){
@@ -785,7 +785,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       while(item.text && JSON.stringify({...context,attachments:[...context.attachments,item]}).length>65000)item.text=item.text.slice(0,Math.floor(item.text.length*.8));
       if(item.text)context.attachments.push(item);
     }
-    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),manualEffort ? 95000 : 45000);
+    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),!assistantGuestMode && reasoningEffort ? 95000 : 45000);
     try {
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
@@ -804,7 +804,6 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
     const plugin=sources.find(source=>source.plugin);
     if(plugin)setAssistantProgress(request,'Using plugin reference · '+plugin.name);
     else if(sources.length)setAssistantProgress(request,sources.length===1?'Working with '+sources[0].name:'Working with '+sources.length+' files');
-    else setAssistantProgress(request,'Thinking');
     result=await query(canRead);
     if(!result.readFiles)break;
     if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
@@ -847,7 +846,14 @@ async function sendAssistantMessage(value) {
 }
 
 async function runAssistantMessage(value) {
-  const prompt = value.trim();
+  const submittedPrompt = value.trim();
+  const conversation=assistantConversation();
+  const resumePattern=/^(?:please\s+)?(?:finish|complete|retry|redo)\s+(?:(?:the|my|this)\s+)?(?:task|request|prompt)(?:\s+(?:above|again))?[.!?]*$/i;
+  const resume=resumePattern.test(submittedPrompt);
+  const priorMessages=conversation?.content || [];
+  const unfinished=resume ? priorMessages.slice(priorMessages.findLastIndex(m=>m.role==='assistant')+1)
+    .findLast(m=>m.role==='user' && !resumePattern.test(m.text)) : null;
+  const prompt=unfinished?.text || submittedPrompt;
   if (!prompt) return;
   const pending=assistantRequests.get(assistantThreadId);
   if(pending){
@@ -868,7 +874,6 @@ async function runAssistantMessage(value) {
     return;
   }
   const selectedScope=assistantProjects.get(assistantThreadId) || 'current';
-  const conversation=assistantConversation();
   if(!useSelection && !attached.length && scope && scope.mode!=='page' && /\b(it|them|that|those|attached|previous|same)\b/i.test(prompt)){
     const receipt=conversation?.content.at(-1);
     if(!scope?.item && receipt?.role==='assistant' && !/\b(attached|previous|same)\b/i.test(prompt)){
@@ -909,7 +914,7 @@ async function runAssistantMessage(value) {
   assistantThreadId = id;
   const request=new AbortController();
   assistantRequests.set(id,request);
-  if (!writeAssistantMessage(thread,'user',prompt,{scopeId:selectedScope,contextLabel:scope?.label || '',attachmentNames:attachments.map(([name])=>name),
+  if (!writeAssistantMessage(thread,'user',submittedPrompt,{scopeId:selectedScope,contextLabel:scope?.label || '',attachmentNames:attachments.map(([name])=>name),
     sources:attached.map(s=>s.file?{name:s.name,fileId:s.file.id}:s.image || s.matrix && JSON.stringify(s.matrix).length>24000?{name:s.name,reattach:true}:{name:s.name,text:s.text,matrix:s.matrix})})) {
     assistantRequests.delete(id);
     syncAssistantConversation();
@@ -918,6 +923,7 @@ async function runAssistantMessage(value) {
   assistantNewTabs.delete(id);
   assistantDraftParents.delete(id);
   const history = assistantConversation(id).content.slice(-12).map(m=>({role:m.role === 'assistant'?'assistant':'user',content:messageText(m).slice(0,12000)}));
+  if(unfinished)history.at(-1).content=prompt;
   $('assistant-prompt').value = '';
   assistantAttachments.clear();
   refreshAssistantContext();
@@ -1133,7 +1139,15 @@ async function runAssistantMessage(value) {
       return;
     }
     if(request.signal.aborted){
-      if(assistantThreadId===id)$('assistant-status').textContent=request.signal.reason?.name==='TimeoutError'?'The model request timed out.':'Stopped.';
+      if(assistantThreadId===id){
+        const timedOut=request.signal.reason?.name==='TimeoutError';
+        $('assistant-status').textContent=timedOut?'Scout timed out before replying.':'Stopped.';
+        if(timedOut){
+          $('assistant-prompt').value ||= prompt;
+          for(const source of attached)assistantAttachments.set(source.key,source);
+          refreshAssistantContext();
+        }
+      }
       return;
     }
     if (assistantThreadId === id) {
