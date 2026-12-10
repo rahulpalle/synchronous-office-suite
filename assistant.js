@@ -580,6 +580,37 @@ function assistantSampleFinancialReport() {
   return report;
 }
 
+function scoutReportWorkbook(report) {
+  const worksheets=[],names=new Set(),measures=new Set(chartMeasures(report));
+  function addSheet(name,columns,sourceRows) {
+    const base=name.replace(/[\[\]:*?\/\\]/g,' ').trim().slice(0,31) || 'Sheet';
+    let tab=base,suffix=2;
+    while(names.has(tab.toLowerCase())){
+      const ending=' '+suffix++;
+      tab=base.slice(0,31-ending.length)+ending;
+    }
+    names.add(tab.toLowerCase());
+    const indices=columns.map(name=>report.columns.indexOf(name));
+    const rows=[columns,...sourceRows.map(row=>indices.map((index,i)=>{
+      const value=row[index] ?? '';
+      const number=measures.has(columns[i]) ? chartNumber(value) : null;
+      return number===null ? String(value) : String(number);
+    }))];
+    const literalCells={};
+    rows.forEach((row,r)=>row.forEach((value,c)=>{
+      if(r===0 || !measures.has(columns[c]) || value.startsWith('='))literalCells[columnName(c)+(r+1)]=value;
+    }));
+    worksheets.push({name:tab,rows,literalCells});
+  }
+  addSheet('Source data',report.columns,report.rows);
+  for(const page of report.pages){
+    const fields=new Set(page.visuals.flatMap(visual=>[visual.x,visual.y,visual.series,visual.secondary]));
+    const columns=report.columns.filter(name=>fields.has(name));
+    addSheet(page.name,columns.length ? columns : report.columns,chartFilteredRows(report,page));
+  }
+  return {worksheets};
+}
+
 // Build a reconciled project from a named or attached table. Its generated files share one save.
 async function scoutDataProject(prompt,source,parent,thread,request){
   if(!assistantActionsEnabled())throw Error('Enable workspace actions to build the project.');
@@ -931,6 +962,31 @@ async function runAssistantMessage(value) {
   let committed=false;
   try {
     const actionsEnabled=assistantActionsEnabled();
+    const sheetFollowup=/^(?:(?:please|(?:can|could|would) (?:you|u))\s+)*(?:build|create|make|put|convert|export|move|do|rebuild)\s+(?:it|that|this|(?:the |that |this )?(?:dashboard|report))\s+(?:in|on|as|to|into)\s+(?:(?:a|an|the|google|synchronous|new)\s+)*(?:sheets?|spreadsheet|workbook|excel)(?:\s+(?:instead|please))?[.!?]*$/i.test(prompt);
+    if(sheetFollowup && !useSelection && !attached.length){
+      const receipt=priorMessages.findLast(message=>message.role==='assistant' && message.links?.some(link=>!link.record));
+      const reports=(receipt?.links || []).filter(link=>!link.record).map(link=>
+        files.find(file=>file.id===link.id && file.type==='Chart' && !file.trash)).filter(Boolean);
+      if(reports.length===1){
+        if(!actionsEnabled)throw Error('Enable workspace actions in Settings to create a spreadsheet.');
+        const source=reports[0],report=source.content;
+        if(!report?.columns?.length || !report?.rows?.length)throw Error('This dashboard has no saved data to put in Sheets.');
+        setAssistantProgress(request,'Building the spreadsheet');
+        request.signal.throwIfAborted();
+        request.committing=true;
+        request.artifactId=crypto.randomUUID();
+        syncAssistantConversation();
+        const content=scoutReportWorkbook(report);
+        const file={...create('Sheet',source.name+' Workbook',content),id:request.artifactId,parent};
+        if(!save([...files,file]))throw Error('Could not save the spreadsheet.');
+        committed=true;
+        if(!writeAssistantMessage(assistantConversation(id),'assistant',
+          'Created '+file.name+' with the source data and a worksheet for each dashboard page.',
+          {links:[{id:file.id,name:file.name}]}))throw Error('The spreadsheet was saved. Open it from Sheets.');
+        if(window.betaAccount)await betaFlush();
+        return;
+      }
+    }
     if(!useSelection && /\b(?:build|create|make|refresh|update|rebuild)\s+(?:(?!from\b|into\b|in\b|for\b|with\b)[\w-]+\s+){0,5}project\b/i.test(prompt)){
       const sources=(await assistantSources(prompt,scope,attached)).filter(s=>s.matrix || s.file?.type==='Sheet');
       if(sources.length>1)throw Error('Choose one source worksheet or CSV for the project.');
