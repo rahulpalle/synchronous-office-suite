@@ -352,10 +352,29 @@ function syncAssistantConversation() {
   }
   const busy=assistantRequests.has(assistantThreadId);
   renderAssistantProgress(history,assistantRequests.get(assistantThreadId));
+  const retry=history.querySelector('.assistant-retry');
+  if(!busy && unfinishedScoutMessage(messages)){
+    if(!retry){
+      history.append(button('Retry request',()=>sendAssistantMessage('Retry task'),'assistant-retry'));
+      history.scrollTop=history.scrollHeight;
+    }
+  }else retry?.remove();
   $('assistant-send').disabled=busy;
   $('assistant-send').hidden=busy;
   $('assistant-stop').hidden=!busy;
   $('assistant-stop').disabled=busy && assistantRequests.get(assistantThreadId).committing===true;
+}
+
+function isScoutResumePrompt(text) {
+  const words=String(text ?? '').toLowerCase().trim().replace(/[.!?]+$/,'').replace(/\s+/g,' ');
+  return /^(?:please )?(?:try again|continue|continue where you left off|retry|redo)$/.test(words) ||
+    /^(?:please )?(?:finish|finsh|finh{1,3}|complete|retry|redo|continue|resume) (?:(?:the|my|this|that|previous|above|last) )*(?:task|request|prompt)(?: (?:above|again|from above))?$/.test(words) ||
+    /^(?:please )?(?:finish|complete|continue) (?:it|that|what i asked(?: above)?)$/.test(words);
+}
+
+function unfinishedScoutMessage(messages) {
+  return messages.slice(messages.findLastIndex(message=>message.role==='assistant')+1)
+    .findLast(message=>message.role==='user' && !isScoutResumePrompt(message.text));
 }
 
 function renderAssistantProgress(history,request) {
@@ -881,11 +900,8 @@ async function sendAssistantMessage(value) {
 async function runAssistantMessage(value) {
   const submittedPrompt = value.trim();
   const conversation=assistantConversation();
-  const resumePattern=/^(?:please\s+)?(?:finish|complete|retry|redo)\s+(?:(?:the|my|this)\s+)?(?:task|request|prompt)(?:\s+(?:above|again))?[.!?]*$/i;
-  const resume=resumePattern.test(submittedPrompt);
   const priorMessages=conversation?.content || [];
-  const unfinished=resume ? priorMessages.slice(priorMessages.findLastIndex(m=>m.role==='assistant')+1)
-    .findLast(m=>m.role==='user' && !resumePattern.test(m.text)) : null;
+  const unfinished=isScoutResumePrompt(submittedPrompt) ? unfinishedScoutMessage(priorMessages) : null;
   const prompt=unfinished?.text || submittedPrompt;
   if (!prompt) return;
   const pending=assistantRequests.get(assistantThreadId);
@@ -902,6 +918,16 @@ async function runAssistantMessage(value) {
   const useSelection=readingMode==='selection';
   let scope = assistantScope();
   const attached = [...assistantAttachments.values()].map(source=>({...source}));
+  if(unfinished?.sources?.length && !attached.length){
+    for(const source of unfinished.sources){
+      const file=source.fileId && files.find(file=>file.id===source.fileId && !file.trash);
+      if(source.reattach || (source.fileId && !file)){
+        $('assistant-status').textContent='Reattach '+source.name+' before retrying.';
+        return;
+      }
+      attached.push({...source,key:file?.id || 'upload:'+source.name,file,text:file ? assistantFileText(file) : source.text});
+    }
+  }
   if(useSelection && attached.length){
     $('assistant-status').textContent='Remove the attachments to work on the Office selection.';
     return;

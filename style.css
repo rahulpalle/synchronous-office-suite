@@ -403,6 +403,8 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .assistant-thread{flex:1;min-width:0;min-height:0;overflow:auto;padding:10px 12px}
 .assistant-progress{display:flex;align-items:center;gap:12px;min-height:24px;margin:6px 0 12px;padding:0 8px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .assistant-progress::before{content:"";flex:none;width:3px;height:3px;margin-inline:5px;border-radius:50%;background:currentColor;box-shadow:-5px 0 currentColor,5px 0 currentColor}
+.assistant-retry{margin:0 0 12px 8px;padding:4px 8px;border:0;background:var(--chrome-selected);color:var(--muted);font-size:12px}
+.assistant-retry:hover,.assistant-retry:focus-visible{color:var(--text)}
 @media(prefers-reduced-motion:no-preference){
   .assistant-progress::before{animation:scout-reply-pulse 1.2s ease-in-out infinite alternate}
   @keyframes scout-reply-pulse{from{opacity:.45}to{opacity:1}}
