@@ -653,7 +653,7 @@ function renderActivityAnalytics(heatmap) {
   const plot=element('div','','activity-time-plot');
   const axis=element('div','','activity-time-axis');
   axis.setAttribute('aria-hidden','true');
-  for(const [text,position] of [['12h',0],['6h',50],['0',100]]){
+  for(const [text,position] of [['12h',0],['6h',50],['0h',100]]){
     const label=element('span',text);
     label.style.top=position+'%';
     axis.append(label);

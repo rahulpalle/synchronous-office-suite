@@ -1038,7 +1038,7 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .activity-time-average small{font-size:13px}
 .activity-time-plot{display:grid;grid-template-columns:3ch minmax(0,1fr);column-gap:7px;row-gap:6px;margin-top:16px}
 .activity-time-axis{position:relative;grid-column:1;grid-row:1;color:var(--muted);font-size:var(--activity-axis-size);line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
-.activity-time-axis span{position:absolute;right:0;transform:translateY(-50%)}
+.activity-time-axis span{position:absolute;inset-inline-start:0;transform:translateY(-50%)}
 .activity-time-chart,.activity-time-ticks{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .activity-time-chart{grid-column:2;grid-row:1;height:108px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 25%)}
 .activity-time-bar{display:flex;align-items:flex-end;justify-content:center;min-width:0}
