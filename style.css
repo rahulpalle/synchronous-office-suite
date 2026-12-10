@@ -865,7 +865,6 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 #assistant-model-trigger::-webkit-details-marker{display:none}
 #assistant-model-trigger .outline-icon{width:16px;height:16px;stroke-width:1.9}
 #assistant-model-trigger:hover,.assistant-model-control[open] #assistant-model-trigger{background:#303034}
-#assistant-model-trigger::after{content:"";flex:none;width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}
 #assistant-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .assistant-file-link{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-top:8px;padding:7px 10px;border:0;background:var(--chrome-selected);color:#e4e4e6;font-size:12px;text-align:start}
 .assistant-file-link .outline-icon{width:15px;height:15px}

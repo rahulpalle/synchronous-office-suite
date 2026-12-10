@@ -29,7 +29,7 @@ function renderAssistantModelControls() {
   const model=resolvedAssistantModel();
   const modelOption=[...$('settings-model').options].find(option=>option.value===model);
   const modelLabel=model==='local' ? 'Scout' : modelOption?.text || 'Scout';
-  $('assistant-model-label').textContent=modelLabel;
+  $('assistant-model-label').textContent=$('settings-model').value===':auto' ? 'Auto' : modelLabel;
   $('assistant-model-trigger').title=modelLabel+' · Model options';
 }
 
