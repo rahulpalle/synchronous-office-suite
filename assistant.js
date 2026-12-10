@@ -738,7 +738,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
     const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),manualEffort ? 95000 : 45000);
     try {
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:''} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
+        body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
           images:sources.filter(source=>source.image).map(source=>source.image)}),
         signal:request.signal});
       const result=await response.json();
@@ -975,7 +975,11 @@ async function runAssistantMessage(value) {
       return;
     }
     let localActions;
-    try{localActions=assistantLocalActions(prompt);}catch(error){if(model==='local')throw error;}
+    try{
+      if(!(assistantGuestMode && model!=='local' && artifactType==='Doc' && !/^\s*(?:(?:please|can you|could you)\s+)*(?:create|make|add)\s+(?:(?:me|a|an|new)\s+)*(?:blank|empty)\b/i.test(prompt))){
+        localActions=assistantLocalActions(prompt);
+      }
+    }catch(error){if(model==='local')throw error;}
     if(localActions)artifactType=null;
     if(!actionsEnabled && (localActions || artifactType))throw Error('Enable workspace actions in Settings to make this change.');
     let chartSource;
