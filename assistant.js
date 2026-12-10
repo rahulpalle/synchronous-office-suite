@@ -103,7 +103,6 @@ function refreshAssistantContext() {
   const project = projects.find(file=>file.id===assistantProjects.get(assistantThreadId));
   const selected = project?.id || 'current';
   assistantProjects.set(assistantThreadId,selected);
-  renderAssistantContextTabs(project);
   for (const option of list.querySelectorAll('button')) {
     if (option.value !== ':new') option.setAttribute('aria-pressed',String(option.value===selected));
   }
@@ -123,6 +122,7 @@ function refreshAssistantContext() {
   $('assistant-context').textContent = detail;
   $('assistant-context-detail').textContent = detail;
   $('assistant-document-context').title = 'Reading scope · '+detail;
+  renderAssistantContextTabs(project,mode,detail);
 }
 
 function assistantConversation(id = assistantThreadId) {
@@ -393,6 +393,9 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
   if (/^(?:hi|hey|hello)(?:[ ,]+scout)?$/.test(message)) {
     return previous ? 'Hey again! What would you like to work on?' : 'Hi! What can I help you with?';
   }
+  if (/^(?:scout[ ,]+)?(?:(?:are you|r u) (?:working|workng|there)|do you work)(?:[ ,]+scout)?$/.test(message)) {
+    return 'I’m here. I can help with files and workspace actions. What would you like to do?';
+  }
   if (/^(?:thanks|thank you)(?: so much| scout)?$/.test(message)) return 'You’re welcome!';
   if (/^(?:help|what can you (?:do|help (?:me )?with))$/.test(message)) {
     return 'I can summarize a file you open or attach, create projects and tasks, and draft emails. For example, try “Create a project called Launch with tasks Review budget and Schedule kickoff.”';
@@ -407,7 +410,11 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
       'I found '+count+' in '+scope.label+'.';
   }
   if (!/^(?:(?:please|can you|could you|would you)\s+)*(?:summari[sz]e\b|(?:give me )?(?:an? )?(?:summary|overview)\b)/i.test(prompt)) {
-    return 'I’m using built-in commands in this chat. For open-ended questions and follow-ups, choose a connected model or set one up in Settings → Assistant.';
+    const connection = $('settings-model-state').textContent;
+    if (workspaceStaticPreview && connection === 'Sign in to use connected Scout models.') {
+      return 'Sign in to use a connected model for this question. I can still help with workspace commands.';
+    }
+    return 'I can help with workspace commands. To answer this question, select a connected model in Scout or check Settings → Assistant.';
   }
   const sections = [];
   if (scope?.item?.type === 'Sheet' && (!scope.item.officeExtension || scope.item.officeSheetPreview)) {
@@ -772,7 +779,13 @@ const scoutErrorMessage=error=>internalScoutError(error)?'Something went wrong. 
 
 async function sendAssistantMessage(value) {
   const thread=assistantThreadId;
-  try {await runAssistantMessage(value);}
+  try {
+    if(value.trim() && workspaceStaticPreview && $('assistant-model').value===':auto' && resolvedAssistantModel()==='local'){
+      await loadAssistantModels();
+      if(assistantThreadId!==thread || $('assistant-panel').inert) return;
+    }
+    await runAssistantMessage(value);
+  }
   catch(error){
     if(assistantThreadId===thread)$('assistant-status').textContent=scoutErrorMessage(error);
   }
@@ -1063,25 +1076,30 @@ async function runAssistantMessage(value) {
   }
 }
 
-function renderAssistantContextTabs(project) {
+function renderAssistantContextTabs(project,mode,detail) {
   const strip=$('assistant-attachments');
   const tabs=[...assistantAttachments.values()].map(({key,name})=>({key,name,icon:'doc'}));
+  if(mode!=='off'){
+    const name={selection:'Office selection',page:'This page only',folder:'Entire folder',workspace:'Entire workspace'}[mode];
+    tabs.unshift({key:mode,name,icon:'documentSearch',detail});
+  }
   if(project)tabs.unshift({key:project.id,name:project.name,icon:'project'});
   const signature=JSON.stringify(tabs);
   if(strip.dataset.signature===signature)return;
   strip.dataset.signature=signature;
   strip.hidden=!tabs.length;
-  strip.replaceChildren(...tabs.map(({key,name,icon})=>{
+  strip.replaceChildren(...tabs.map(({key,name,icon,detail})=>{
     const tab=element('div','','assistant-context-tab');
     const label=element('span',name);
-    label.title=name;
+    label.title=detail || name;
     const remove=button('',()=>{
       if(icon==='project')assistantProjects.set(assistantThreadId,'current');
+      else if(icon==='documentSearch')setWorkspacePreference('assistantContext','off');
       else assistantAttachments.delete(key);
       refreshAssistantContext();
       $('assistant-prompt').focus({preventScroll:true});
     },'assistant-context-remove');
-    const description=(icon==='project'?'Clear project ':'Remove attachment ')+name;
+    const description=icon==='documentSearch'?'Clear reading scope':(icon==='project'?'Clear project ':'Remove attachment ')+name;
     remove.setAttribute('aria-label',description);
     remove.title=description;
     remove.append(outlineIcon('close'));
@@ -1108,6 +1126,7 @@ function toggleAssistant(open) {
   if (open) {
     syncAssistantConversation();
     refreshAssistantContext();
+    if(workspaceStaticPreview) void loadAssistantModels();
     if(assistantReadingMode()!=='selection' && assistantScope(undefined,undefined,false)?.item)
       activeEditor?.requestContext?.()?.catch(e=>{$('assistant-status').textContent=scoutErrorMessage(e);});
     $('assistant-prompt').focus({preventScroll:true});

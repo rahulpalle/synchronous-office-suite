@@ -80,7 +80,12 @@ function setPersonalModelOption(model){
   }
   $('settings-model-disconnect').hidden=!model;
 }
-async function loadAssistantModels() {
+let pendingAssistantModels;
+function loadAssistantModels() {
+  pendingAssistantModels ||= refreshAssistantModels().finally(()=>{pendingAssistantModels=undefined;});
+  return pendingAssistantModels;
+}
+async function refreshAssistantModels() {
   const request=++modelRequest;
   const status=$('settings-model-state'),refresh=$('settings-model-refresh');
   if(!workspaceHasServer && !workspaceStaticPreview){status.textContent='Built-in actions are available.';refresh.hidden=true;$('settings-personal-model').hidden=true;return;}
