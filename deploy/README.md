@@ -35,7 +35,7 @@ For a manual deployment, install the npm dependencies and Office runtime, then r
 
 New restricted file links use the dedicated **Synchronous Office Workspace** Supabase project. Apply the migration under `supabase/migrations`, set `SYNCHRONOUS_FILES_SUPABASE_URL` and the server-only `SYNCHRONOUS_FILES_SUPABASE_SECRET` in Vercel Production, then redeploy. File accounts use the sign-in form in **Share**. A new file link uses a version 7 UUID and a separate, HTTP-only session cookie. Older version 4 links continue to authenticate with their original store. The database function is executable only by the server role.
 
-**Export Synchronous file** creates a portable `.syncfile` containing the current revision. **New → Open Synchronous file** imports an independent editable copy. For collaboration, open **Share**, grant the recipient's file account **Editor** access, and copy the restricted link.
+**Export Synchronous file** creates a portable `.sync` containing the current revision. **New → Open Synchronous file** imports an independent editable copy and accepts older `.syncfile` downloads. For collaboration, open **Share**, grant the recipient's file account **Editor** access, and copy the restricted link.
 
 To exercise the live service, set `WORKSPACE_TEST_URL=https://synchronousoffice.vercel.app` and run `npm run test:public-messages` with Playwright Chromium installed (or set `CHROME_PATH` to a Chrome executable). This creates disposable accounts and private test conversations on that deployment.
 

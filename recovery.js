@@ -130,13 +130,13 @@ async function exportSynchronousFile(file,editorBytes) {
     }
     const archive=await encodeWorkspaceArchive({kind:'synchronous-file',version:1,id:crypto.randomUUID(),
       created:new Date().toISOString(),files:[record],records:[],apps:[],blobs:[]},currentBlobs);
-    downloadFile(record.name+'.syncfile',archive.type,archive);
+    downloadFile(record.name+'.sync',archive.type,archive);
   } catch(e){await workspaceAlert(e.message);}
 }
 async function openSynchronousFile(upload) {
   const {manifest,blocks}=await inspectArchive(upload);
   archiveCheck(manifest.kind==='synchronous-file' && manifest.version===1 && manifest.files.length===1 &&
-    roleFileTypes.has(manifest.files[0].type),'Choose an exported Synchronous file (.syncfile).');
+    roleFileTypes.has(manifest.files[0].type),'Choose an exported Synchronous file (.sync).');
   const source=nativeFileRecord(manifest.files[0]);
   const file={...source,id:crypto.randomUUID(),parent:folder || null,updated:Date.now(),starred:false};
   for(const key of ['officeBlob','meetingArchiveKey']){
@@ -150,7 +150,7 @@ async function openSynchronousFile(upload) {
   return file;
 }
 function chooseSynchronousFile(){
-  const input=element('input');input.type='file';input.accept='.syncfile';
+  const input=element('input');input.type='file';input.accept='.sync,.syncfile';
   input.onchange=()=>{if(input.files[0])openSynchronousFile(input.files[0]).catch(e=>workspaceAlert(e.message));};
   input.click();
 }

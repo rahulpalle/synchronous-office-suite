@@ -48,11 +48,14 @@ const {join}=require('node:path');
       await btn(source,'Actions for '+name).click();
       const downloading=source.waitForEvent('download');await btn(source.locator('#file-menu'),'Export Synchronous file').click();
       const download=await downloading,buffers=[];for await(const chunk of await download.createReadStream())buffers.push(chunk);
-      const bytes=Buffer.concat(buffers);assert.equal(download.suggestedFilename(),name+'.syncfile');
+      const bytes=Buffer.concat(buffers);assert.equal(download.suggestedFilename(),name+'.sync');
       if(process.env.SYNCHRONOUS_QA_OUTPUT){await mkdir(process.env.SYNCHRONOUS_QA_OUTPUT,{recursive:true});await download.saveAs(join(process.env.SYNCHRONOUS_QA_OUTPUT,download.suggestedFilename()));}
       await destination.goto(base);await destination.locator('#new').click();
       const chosen=destination.waitForEvent('filechooser');await btn(destination,'Open Synchronous file').click();
-      await (await chosen).setFiles({name:download.suggestedFilename(),mimeType:'application/octet-stream',buffer:bytes});
+      const chooser=await chosen;
+      assert.equal(await chooser.element().getAttribute('accept'),'.sync,.syncfile');
+      const filename=type==='Note' ? name+'.syncfile' : download.suggestedFilename();
+      await chooser.setFiles({name:filename,mimeType:'application/octet-stream',buffer:bytes});
       await destination.waitForFunction(name=>activeEditor?.readFile?.()?.name===name,name,{timeout:30000});
       const got=await destination.evaluate(async name=>{
         const file=files.find(f=>f.name===name);

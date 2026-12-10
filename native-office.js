@@ -472,7 +472,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   const formatPicker = element('select', '', 'office-formats');
   formatPicker.setAttribute('aria-label', 'Export format');
   const alternates = { Doc: ['docx', 'odt', 'doc', 'rtf'], Sheet: ['xlsx', 'ods', 'csv', 'xls'], Slide: ['pptx', 'odp', 'ppt', 'svg', 'png', 'jpg','png-zip','svg-zip'], Drawing: ['odg', 'svg', 'png', 'jpg','png-zip','svg-zip'] };
-  formatPicker.add(new Option('Synchronous file (.syncfile)','syncfile'));
+  formatPicker.add(new Option('Synchronous file (.sync)','sync'));
   for (const format of new Set([extension, ...alternates[file.type], 'pdf'])) {
     const label = {png:'PNG · current page',jpg:'JPG · current page',csv:'CSV · active sheet','png-zip':'PNG · all pages (ZIP)','svg-zip':'SVG · all pages (ZIP)'};
     formatPicker.add(new Option(label[format] || format.toUpperCase(), format));
@@ -564,7 +564,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   }
   function request(kind, outputName = name.value.trim(), outputFormat = formatPicker.value, commit = true) {
     if (!name.reportValidity() || !ready || pending) return;
-    if(kind==='download' && outputFormat==='syncfile'){
+    if(kind==='download' && outputFormat==='sync'){
       saveForInsertion().then(saved=>exportSynchronousFile({...saved,name:outputName})).catch(e=>workspaceAlert(e.message));
       return;
     }
