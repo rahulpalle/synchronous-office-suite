@@ -304,14 +304,21 @@ export default async function handler(req,res){
       const [method,path]=scoutRoute;
       check(req.method===method,405,'Scout action unavailable.');
       const user=await session(req,auth);
-      check(user,401,'Sign in to use connected Scout models.');
+      check(user || action!=='scout-usage',401,'Sign in to view Scout usage.');
       if(method==='POST'){
         const origin=req.headers.origin;
         check(origin && new URL(origin).host===req.headers.host && req.headers['sec-fetch-site']!=='cross-site',403,'Open Scout in the workspace.');
-        await auth.meter('scout-'+sha(user),40);
-        await auth.meter('scout-global',400);
+        if(user){
+          await auth.meter('scout-'+sha(user),40);
+          await auth.meter('scout-global',400);
+        }else{
+          const ip=req.headers['x-vercel-forwarded-for'] || req.socket.remoteAddress || '';
+          await auth.meter('scout-guest-'+sha(String(ip)),3);
+          await auth.meter('scout-guest-global',12);
+        }
       }
       req.workspaceAccount=user;
+      req.scoutGuest=!user;
       return await scout(req,res,path,(status,value)=>{res.statusCode=status;json(res,value);});
     }
     if(req.method==='POST'){

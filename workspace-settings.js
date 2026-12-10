@@ -81,6 +81,7 @@ function setPersonalModelOption(model){
   $('settings-model-disconnect').hidden=!model;
 }
 let pendingAssistantModels;
+let assistantGuestMode=false;
 function loadAssistantModels() {
   pendingAssistantModels ||= refreshAssistantModels().finally(()=>{pendingAssistantModels=undefined;});
   return pendingAssistantModels;
@@ -95,7 +96,8 @@ async function refreshAssistantModels() {
     const response=await fetch(scoutEndpoint('models'),{cache:'no-store',signal:AbortSignal.timeout(10000)});
     const signedOut=response.status===401 && workspaceStaticPreview;
     if(!response.ok && !signedOut)throw Error('Could not load models from the workspace server.');
-    const {models,personalModel,personalStorage,reasoningLevels}=signedOut?{}:await response.json();if(request!==modelRequest)return;
+    const {models,personalModel,personalStorage,reasoningLevels,guest}=signedOut?{}:await response.json();if(request!==modelRequest)return;
+    assistantGuestMode=guest===true;
     reasoningLevelsByModel=reasoningLevels || {};
     for(const select of [$('assistant-model'),$('settings-model')]){
       select.replaceChildren(new Option('Auto',':auto'),new Option('Built-in','local'));
@@ -108,7 +110,8 @@ async function refreshAssistantModels() {
     applyWorkspacePreference('assistantModel');
     $('settings-key-storage').textContent=personalStorage==='account'?'Your API key is encrypted in your account.':'The server keeps this connection in memory for up to 12 hours.';
     if(!$('settings-model-id').value || personalModel)$('settings-model-id').value=personalModel || '';
-    status.textContent=signedOut?'Sign in to use connected Scout models.':(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
+    status.textContent=assistantGuestMode?'Guest Scout supports short text chats. Sign in for AI file work.':
+      signedOut?'Sign in to use connected Scout models.':(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
       'Built-in actions are ready. Connect a model for open-ended requests.';
   }catch(error){if(request===modelRequest)status.textContent='Could not refresh connected models. Built-in actions are available.';}
   finally{if(request===modelRequest)refresh.disabled=false;}

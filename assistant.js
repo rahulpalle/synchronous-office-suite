@@ -738,7 +738,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
     const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),manualEffort ? 95000 : 45000);
     try {
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
+        body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:''} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
           images:sources.filter(source=>source.image).map(source=>source.image)}),
         signal:request.signal});
       const result=await response.json();
@@ -836,6 +836,10 @@ async function runAssistantMessage(value) {
   const sampleFinancialDashboard = artifactType==='Chart' && !attached.length &&
     /^(?:(?:please|can you|could you|would you|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dashboard[.!?]?$/i.test(prompt.replace(/\s+/g,' '));
   const model = resolvedAssistantModel();
+  if(assistantGuestMode && model!=='local' && (useSelection || attached.length)){
+    $('assistant-status').textContent='Sign in for AI file work, or remove attachments and choose another reading scope to chat as a guest.';
+    return;
+  }
   if (model==='local' && attached.some(source=>source.image)) {
     $('assistant-status').textContent = 'Choose a connected model to read image or video attachments.';
     return;
