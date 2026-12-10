@@ -349,6 +349,7 @@ function syncAssistantConversation() {
     history.scrollTop = history.scrollHeight;
   }
   const busy=assistantRequests.has(assistantThreadId);
+  history.setAttribute('aria-busy',String(busy));
   $('assistant-send').disabled=busy;
   $('assistant-send').hidden=busy;
   $('assistant-stop').hidden=!busy;
@@ -512,8 +513,20 @@ function assistantSampleFinancialReport() {
   const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const revenue=[84000,91000,95000,98000,104000,108000,106000,114000,121000,126000,132000,143000];
   const expenses=[69000,72000,75000,78000,80000,83000,85000,87000,91000,94000,97000,101000];
-  const matrix=[['Month','Revenue','Expenses','Operating profit','Revenue budget'],
-    ...months.map((month,i)=>[month,revenue[i],expenses[i],revenue[i]-expenses[i],85000+i*5000])];
+  let cash=92000,netAssets=190000;
+  const matrix=[['Month','Revenue','Expenses','Operating profit','Revenue budget','Revenue forecast','Income tax','Net income',
+    'Operating cash flow','Investing cash flow','Financing cash flow','Net cash movement','Closing cash','Total assets','Total liabilities','Total equity'],
+    ...months.map((month,i)=>{
+      const profit=revenue[i]-expenses[i],tax=Math.round(profit*.24),netIncome=profit-tax;
+      const depreciation=2400,workingCapital=1700+i*100,capex=5200+(i%3)*1100;
+      const operatingCash=netIncome+depreciation-workingCapital,investingCash=-capex,financingCash=-1800;
+      const cashMovement=operatingCash+investingCash+financingCash;
+      cash+=cashMovement;
+      netAssets+=workingCapital+capex-depreciation;
+      const assets=cash+netAssets,liabilities=112000-(i+1)*1800;
+      return [month,revenue[i],expenses[i],profit,85000+i*5000,Math.round(revenue[i]*1.075),tax,netIncome,
+        operatingCash,investingCash,financingCash,cashMovement,cash,assets,liabilities,assets-liabilities];
+    })];
   const report=Object.assign(newChartReport(),chartDataset(matrix));
   report.source.name='Synthetic monthly financial data';
   const page=report.pages[0];
@@ -530,6 +543,16 @@ function assistantSampleFinancialReport() {
     page.visuals.push({...newReportVisual(report,kind),title,x:'Month',y,format:'USD'});
   }
   page.visuals.push({...newReportVisual(report,'table'),title:'Monthly revenue detail',format:'USD',wide:true});
+  for(const [name,metrics] of [
+    ['Revenue forecast',['Revenue','Revenue budget','Revenue forecast']],
+    ['Income statement',['Revenue','Expenses','Operating profit','Income tax','Net income']],
+    ['Balance sheet',['Total assets','Total liabilities','Total equity','Closing cash']],
+    ['Cash flow',['Operating cash flow','Investing cash flow','Financing cash flow','Net cash movement','Closing cash']]
+  ]){
+    const detail=newChartPage(name);
+    for(const metric of metrics)detail.visuals.push({...newReportVisual(report,'line'),title:metric,x:'Month',y:metric,format:'USD'});
+    report.pages.push(detail);
+  }
   return report;
 }
 
@@ -836,8 +859,9 @@ async function runAssistantMessage(value) {
   }
   const attachments = attached.map(source=>[source.name,source.text]);
   let artifactType = assistantArtifactType(prompt);
-  const sampleFinancialDashboard = artifactType==='Chart' && !attached.length &&
-    /^(?:(?:please|can you|could you|would you|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dashboard[.!?]?$/i.test(prompt.replace(/\s+/g,' '));
+  const sampleFinancialDashboard = !useSelection && !attached.length &&
+    /^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) das(?:h)?board\b/i.test(prompt.replace(/\s+/g,' '));
+  if(sampleFinancialDashboard)artifactType='Chart';
   const model = resolvedAssistantModel();
   if(assistantGuestMode && model!=='local' && (useSelection || attached.length)){
     $('assistant-status').textContent='Sign in to use attachments or edit existing files with Scout.';

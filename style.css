@@ -401,6 +401,11 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .assistant-header{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:var(--workspace-header-height);padding:8px 12px}
 .assistant-chat{display:flex;flex:1;min-width:0;min-height:0}
 .assistant-thread{flex:1;min-width:0;min-height:0;overflow:auto;padding:10px 12px}
+.assistant-thread[aria-busy="true"]::after{content:"";display:block;width:5px;height:5px;margin:16px 20px;border-radius:50%;background:#9c9ca2;box-shadow:-9px 0 #6d6d73,9px 0 #6d6d73}
+@media(prefers-reduced-motion:no-preference){
+  .assistant-thread[aria-busy="true"]::after{animation:scout-reply-pulse 1.2s ease-in-out infinite alternate}
+  @keyframes scout-reply-pulse{from{opacity:.45}to{opacity:1}}
+}
 .assistant-message{margin-bottom:13px;border-radius:9px;padding:9px 10px;overflow-wrap:anywhere}
 .assistant-message strong{font-size:11px;color:var(--muted)}
 .assistant-message p{margin:3px 0 0;white-space:pre-wrap;font-size:13px}
