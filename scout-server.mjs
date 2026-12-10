@@ -4,13 +4,14 @@ import assistantActions from './assistant-actions.js';
 const standardReasoning = ['low','medium','high'];
 function modelReasoningLevels(model) {
   const family = model.replace(/-\d{4}-\d{2}-\d{2}$/,'');
+  if(family==='claude-opus-5-5') return [...standardReasoning,'xhigh'];
   if (/^(gpt-6\.2-(sol|astra)|gpt-6\.1-terra|gpt-6-luna|gpt-5\.(2|4|5|6)|gpt-5\.4-(mini|nano))$/.test(family))
     return [...standardReasoning,'xhigh'];
   if (/^(gpt-5(-mini|-nano|\.1)?|gpt-6\.1-sol|o3(-mini)?|o4-mini)$/.test(family)) return standardReasoning;
   return [];
 }
 
-function claudeScoutRequest({model,instructions,input,tools,max_output_tokens}){
+function claudeScoutRequest({model,instructions,input,tools,max_output_tokens,reasoning}){
   const messages=[];
   for(const {role,content} of input){
     const blocks=typeof content==='string' ? [{type:'text',text:content}] : content.map(block=>
@@ -21,6 +22,7 @@ function claudeScoutRequest({model,instructions,input,tools,max_output_tokens}){
   }
   if(messages[0]?.role==='assistant') messages.unshift({role:'user',content:'Continue the conversation.'});
   return {model,system:instructions,messages,max_tokens:max_output_tokens,
+    ...(model==='claude-opus-5-5' ? {output_config:{effort:reasoning?.effort || 'low'}} : {}),
     ...(tools?.length ? {tools:tools.map(({name,description,parameters})=>({name,description,input_schema:parameters})),
       tool_choice:{type:'auto',disable_parallel_tool_use:true}} : {})};
 }
@@ -171,6 +173,9 @@ export function createScoutHandler({apiKey,anthropicKey,models=[],assistantGrant
           body:JSON.stringify(parameters),signal
         });
         if (!result.ok) {
+          if(result.status===429 || result.status===529){
+            return reply(503,{error:'The model provider is busy. Try again in a moment.'});
+          }
           if (claude) {
             const failure = await result.json().catch(() => null);
             const message = failure?.error?.message || '';
@@ -197,6 +202,8 @@ export function createScoutHandler({apiKey,anthropicKey,models=[],assistantGrant
           while(localUsage.size>3000)localUsage.delete(localUsage.keys().next().value);
         }
         const call=data.output?.find(entry=>entry.type==='function_call');
+        if(call && claude && raw.stop_reason==='max_tokens')
+          return reply(502,{error:'Claude ran out of room before finishing the file or action. Ask for a smaller first step.'});
         if(call && !tools.some(t=>t.name===call.name))return reply(502,{error:'The response requested an unavailable tool.'});
         if(call?.name===editSelection.name){
           try{

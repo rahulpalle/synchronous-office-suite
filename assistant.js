@@ -1041,7 +1041,7 @@ async function runAssistantMessage(value) {
     }
     let localActions;
     try{
-      if(!(assistantGuestMode && model!=='local' && artifactType && !/^\s*(?:(?:please|(?:can|could) (?:you|u))\s+)*(?:create|make|add)\s+(?:(?:me|a|an|new)\s+)*(?:blank|empty)\b/i.test(prompt))){
+      if(model==='local' || !artifactType || /^\s*(?:(?:please|(?:can|could|would) (?:you|u))\s+)*(?:create|make|add)\s+(?:(?:me|a|an|new)\s+)*(?:blank|empty)\b/i.test(prompt)){
         localActions=assistantLocalActions(prompt);
       }
     }catch(error){if(model==='local')throw error;}

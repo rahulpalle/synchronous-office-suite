@@ -16,8 +16,13 @@ test('Scout routes OpenAI and Claude through the same selected-file and artifact
       }
       assert.equal(url,'https://api.anthropic.com/v1/messages');
       assert.equal(request.headers['x-api-key'],'test-claude');
+      assert.deepEqual(payload.output_config,{effort:'low'});
       assert(payload.messages.at(-1).content[0].text.includes(context));
       assert(payload.tools.some(tool=>tool.name==='compose_workspace_file' && tool.input_schema));
+      if(payload.messages.at(-1).content[0].text.endsWith('Incomplete draft')){
+        return Response.json({stop_reason:'max_tokens',content:[{type:'tool_use',name:'compose_workspace_file',
+          input:{title:'Partial draft',sections:[{heading:'Overview',body:'Unfinished'}]}}]});
+      }
       return Response.json({content:[{type:'tool_use',name:'compose_workspace_file',
         input:{title:'Budget summary',sections:[{heading:'Overview',body:'Quarterly planning'}]}}],
         usage:{input_tokens:18,output_tokens:5}});
@@ -38,6 +43,10 @@ test('Scout routes OpenAI and Claude through the same selected-file and artifact
     }
     assert.deepEqual(await ask('gpt-6.2-sol'),{readFiles:['budget']});
     assert.equal((await ask('claude-opus-5-5')).draft.title,'Budget summary');
+    const truncated=await fetch(base+'/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model:'claude-opus-5-5',context,messages:[{role:'user',content:'Incomplete draft'}],allowActions:true,artifactType:'Doc'})});
+    assert.equal(truncated.status,502);
+    assert.match((await truncated.json()).error,/ran out of room/);
     const usage=await (await fetch(base+'/api/assistant/usage?days=30')).json();
     assert.equal(usage.rows.find(row=>row.model==='claude-opus-5-5').input,18);
   }finally{
