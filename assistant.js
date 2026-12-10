@@ -349,11 +349,35 @@ function syncAssistantConversation() {
     history.scrollTop = history.scrollHeight;
   }
   const busy=assistantRequests.has(assistantThreadId);
-  history.setAttribute('aria-busy',String(busy));
+  renderAssistantProgress(history,assistantRequests.get(assistantThreadId));
   $('assistant-send').disabled=busy;
   $('assistant-send').hidden=busy;
   $('assistant-stop').hidden=!busy;
   $('assistant-stop').disabled=busy && assistantRequests.get(assistantThreadId).committing===true;
+}
+
+function renderAssistantProgress(history,request) {
+  let line=history.querySelector('.assistant-progress');
+  if(!request){
+    line?.remove();
+    return;
+  }
+  const text=request.progress || 'Thinking';
+  if(line?.textContent===text)return;
+  const follow=history.scrollHeight-history.scrollTop-history.clientHeight<40;
+  if(!line){
+    line=element('div','','assistant-progress');
+    line.setAttribute('role','status');
+    history.append(line);
+  }
+  line.textContent=text;
+  if(follow)history.scrollTop=history.scrollHeight;
+}
+
+function setAssistantProgress(request,text) {
+  if(request.progress===text)return;
+  request.progress=text;
+  if(assistantRequests.get(assistantThreadId)===request)renderAssistantProgress($('assistant-thread'),request);
 }
 
 function openAssistantThread(id, focusTab = false, container = null) {
@@ -777,6 +801,10 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   let result;
   for(let remaining=3;;remaining--){
     const canRead=remaining>0 && [...included.keys()].some(id=>!readIds.has(id));
+    const plugin=sources.find(source=>source.plugin);
+    if(plugin)setAssistantProgress(request,'Using plugin reference · '+plugin.name);
+    else if(sources.length)setAssistantProgress(request,sources.length===1?'Working with '+sources[0].name:'Working with '+sources.length+' files');
+    else setAssistantProgress(request,'Thinking');
     result=await query(canRead);
     if(!result.readFiles)break;
     if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
@@ -789,6 +817,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
         if(!parent || !fileTree(parent).some(f=>f.id===id))throw Error('A requested file moved outside the selected folder.');
       }
       if(!readIds.has(id)){
+        setAssistantProgress(request,'Reading '+file.name);
         const source=(await assistantSources('',null,[{name:file.name,file,text:assistantFileText(file)}]))[0];
         sources.push(source);
         readIds.add(id);
@@ -900,12 +929,14 @@ async function runAssistantMessage(value) {
       const sources=(await assistantSources(prompt,scope,attached)).filter(s=>s.matrix || s.file?.type==='Sheet');
       if(sources.length>1)throw Error('Choose one source worksheet or CSV for the project.');
       if(sources.length){
+        setAssistantProgress(request,'Building the project from '+sources[0].name);
         await scoutDataProject(prompt,sources[0],parent,id,request);
         if(assistantThreadId===id)$('assistant-status').textContent='';
         return;
       }
     }
     if(!useSelection && !attached.length && scoutFinanceIntent(prompt)){
+      setAssistantProgress(request,'Building the financial project');
       await buildScoutFinanceProject(prompt,parent,id,request);
       if(assistantThreadId===id)$('assistant-status').textContent='';
       return;
@@ -915,11 +946,13 @@ async function runAssistantMessage(value) {
     if(chartDeck && !useSelection && contextEditor?.type==='Sheet' && scope?.item?.type==='Sheet' && !attached.length){
       if(!actionsEnabled)throw Error('Enable workspace actions in Settings to create a presentation.');
       const current=contextEditor.readFile();
+      setAssistantProgress(request,'Reading charts in '+current.name);
       const source=contextEditor.dirty() || !current.officeBlob?await contextEditor.saveForInsertion():current;
       if(source.officeExtension==='xlsx'){
         const worksheet=prompt.match(/(?:tab|worksheet)\s+["“]([^"”]+)["”]/i)?.[1];
         const visuals=await workbookSlideCharts(await savedOfficeBlob(source),worksheet);
         if(visuals.length){
+          setAssistantProgress(request,'Creating the slide deck');
           request.signal.throwIfAborted();
           if(!assistantConversation(id) || !assistantActionsEnabled())return;
           request.committing=true;request.artifactId=crypto.randomUUID();syncAssistantConversation();
@@ -937,6 +970,7 @@ async function runAssistantMessage(value) {
     }
     const pivotPlan=!chartDeck && !useSelection && contextEditor?.type==='Sheet' && scoutPivotPlan(prompt,attached);
     if(pivotPlan){
+      setAssistantProgress(request,'Building pivot charts');
       if(!actionsEnabled || !contextEditor.buildScoutPivot)throw Error('Enable workspace actions and open the workbook for editing to build pivot charts.');
       request.signal.throwIfAborted();
       request.committing=true;syncAssistantConversation();
@@ -959,6 +993,7 @@ async function runAssistantMessage(value) {
     }
     if(useSelection){
       if(!contextEditor?.readScoutSelection)throw Error('Open a supported Office editor and select the content you want Scout to work on.');
+      setAssistantProgress(request,'Reading the selection');
       const target=await contextEditor.readScoutSelection(request.signal);
       const selectedData=target.kind==='text'?target.text:target.rows;
       if(JSON.stringify(selectedData).length>12000)throw Error('Select a smaller section to work on.');
@@ -1009,18 +1044,24 @@ async function runAssistantMessage(value) {
     let chartSource;
     if (!sampleFinancialDashboard && ['Slide','Chart'].includes(artifactType) && !attached.length &&
         scope?.item?.type==='Sheet' && contextEditor?.readChartWorksheet) {
+      setAssistantProgress(request,'Reading '+scope.item.name);
       const worksheet=prompt.match(/(?:tab|worksheet)\s+["“]([^"”]+)["”]/i)?.[1];
       const {matrix,tab}=await contextEditor.readChartWorksheet(request.signal,worksheet);
       const text=tab+'\n'+matrix.map(row=>row.join('\t')).join('\n').slice(0,12000);
       chartSource={file:scope.item,name:scope.item.name,text,matrix,tab};
       scope={...scope,text:[scope.parent ? scope.text : '',text].filter(Boolean).join('\n')};
     } else if (!sampleFinancialDashboard && scope?.item && contextEditor?.requestContext) {
+      setAssistantProgress(request,'Reading '+scope.item.name);
       await contextEditor.requestContext();
       if (contextEditor === activeEditor) scope = assistantScope(selectedScope,readingMode);
     }
     let sources=attached;
     if(chartSource)sources=[chartSource];
-    else if(!sampleFinancialDashboard && (artifactType || model!=='local'))sources=await assistantSources(prompt,scope,attached);
+    else if(!sampleFinancialDashboard && (artifactType || model!=='local')){
+      if(attached.length===1)setAssistantProgress(request,attached[0].plugin?'Using plugin reference · '+attached[0].name:'Reading '+attached[0].name);
+      else if(attached.length)setAssistantProgress(request,'Reading '+attached.length+' files');
+      sources=await assistantSources(prompt,scope,attached);
+    }
     request.signal.throwIfAborted();
     let reply, draft, artifact, actions=localActions;
     if (model !== 'local' && !localActions && !sampleFinancialDashboard) {
@@ -1031,6 +1072,8 @@ async function runAssistantMessage(value) {
     if(!assistantConversation(id))return;
     if((actions || artifactType) && !assistantActionsEnabled())throw Error('Workspace actions are turned off in Settings.');
     if(actions) {
+      const creation=actions.length===1 && ['write_file','create_file','create_note','create_folder','create_project'].includes(actions[0].action) ? actions[0] : null;
+      setAssistantProgress(request,creation?'Creating '+creation.name:'Applying workspace changes');
       const attachMeetingRooms=workspaceHasServer && actions.some(action=>action.action==='schedule_meeting');
       if(attachMeetingRooms)await loadSynchronousMeetingOrigin(request.signal);
       request.signal.throwIfAborted();
@@ -1062,6 +1105,8 @@ async function runAssistantMessage(value) {
       return;
     }
     if(artifactType) {
+      setAssistantProgress(request,sampleFinancialDashboard?'Building the financial dashboard':
+        ({Doc:'Creating the document',Slide:'Creating the slide deck',Sheet:'Building the spreadsheet',Chart:'Building the chart',Form:'Creating the form',Note:'Writing the note'})[artifactType]);
       request.committing=true;syncAssistantConversation();
       request.artifactId=crypto.randomUUID();
       artifact=await assistantBuildArtifact(artifactType,prompt,sources,parent,draft,request.artifactId,sampleFinancialDashboard);
@@ -1137,13 +1182,13 @@ function renderAssistantContextTabs(project,mode,detail) {
     return tab;
   }));
 }
-function addAssistantAttachment(name, text, file, matrix, image) {
+function addAssistantAttachment(name, text, file, matrix, image, plugin=false) {
   const key=file?.id || 'upload:'+name;
   if (assistantAttachments.size >= 4 && !assistantAttachments.has(key)) {
     $('assistant-status').textContent = 'Attach up to four files per message.';
     return;
   }
-  assistantAttachments.set(key,{key,name,text:text.slice(0,12000),file,matrix,image});
+  assistantAttachments.set(key,{key,name,text:text.slice(0,12000),file,matrix,image,plugin});
   if (text.length > 12000) $('assistant-status').textContent = 'Attached the first 12,000 characters of ' + name + '.';
   refreshAssistantContext();
 }
@@ -1435,7 +1480,7 @@ function initializeAssistantAttachments() {
     ['assistant-add-plugin','plug',()=>{
       const installed = pluginApps.filter(app=>addedPlugins.has(app.name)).map(app=>
         button(app.name,()=>{
-          addAssistantAttachment(app.name,app.name+' · '+app.description);
+          addAssistantAttachment(app.name,app.name+' · '+app.description,undefined,undefined,undefined,true);
           finish();
         },'record-row'));
       const browse = button('Browse plugins',()=>{dialog.close();navigate('Plugins');},'record-row');
