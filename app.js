@@ -1170,7 +1170,7 @@ function render() {
   }
   if (canRunOffice && officeDefaults[kind]) extraActions.push(ribbonTool('Import ' + officeDefaults[kind].toUpperCase(), 'import', () => importOfficeFile(kind), true));
   if (canRunOffice && kind === 'Drawing') extraActions.push(ribbonTool('Import diagram', 'import', importDiagram, true));
-  if (workspaceHasServer && (officeDefaults[kind] || kind === 'Folder' || current)) {
+  if (workspaceHasProviderAPI && (officeDefaults[kind] || kind === 'Folder' || current)) {
     extraActions.push(ribbonTool('Cloud files', 'folder', () => browseCloudFiles(), true));
   }
   const moreActions = [];

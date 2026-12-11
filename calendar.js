@@ -312,7 +312,7 @@ function renderMonthCalendar(host) {
   const menu = element('div','','calendar-tool-menu');
   const dateLabel = element('label','Go to date');dateLabel.append(date);
   menu.append(dateLabel,destination);
-  if (workspaceHasServer) menu.append(ribbonTool('Calendar accounts','plug',calendarAccounts,true),
+  if (workspaceHasProviderAPI) menu.append(ribbonTool('Calendar accounts','plug',calendarAccounts,true),
     ribbonTool('Refresh calendars','redo',() => calendar.refetchEvents(),true));
   let timing=0;
   const matchesTiming=allDay=>!timing || Boolean(allDay)===(timing===1);

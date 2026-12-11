@@ -86,5 +86,34 @@ test('Scout supplies real zoned clocks and isolates cited searches from conversa
   const uncited=await call('claude-opus-5-5',{webQuery:'Look it up'},true);
   assert.equal(uncited.status,502);
   assert.ok(!JSON.stringify(sent).includes('private'));
-  assert.equal(sent.tools[0].max_uses,2);
+  assert.equal(sent.tools[0].max_uses,8);
+});
+
+test('guests can use the same model, context, file reads and selection edits as members',async()=>{
+  let sent,answer;
+  const model='claude-opus-5-5';
+  const handler=createScoutHandler({anthropicKey:'fixture',apiKey:'fixture',models:[model,'gpt-6.2-sol'],
+    queryModel:async(url,options)=>{sent=JSON.parse(options.body);return Response.json(answer);}});
+  const request=(method,path,body)=>handler({method,url:path,headers:{'content-type':'application/json'},
+    workspaceAccount:'guest-fixture',scoutGuest:true,body},new EventEmitter(),path,(status,value)=>({status,value}));
+  const models=await request('GET','/api/assistant/models');
+  assert.deepEqual(models.value.models,[model,'gpt-6.2-sol']);
+  const messages=Array.from({length:15},(_,i)=>({role:i%2?'assistant':'user',content:i===0?'x'.repeat(2000):'Turn '+i}));
+  const payload={model,context:'Selected file contents',messages,allowActions:true,allowRead:true,
+    images:['data:image/jpeg;base64,YQ==']};
+  answer={content:[{type:'tool_use',name:'read_workspace_files',input:{ids:['budget']}}]};
+  const read=await request('POST','/api/assistant',payload);
+  assert.deepEqual(read.value,{readFiles:['budget']});
+  assert.equal(sent.messages.length,15);
+  assert.ok(JSON.stringify(sent.messages[0]).includes(messages[0].content));
+  assert.match(JSON.stringify(sent.messages.at(-1)),/Selected file contents/);
+  assert.ok(sent.messages.at(-1).content.some(part=>part.type==='image'));
+  assert.ok(sent.tools.some(tool=>tool.name==='run_workspace_actions'));
+  answer={content:[{type:'tool_use',name:'search_connected_app',input:{app:'gmail',query:'launch'}}]};
+  const app=await request('POST','/api/assistant',{...payload,connectedApps:['gmail']});
+  assert.deepEqual(app.value,{appSearch:{app:'gmail',query:'launch'}});
+  assert.equal((await request('POST','/api/assistant',payload)).status,502);
+  answer={content:[{type:'tool_use',name:'edit_office_selection',input:{replacement:[['New value']]}}]};
+  const edit=await request('POST','/api/assistant',{...payload,selectionKind:'cells'});
+  assert.deepEqual(edit.value,{selectionEdit:{replacement:[['New value']]}});
 });

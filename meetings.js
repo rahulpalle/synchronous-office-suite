@@ -287,7 +287,7 @@ function renderMeetingLobby(host, toolbar, meetingSaved) {
       meetingAnchor('Join meeting',link).click();joinMenu.panel.hidePopover();
     }
     else {address.setCustomValidity('Enter a valid meeting link or Google Meet code.');address.reportValidity();} };
-  if (workspaceHasServer) providers.append(button('Calendar accounts',calendarAccounts));
+  if (workspaceHasProviderAPI) providers.append(button('Calendar accounts',calendarAccounts));
   joinMenu.panel.append(join,providers);
   toolbar.append(trigger,options,joinMenu.trigger,joinMenu.panel);
   host.append(invite);

@@ -2,6 +2,8 @@ import {randomBytes, createHash, scrypt, timingSafeEqual} from 'node:crypto';
 import {sharedFileAction} from './shared-files.mjs';
 import {workspaceFileStore} from './workspace-storage.mjs';
 import {createScoutHandler} from '../scout-server.mjs';
+import {createCalendarProviders} from '../calendar-providers.mjs';
+import {providerBrowserSession} from './provider-session.mjs';
 import {promisify} from 'node:util';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -59,11 +61,31 @@ async function body(req){
 function json(res,value){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));}
 const legacyAuth={read,write,insert,meter,cookie:'__Host-synchronous-chat'};
 function cookie(res,value,age,auth=legacyAuth){res.setHeader('Set-Cookie',auth.cookie+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age);}
-function sessionKey(req,auth=legacyAuth){
+function cookieToken(req,auth){
   const prefix=auth.cookie+'=';
   const secret=(req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(prefix))?.slice(prefix.length);
   if(!secret || !hex.test(secret))return null;
-  return secret?'sessions/'+sha(secret):null;
+  return secret;
+}
+function sessionKey(req,auth=legacyAuth){
+  const token=cookieToken(req,auth);
+  return token?'sessions/'+sha(token):null;
+}
+const guestFiles={cookie:'__Host-synchronous-guest-files'},guestScout={cookie:'__Host-synchronous-guest-scout'};
+function guestHandle(req,res,scope,create){
+  let token=cookieToken(req,scope);
+  if(!token && create){
+    token=randomBytes(32).toString('hex');
+    cookie(res,token,365*86400,scope);
+  }
+  return token?'guest-'+sha(scope.cookie+':'+token).slice(0,24):null;
+}
+async function fileGuest(req,res,auth,create=false){
+  const user=guestHandle(req,res,guestFiles,create);
+  if(!user)return null;
+  const path='users/'+user;
+  const account=create?await auth.insert(path,{guest:true}):(await auth.read(path))?.value;
+  return account?.guest===true?user:null;
 }
 async function session(req,auth=legacyAuth){const key=sessionKey(req,auth);const data=key && (await auth.read(key))?.value;return data?.expires>Date.now()?data.user:null;}
 async function login(req,res,data,action,auth=legacyAuth){
@@ -77,10 +99,11 @@ async function login(req,res,data,action,auth=legacyAuth){
   const salt=account?.salt ?? randomBytes(16).toString('hex');
   const hash=(await derive(password,salt,32)).toString('hex');
   if(action==='signup'){
+    check(auth===legacyAuth || !/^guest-[a-f0-9]{24}$/.test(user),400,'Choose a different username.');
     check(!account,409,'That username is already in use.');
     const saved=await auth.insert(path,{salt,hash});
     check(saved.salt===salt && saved.hash===hash,409,'That username is already in use.');
-  }else check(account && timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(account.hash,'hex')),401,'The username or password is incorrect.');
+  }else check(typeof account?.hash==='string' && timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(account.hash,'hex')),401,'The username or password is incorrect.');
   const token=randomBytes(32).toString('hex'),age=30*86400;
   await auth.write('sessions/'+sha(token),{user,expires:Date.now()+age*1000},{ttlDays:30});
   cookie(res,token,age,auth);json(res,{user});
@@ -297,27 +320,41 @@ export default async function handler(req,res){
   try{
     const url=new URL(req.url,'https://local.invalid'),action=url.searchParams.get('action'),id=url.searchParams.get('room') || '';
     const workspace=url.searchParams.get('space')==='files';
+    const providerPath=url.pathname.match(/^\/api\/((?:accounts|calendars|onenote)\/.+)$/)?.[1] ||
+      (url.searchParams.get('space')==='providers' && url.searchParams.get('route'));
+    if(providerPath){
+      check(/^(?:(?:accounts|calendars)\/(?:status|[a-z]+\/[a-z]+)|onenote\/[a-z]+)$/.test(providerPath),404,'Unknown app action.');
+      const origin='https://'+req.headers.host;
+      const store=workspaceFileStore(), auth={...store,cookie:'__Host-synchronous-files'};
+      const key=process.env.SYNCHRONOUS_PROVIDER_KEY;
+      const configured=hex.test(key || '');
+      const handle=createCalendarProviders({workspaceOrigin:origin,env:configured?process.env:{},
+        browserSession:providerBrowserSession(store,configured?Buffer.from(key,'hex'):null)});
+      // Vercel can parse a JSON body before it reaches the shared provider handlers.
+      let input=req;
+      if(req.body!==undefined && !['GET','HEAD'].includes(req.method)){
+        const raw=Buffer.isBuffer(req.body)?req.body:Buffer.from(typeof req.body==='string'?req.body:JSON.stringify(req.body));
+        input=Object.assign(Readable.from([raw]),{method:req.method,headers:req.headers,url:req.url});
+      }
+      input.workspaceAccount=await session(req,auth);
+      return await handle(input,res,'/api/'+providerPath);
+    }
     const scoutRoute=workspace && scoutRoutes.get(action);
-    if(workspace && !scoutRoute)check(['signup','login','session','logout','file-open','file-head','file-list','file-create','file-save','file-access'].includes(action),404,'File action unavailable.');
+    if(workspace && !scoutRoute)check(['signup','login','session','logout','file-guest','file-open','file-head','file-list','file-create','file-save','file-access'].includes(action),404,'File action unavailable.');
     const auth=workspace?{...workspaceFileStore(),cookie:'__Host-synchronous-files'}:legacyAuth;
     if(scoutRoute){
       const [method,path]=scoutRoute;
       check(req.method===method,405,'Scout action unavailable.');
       const user=await session(req,auth);
-      check(user || action!=='scout-usage',401,'Sign in to view Scout usage.');
       if(method==='POST'){
         const origin=req.headers.origin;
         check(origin && new URL(origin).host===req.headers.host && req.headers['sec-fetch-site']!=='cross-site',403,'Open Scout in the workspace.');
         if(user){
           await auth.meter('scout-'+sha(user),40);
           await auth.meter('scout-global',400);
-        }else{
-          const ip=req.headers['x-vercel-forwarded-for'] || req.socket.remoteAddress || '';
-          await auth.meterDaily('scout-guest-'+sha(String(ip)),24);
-          await auth.meterDaily('scout-guest-global',72);
         }
       }
-      req.workspaceAccount=user;
+      req.workspaceAccount=user || guestHandle(req,res,guestScout,true);
       req.scoutGuest=!user;
       return await scout(req,res,path,(status,value)=>{res.statusCode=status;json(res,value);});
     }
@@ -326,7 +363,14 @@ export default async function handler(req,res){
       check(origin && new URL(origin).host===req.headers.host && req.headers['sec-fetch-site']!=='cross-site',403,'Open this action in the workspace.');
       const data=await body(req);
       if(action==='signup' || action==='login')return await login(req,res,data,action,auth);
-      const user=await session(req,auth);check(user,401,'Sign in to your workspace account.');
+      const registered=await session(req,auth);
+      if(workspace && action==='file-guest'){
+        const user=registered || await fileGuest(req,res,auth,true);
+        check(user,409,'Could not start a guest workspace.');
+        return json(res,{user,guest:!registered});
+      }
+      const user=registered || (workspace && action.startsWith('file-') && await fileGuest(req,res,auth));
+      check(user,401,'Sign in to your workspace account.');
       if(['file-create','file-access','file-save'].includes(action))return json(res,await sharedFileAction(auth,user,action,url.searchParams.get('id'),data));
       if(action==='logout'){const key=sessionKey(req,auth);if(workspace)await auth.remove(key);else await del(root+key);cookie(res,'',0,auth);return json(res,{ok:true});}
       if(action==='create')return json(res,await createRoom(user,data));
@@ -335,8 +379,9 @@ export default async function handler(req,res){
       if(action==='member')return json(res,await changeGroupMember(user,id,data));
       if(action==='send')return json(res,await append(user,id,data));
     }else if(req.method==='GET'){
-      const user=await session(req,auth);
-      if(action==='session')return json(res,{user});
+      const registered=await session(req,auth);
+      if(action==='session')return json(res,{user:registered});
+      const user=registered || (workspace && action.startsWith('file-') && await fileGuest(req,res,auth));
       check(user,401,'Sign in to your workspace account.');
       if(workspace && action==='file-list'){
         const after=url.searchParams.get('after') || '';

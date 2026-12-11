@@ -61,7 +61,7 @@ async function main() {
 
     // Hold provider responses so the pending UI can be checked independently of network speed.
     await page.route(/(?:action=scout-models|\/api\/assistant\/models)$/,route=>
-      route.fulfill({json:{models:['fixture-model']}}));
+      route.fulfill({json:{models:['fixture-model'],guest:true}}));
     await page.evaluate(()=>loadAssistantModels());
     await page.getByRole('button',{name:'New Scout conversation'}).click();
     const thinking=page.locator('#assistant-thread .assistant-progress').filter({hasText:/^Thinking$/});
@@ -173,8 +173,6 @@ async function main() {
     assert.equal(await progress.count(),0);
 
     // Use the plugin detail entry point, including the public workflow available to guests.
-    await page.route(/(?:action=scout-models|\/api\/assistant\/models)$/,route=>
-      route.fulfill({json:{models:['fixture-model'],guest:true}}));
     await page.evaluate(async ()=>{
       await loadAssistantModels();
       toggleAssistant(false);
@@ -187,10 +185,29 @@ async function main() {
     const drafting=await plugin.promise;
     await expectActivity('Using Gmail reference');
     const guestRequest=drafting.request().postDataJSON();
-    assert.equal(guestRequest.context,'');
-    assert.match(guestRequest.messages.at(-1).content,/Plugin reference: Gmail/);
+    assert.ok(JSON.parse(guestRequest.context).attachments.some(item=>item.name==='Gmail' && item.text));
     await finishActivity(drafting,'Paste the thread you want summarized.');
     console.log('PASS named file read and guest plugin workflow shimmer in chat until the reply arrives');
+
+    await page.route('**/api/accounts/status',route=>route.fulfill({json:{gmail:{configured:true,connected:true}}}));
+    await page.route('**/api/accounts/gmail/list?*',route=>{
+      assert.equal(new URL(route.request().url()).searchParams.get('q'),'launch');
+      return route.fulfill({json:{items:[{id:'launch-thread'}]}});
+    });
+    await page.route('**/api/accounts/gmail/message?id=launch-thread',route=>
+      route.fulfill({json:{subject:'Launch',from:'Sam',body:'Launch moves to Thursday.'}}));
+    await page.evaluate(()=>startPluginScout(pluginApps.find(app=>app.name==='Gmail'),'Find the launch date in my inbox.'));
+    const lookup=await nextModelCall();
+    await page.locator('#assistant-send').click();
+    const search=await lookup.promise;
+    assert.deepEqual(search.request().postDataJSON().connectedApps,['gmail']);
+    const next=await nextModelCall();
+    await search.fulfill({json:{appSearch:{app:'gmail',query:'launch'}}});
+    const result=await next.promise;
+    assert.match(result.request().postDataJSON().context,/Launch moves to Thursday/);
+    assert.deepEqual(result.request().postDataJSON().connectedApps,[]);
+    await finishActivity(result,'The launch is Thursday.');
+    console.log('PASS authorized guest Gmail lookup supplies the selected message to Scout');
   } finally {
     await browser?.close();
     if (server) await new Promise(resolve => server.close(resolve));

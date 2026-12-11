@@ -3,8 +3,8 @@ const driveService = key => key === 'drive' || key === 'onedrive';
 const cloudEndpoint = (key,action) => '/api/accounts/' + key + '/' + action;
 let activeMailbox = null;
 
-async function accountRequest(key,action,data) {
-  const response = await fetch(cloudEndpoint(key,action),{method:data ? 'POST' : 'GET',cache:'no-store',
+async function accountRequest(key,action,data,signal) {
+  const response = await fetch(cloudEndpoint(key,action),{method:data ? 'POST' : 'GET',cache:'no-store',signal,
     ...(data ? {headers:{'Content-Type':'application/json','X-Workspace-Calendar':'1'},body:JSON.stringify(data)} : {})});
   const result = await response.json();
   if (!response.ok) throw Error(result.error || 'Account request failed.');

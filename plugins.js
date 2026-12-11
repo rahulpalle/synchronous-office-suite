@@ -143,7 +143,7 @@ let pluginAccounts = {};
 let pluginAccountsRequest = 0;
 
 async function refreshPluginAccounts() {
-  if (!workspaceHasServer) return;
+  if (!workspaceHasProviderAPI) return;
   const request = ++pluginAccountsRequest;
   try {
     const response = await fetch('/api/accounts/status', {cache:'no-store', signal:AbortSignal.timeout(10000)});
@@ -287,7 +287,7 @@ function managePluginAccount(app) {
     'Google Calendar': () => {navigate('Calendar');calendarAccounts();},
     'Microsoft OneNote': () => {navigate('Notes');oneNoteDialog();}
   };
-  if (!workspaceHasServer || !routes[app.name]) return;
+  if (!workspaceHasProviderAPI || !routes[app.name]) return;
   routes[app.name]();
 }
 
@@ -297,7 +297,7 @@ function openPluginDetail(app) {
 }
 
 function attachScoutPlugin(app) {
-  addAssistantAttachment(app.name,app.name+' · '+app.description,{plugin:true});
+  addAssistantAttachment(app.name,app.name+' · '+app.description+'. App reference only. Private account data is available only through an authorized tool or material the user supplies.',{plugin:true});
 }
 
 function startPluginScout(app,prompt) {
@@ -321,7 +321,7 @@ function pluginDetailActions(app, added, infoHeading) {
   const options = [
     ['View app information', () => infoHeading.focus()]
   ];
-  if (workspaceHasServer && pluginAccountKeys.has(app.name)) {
+  if (workspaceHasProviderAPI && pluginAccountKeys.has(app.name)) {
     options.push(['Account settings', () => managePluginAccount(app)]);
   }
   if (added) options.push(['Remove from workspace', () => {

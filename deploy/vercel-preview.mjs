@@ -67,6 +67,7 @@ const workspaceHtml=html.replace(openingScript,'<script data-wasm="office/runtim
 await writeFile(join(files,'index.html'),workspaceHtml.replace(storageScript,'<script src="preview-mode.js" defer></script>\n'+storageScript));
 await writeFile(join(output,'config.json'),JSON.stringify({
   version:3,crons:[{path:'/api/sheet-refresh',schedule:'0 7 * * *'}],routes:[
+    {src:'^/api/((?:accounts|calendars|onenote)/[a-z/]+)$',dest:'/api/collab?space=providers&route=$1'},
     {src:'/(.*)',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},continue:true},
     {src:'^/office/runtime/soffice\\.'+runtimeHash+'\\.js$',headers:{'Cache-Control':'public, max-age=31536000, immutable','Cross-Origin-Resource-Policy':'same-origin'},continue:true},
     ...binaries.map(({name,mime,url})=>({src:'^/office/runtime/'+url.replaceAll('.','\\.')+'$',dest:'/office/runtime/'+name,

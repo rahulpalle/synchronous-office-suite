@@ -37,7 +37,8 @@ function resolvedAssistantModel() {
   const preferred=$('settings-model').value;
   if (preferred && preferred!==':auto') return preferred;
   const connected=[...$('settings-model').options].filter(option=>![':auto','local'].includes(option.value));
-  return (connected.find(option=>option.value.startsWith('personal:')) || connected[0])?.value || 'local';
+  const preferredGuest=assistantGuestMode && connected.find(option=>option.value.startsWith('claude-'));
+  return (connected.find(option=>option.value.startsWith('personal:')) || preferredGuest || connected[0])?.value || 'local';
 }
 
 function applyWorkspacePreference(name) {
@@ -92,9 +93,8 @@ async function refreshAssistantModels() {
   refresh.disabled=true;
   try{
     const response=await fetch(scoutEndpoint('models'),{cache:'no-store',signal:AbortSignal.timeout(10000)});
-    const signedOut=response.status===401 && workspaceStaticPreview;
-    if(!response.ok && !signedOut)throw Error('Could not load models from the workspace server.');
-    const {models,personalModel,personalStorage,reasoningLevels,guest}=signedOut?{}:await response.json();if(request!==modelRequest)return;
+    if(!response.ok)throw Error('Could not load models from the workspace server.');
+    const {models,personalModel,personalStorage,reasoningLevels,guest}=await response.json();if(request!==modelRequest)return;
     assistantGuestMode=guest===true;
     reasoningLevelsByModel=reasoningLevels || {};
     const select=$('settings-model');
@@ -104,8 +104,7 @@ async function refreshAssistantModels() {
     applyWorkspacePreference('assistantModel');
     $('settings-key-storage').textContent=personalStorage==='account'?'Your API key is encrypted in your account.':'The server keeps this connection in memory for up to 12 hours.';
     if(!$('settings-model-id').value || personalModel)$('settings-model-id').value=personalModel || '';
-    status.textContent=assistantGuestMode?'Guest Scout creates files in this browser. Sign in for attachments, AI editing, and cloud sharing.':
-      signedOut?'Sign in to use connected Scout models.':(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
+    status.textContent=(models?.length || personalModel)?'Connected models receive your message, conversation history, and selected context.':
       'Built-in actions are ready. Connect a model for open-ended requests.';
   }catch(error){if(request===modelRequest)status.textContent='Could not refresh connected models. Built-in actions are available.';}
   finally{if(request===modelRequest)refresh.disabled=false;}
@@ -120,7 +119,7 @@ const settingsProviders=[
 async function loadSettingsConnections() {
   const target=$('settings-providers'),refresh=$('settings-connections-refresh');
   const generation=++connectionsRequest;
-  if(!workspaceHasServer){target.textContent='Account connections require a workspace server.';refresh.hidden=true;return;}
+  if(!workspaceHasProviderAPI){target.textContent='Account connections require a workspace server.';refresh.hidden=true;return;}
   target.textContent='Checking connections…';refresh.disabled=true;
   try{
     const response=await fetch('/api/accounts/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});
@@ -198,7 +197,6 @@ async function loadSettingsUsage() {
   const days=$('settings-usage-range').value;
   try {
     const response=await fetch(scoutEndpoint('usage','days='+days),{cache:'no-store',signal:AbortSignal.timeout(10000)});
-    if(response.status===401 && workspaceStaticPreview)throw Error('Sign in to view Scout usage.');
     if(!response.ok)throw Error('Could not load AI usage.');
     const {rows,scope}=await response.json();
     if(request!==usageRequest)return;

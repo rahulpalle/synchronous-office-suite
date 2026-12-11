@@ -15,7 +15,7 @@ function renderNotes(host) {
   archive.setAttribute('aria-pressed', String(noteBoard.archive));
   const imports = libraryPopup('Import', 'import');
   imports.panel.append(button('Google Keep JSON', importKeepNotes));
-  if (workspaceHasServer) imports.panel.append(button('OneNote pages', () => oneNoteDialog()));
+  if (workspaceHasProviderAPI) imports.panel.append(button('OneNote pages', () => oneNoteDialog()));
   imports.panel.addEventListener('click', event => {
     if (event.target.closest('button')) imports.panel.hidePopover();
   }, {capture: true});
@@ -366,6 +366,6 @@ function noteFileActions(file) {
     closeFileMenu();const drawing=create('Drawing',file.name+' · Sketch',structuredClone(file.note.sketch));drawing.parent=file.parent;
     if(save([...files,drawing])) openWorkspaceFile(drawing);
   }));
-  if (workspaceHasServer) tools.push(button('Copy to OneNote',() => {closeFileMenu();oneNoteDialog(file);}));
+  if (workspaceHasProviderAPI) tools.push(button('Copy to OneNote',() => {closeFileMenu();oneNoteDialog(file);}));
   return tools;
 }

@@ -358,6 +358,11 @@ function syncAssistantConversation() {
           const icon=link.record ? (target.type==='meeting'?'video':target.type==='event'?'calendar':'draft') : types[target.type]?.[0];
           if(icon)open.prepend(workspaceAppIcon(icon));
           entry.append(open);
+          if(target.type==='draft' && ['gmail','outlook'].includes(link.mailbox)){
+            entry.append(button('Review in '+cloudApps[link.mailbox],()=>{
+              composeCloudMail(link.mailbox,{to:target.recipient,subject:target.title,body:target.body},render);
+            },'assistant-file-link'));
+          }
         }
       }
       if(detail.length) entry.append(element('small',detail.join(' · '),'assistant-message-source'));
@@ -469,10 +474,6 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
       'I found '+count+' in '+scope.label+'.';
   }
   if (!/^(?:(?:please|can you|could you|would you)\s+)*(?:summari[sz]e\b|(?:give me )?(?:an? )?(?:summary|overview)\b)/i.test(prompt)) {
-    const connection = $('settings-model-state').textContent;
-    if (workspaceStaticPreview && connection === 'Sign in to use connected Scout models.') {
-      return 'Sign in to use a connected model for this question. I can still help with workspace commands.';
-    }
     return 'I can help with workspace commands. To answer this question, select a connected model in Scout or check Settings → Assistant.';
   }
   const sections = [];
@@ -868,6 +869,16 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
   let clockZones;
   let webResearch='';
+  const appSources=new Map();
+  for(const source of sources){
+    const key=source.plugin && pluginAccountKeys.get(source.name);
+    if(key && Object.hasOwn(cloudApps,key))appSources.set(key,source);
+  }
+  if(appSources.size){
+    await refreshPluginAccounts();
+    request.signal.throwIfAborted();
+    for(const key of appSources.keys())if(!pluginAccounts[key]?.connected)appSources.delete(key);
+  }
   async function query(allowRead,webQuery){
     const usedSources=[];
     const context={page:scope && {name:scope.label.slice(0,300),text:scope.text.slice(0,14000)},files:[...included.values()],
@@ -884,24 +895,22 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       if(item.text)context.attachments.push(item);
       if(item.text || source.image)usedSources.push(source);
     }
-    // Guests can use public catalog references. File contents stay out of guest requests.
-    const guestPlugins=assistantGuestMode ? sources.filter(source=>source.plugin && pluginApps.some(app=>app.name===source.name)) : [];
-    const activity=(webQuery?'Searching the web':clockZones?'Checking the time':'') || assistantSourceActivity(assistantGuestMode ? guestPlugins : usedSources) ||
+    const activity=(webQuery?'Searching the web':clockZones?'Checking the time':'') || assistantSourceActivity(usedSources) ||
       (selection ? 'Reviewing the selection' : '');
     setAssistantProgress(request,activity);
-    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),webQuery ? 55000 : !assistantGuestMode && reasoningEffort ? 95000 : 45000);
+    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),webQuery ? 55000 : reasoningEffort ? 95000 : 45000);
     const thinking=activity ? null : setTimeout(()=>setAssistantProgress(request,'Thinking'),220);
     try {
-      let messages=history;
-      if(guestPlugins.length){
-        const last=history.at(-1);
-        messages=[...history.slice(0,-1),{...last,content:'Plugin reference: '+guestPlugins.map(app=>app.name).join(', ')+'\n'+last.content}];
+      const payload={timeZone,clockZones,webQuery,webResearch:webResearch || undefined,...(webQuery ?
+        {model,messages:[{role:'user',content:webQuery}],context:''} :
+        {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:[...history],context:JSON.stringify(context),connectedApps:[...appSources.keys()],
+          images:sources.filter(source=>source.image).map(source=>source.image)})};
+      let bytes=new Blob([JSON.stringify(payload)]).size;
+      while(bytes>512000 && payload.messages.length>1){
+        bytes-=new Blob([JSON.stringify(payload.messages.shift())]).size+1;
       }
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({timeZone,clockZones,webQuery,webResearch:webResearch || undefined,...(webQuery ?
-          {model,messages:[{role:'user',content:webQuery}],context:''} : assistantGuestMode ?
-          {model,messages,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
-          images:sources.filter(source=>source.image).map(source=>source.image)})}),
+        body:JSON.stringify(payload),
         signal:request.signal});
       const result=await response.json();
       if(!response.ok)throw Object.assign(Error(result.error || 'The model request failed.'),{status:response.status});
@@ -918,6 +927,25 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   for(let remaining=3;;){
     const canRead=remaining>0 && [...included.keys()].some(id=>!readIds.has(id));
     result=await query(canRead);
+    if(result.appSearch){
+      const {app,query:term}=result.appSearch;
+      const source=appSources.get(app);
+      if(!source || typeof term!=='string')throw Error('That app is outside the selected context.');
+      setAssistantProgress(request,'Searching '+source.name);
+      const {items}=await accountRequest(app,'list?'+new URLSearchParams({q:term}),undefined,request.signal);
+      let matches;
+      if(driveService(app))matches=items.slice(0,15).map(({name,folder,updated,web})=>({name,folder,updated,web}));
+      else{
+        matches=await Promise.all(items.slice(0,5).map(async item=>{
+          const mail=await accountRequest(app,'message?id='+encodeURIComponent(item.id),undefined,request.signal);
+          return {subject:mail.subject,from:mail.from,date:mail.date,body:plainMail(mail).slice(0,1800)};
+        }));
+      }
+      request.signal.throwIfAborted();
+      source.text=JSON.stringify({provider:source.name,query:term,matches});
+      appSources.delete(app);
+      continue;
+    }
     if(result.clockZones && !clockZones){
       clockZones=result.clockZones;
       continue;
@@ -1035,10 +1063,6 @@ async function runAssistantMessage(value) {
     /^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dash?b(?:oa|ao)rd\b/i.test(prompt.replace(/\s+/g,' '));
   if(sampleFinancialDashboard)artifactType='Chart';
   const model = resolvedAssistantModel();
-  if(assistantGuestMode && model!=='local' && (useSelection || attached.some(source=>!source.plugin))){
-    $('assistant-status').textContent='Sign in to use attachments or edit existing files with Scout.';
-    return;
-  }
   if (model==='local' && attached.some(source=>source.image)) {
     $('assistant-status').textContent = 'Choose a connected model to read image or video attachments.';
     return;
@@ -1060,7 +1084,7 @@ async function runAssistantMessage(value) {
   }
   assistantNewTabs.delete(id);
   assistantDraftParents.delete(id);
-  const history = assistantConversation(id).content.slice(-12).map(m=>({role:m.role === 'assistant'?'assistant':'user',content:messageText(m).slice(0,12000)}));
+  const history = assistantConversation(id).content.slice(-80).map(m=>({role:m.role === 'assistant'?'assistant':'user',content:messageText(m).slice(0,12000)}));
   if(unfinished)history.at(-1).content=prompt;
   $('assistant-prompt').value = '';
   assistantAttachments.clear();
@@ -1249,6 +1273,13 @@ async function runAssistantMessage(value) {
       const previous=conversation?.content.findLast(m=>m.role==='assistant' && m.links?.some(l=>!l.record));
       const last=previous?.links.filter(l=>!l.record).at(-1)?.id;
       const plan=prepareAssistantActions(actions,scope || (project ? {parent:project.id} : null),attached,last);
+      const mailboxes=attached.filter(source=>source.plugin).map(source=>pluginAccountKeys.get(source.name))
+        .filter(key=>['gmail','outlook'].includes(key) && pluginAccounts[key]?.connected);
+      if(mailboxes.length===1){
+        for(const link of plan.links){
+          if(plan.records.some(record=>record.id===link.id && record.type==='draft'))link.mailbox=mailboxes[0];
+        }
+      }
       if(attachMeetingRooms){
         const beforeFiles=files,beforeRecords=workspaceRecords;
         for(const record of plan.records)if(record.type==='meeting'){

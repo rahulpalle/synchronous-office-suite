@@ -28,6 +28,7 @@ const {chromium}=require('playwright');
       }
       await page.goto(base);
       await page.evaluate(()=>showFileAccess(files.find(file=>file.type==='Note' && !file.trash)));
+      await btn(page,'Sign in with a username').click();
       await page.getByLabel('Username',{exact:true}).fill(user);
       await page.getByLabel('Password',{exact:true}).fill(password);await btn(page,'Create account').click();
       await btn(page,'Create restricted link').waitFor();
@@ -45,7 +46,7 @@ const {chromium}=require('playwright');
     const link=await dialog.getByLabel('Restricted link').inputValue();
     const id=new URL(link).searchParams.get('sharedFile');assert.ok(id);
     for(const [i,r] of [[1,'editor'],[2,'viewer']]){
-      await dialog.getByLabel(server?'Member email':'Member username').fill(users[i]);await dialog.getByLabel('Access',{exact:true}).selectOption(r);
+      await dialog.getByLabel(server?'Member email':'Username or guest ID').fill(users[i]);await dialog.getByLabel('Access',{exact:true}).selectOption(r);
       await btn(dialog,'Grant access').click();await dialog.getByLabel('Role for '+users[i]).waitFor();
     }
     const api=async(p,action,data)=>{
@@ -159,7 +160,7 @@ const {chromium}=require('playwright');
       await btn(owner,'Actions for '+workbook).click();await btn(owner.locator('#file-menu'),'Share').click();
       await btn(dialog,'Create restricted link').click();
       const sheetLink=await dialog.getByLabel('Restricted link').inputValue();
-      await dialog.getByLabel('Member username').fill(users[1]);await dialog.getByLabel('Access',{exact:true}).selectOption('editor');
+      await dialog.getByLabel('Username or guest ID').fill(users[1]);await dialog.getByLabel('Access',{exact:true}).selectOption('editor');
       await btn(dialog,'Grant access').click();await dialog.getByLabel('Role for '+users[1]).waitFor();
       await editor.goto(sheetLink);await btn(editor,'Open in editor').click();await btn(dialog,'Open in editor').click();
       async function setCell(page,cell,value){
