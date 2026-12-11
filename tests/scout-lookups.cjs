@@ -14,6 +14,25 @@ async function main() {
         anthropicKey:'fixture', models:['claude-opus-5-5'],
         async queryModel(url, request) {
           const body = JSON.parse(request.body);
+          const prompt=body.messages.at(-1).content;
+          if(Array.isArray(prompt)){
+            const current=prompt[0].text.split('User request:\n').at(-1);
+            if(current==='What time is it?'){
+              if(body.tools.some(tool=>tool.name==='get_current_time'))
+                return Response.json({content:[{type:'tool_use',name:'get_current_time',input:{zones:['America/New_York']}}]});
+              assert.match(body.system,/Clock readings: America\/New_York = /);
+              return Response.json({content:[{type:'text',text:body.system.split('Clock readings: ')[1]}]});
+            }
+            if(current==='what 14 squared'){
+              assert.doesNotMatch(body.system,/Clock readings:|Current UTC time:/);
+              assert.ok(body.messages.some(message=>message.role==='assistant'));
+              return Response.json({content:[{type:'text',text:'14² = **196**.'}]});
+            }
+            if(current==='and half of that?'){
+              assert.ok(body.messages.some(message=>message.role==='assistant' && JSON.stringify(message).includes('196')));
+              return Response.json({content:[{type:'text',text:'Half is **98**. In code, write `196 ** 1`.'}]});
+            }
+          }
           if (body.tools.some(tool => tool.name === 'request_web_search')) {
             return Response.json({content:[{type:'tool_use', name:'request_web_search', input:{query:question, continueTask:false}}]});
           }
@@ -47,44 +66,35 @@ async function main() {
       await page.locator('#assistant-send').click();
     };
     const reply = page.locator('#assistant-thread .assistant-assistant');
-    async function checkClock(prompt,zone) {
-      const before=await reply.count();
-      const start=Date.now();
+    async function modelAnswer(prompt){
+      const before=await reply.count(),requests=posts;
       await ask(prompt);
-      await reply.nth(before).waitFor({timeout:7000});
-      const format=new Intl.DateTimeFormat('en-US',{timeZone:zone,hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-      const text=await reply.nth(before).innerText();
-      assert.ok([start,Date.now()].some(value=>text.includes(format.format(value))),text);
+      await page.waitForFunction(count=>document.querySelectorAll('#assistant-thread .assistant-assistant').length>count ||
+        (!assistantRequests.size && document.querySelector('#assistant-status').textContent),before,{timeout:95000});
       assert.equal(await page.locator('#assistant-status').textContent(),'');
+      assert.ok(posts>requests,'Expected a connected-model request for '+prompt);
       assert.equal(await page.locator('#assistant-thread .assistant-progress').count(),0);
-      assert.equal(posts,0);
-      return text;
+      return reply.nth(before).locator('p').innerText();
     }
-    assert.match(await checkClock('What time is it in Tokyo?','Asia/Tokyo'),/Tokyo/);
-    await page.evaluate(()=>{
-      setWorkspacePreference('assistantContext','workspace');
-      const file=create('Note','Clock context example','Sample notes');
-      save([...files,file]);
-      writeAssistantMessage(assistantConversation(),'assistant','Created Clock context example.',{links:[{id:file.id,name:file.name}]});
-      syncAssistantConversation();
-    });
-    await checkClock('What time is it?','America/New_York');
-    assert.deepEqual(await page.evaluate(()=>assistantConversation().content.at(-2).sources),[]);
-    await checkClock('can u tell me the time rn','America/New_York');
-    console.log('PASS guest clock returned local and Tokyo times, including after a file result, with zero model requests');
-
-    if(process.env.SCOUT_CLOCK_ONLY==='1'){
-      const endpoint=process.env.SCOUT_LIVE_LOOKUP_URL?'/api/collab?space=files&action=scout':'/api/assistant';
-      const model=await page.evaluate(()=>resolvedAssistantModel());
-      const legacy=await page.request.post(base+endpoint,{headers:{origin:new URL(base).origin},data:{
-        model,context:'',messages:[{role:'user',content:'what time is it?'}]
-      }});
-      const result=await legacy.json();
-      assert.equal(legacy.status(),200,JSON.stringify(result));
-      assert.match(result.text,/\d{1,2}:\d{2}/);
-      assert.ok(!result.clockZones);
-      console.log('PASS older guest request received a complete time answer:',result.text);
-      return;
+    const start=Date.now();
+    const time=await modelAnswer('What time is it?');
+    const format=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});
+    const normalized=time.replace(/[\u00a0\u202f]/g,' ').toUpperCase();
+    assert.ok([start,Date.now()].some(now=>{
+      const [hour,period]=format.format(now).replace(/[\u00a0\u202f]/g,' ').split(' ');
+      return normalized.includes(hour) && normalized.includes(period);
+    }),time);
+    const math=await modelAnswer('what 14 squared');
+    assert.match(math,/\b196\b/);
+    assert.doesNotMatch(math,/\*\*|\b(?:AM|PM|EST|EDT|UTC|time|December)\b|\d:\d{2}/i);
+    console.log('PASS new question answered separately:',math,'('+posts+' Scout requests across both turns)');
+    if(process.env.SCOUT_CLOCK_ONLY==='1')return;
+    if(!process.env.SCOUT_LIVE_LOOKUP_URL){
+      assert.equal(await reply.last().locator('p strong').textContent(),'196');
+      const followup=await modelAnswer('and half of that?');
+      assert.ok(followup.includes('98'));
+      assert.equal(await reply.last().locator('code').innerText(),'196 ** 1');
+      console.log('PASS a genuine follow-up retained context and formatted text rendered correctly');
     }
 
     const previousReplies=await reply.count();

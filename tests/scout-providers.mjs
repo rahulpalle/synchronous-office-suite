@@ -57,26 +57,45 @@ test('Scout routes OpenAI and Claude through the same selected-file and artifact
   }
 });
 
-test('a simple clock request gets displayable text even from a guest tab predating clock tools',async()=>{
-  let providerCalls=0;
-  const handler=createScoutHandler({anthropicKey:'fixture',models:['claude-opus-5-5'],queryModel:async()=>{
-    providerCalls++;
-    return Response.json({content:[{type:'tool_use',name:'get_current_time',input:{zones:['UTC']}}]});
+test('older guest clients receive the model’s final answer after a clock tool call',async()=>{
+  const calls=[];
+  const handler=createScoutHandler({anthropicKey:'fixture',models:['claude-opus-5-5'],queryModel:async(url,options)=>{
+    const body=JSON.parse(options.body);
+    calls.push(body);
+    return Response.json({content:body.tools.some(tool=>tool.name==='get_current_time') ?
+      [{type:'tool_use',name:'get_current_time',input:{zones:['Europe/Paris']}}] :
+      [{type:'text',text:'A reply written by the provider using the clock reading.'}]});
   }});
-  for(const [prompt,timeZone,expectedZone,visitorZone] of [
-    ['what time is it?',undefined,'UTC'],['what time is it?',undefined,'Europe/Paris','Europe/Paris'],
-    ['can u tell me the time rn','America/New_York','America/New_York','Europe/Paris'],
-    ['time in Tokyo please',undefined,'Asia/Tokyo']
-  ]){
-    const body={model:'claude-opus-5-5',context:'',messages:[{role:'user',content:prompt}],timeZone};
-    const start=Date.now();
-    const result=await handler({method:'POST',headers:{'content-type':'application/json','x-vercel-ip-timezone':visitorZone},scoutGuest:true,body},
-      new EventEmitter(),'/api/assistant',(status,value)=>({status,value}));
-    assert.equal(result.status,200);
-    const format=new Intl.DateTimeFormat(undefined,{timeZone:expectedZone,hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-    assert.ok([start,Date.now()].some(now=>result.value.text?.includes(format.format(now))),JSON.stringify(result.value));
+  const body={model:'claude-opus-5-5',context:'',messages:[{role:'user',content:'what time is it?'}]};
+  const response=await handler({method:'POST',headers:{'content-type':'application/json','x-vercel-ip-timezone':'Europe/Paris'},
+    scoutGuest:true,body},new EventEmitter(),'/api/assistant',(status,value)=>({status,value}));
+  assert.deepEqual(response,{status:200,value:{text:'A reply written by the provider using the clock reading.'}});
+  assert.equal(calls.length,2);
+  assert.match(calls[0].system,/user’s time zone is Europe\/Paris/);
+  assert.doesNotMatch(calls[0].system,/Clock readings:|Current UTC time:/);
+  assert.match(calls[1].system,/Clock readings: Europe\/Paris = .+\d:\d{2}/);
+});
+
+test('unanswered messages stay in history when the next question changes subject',async()=>{
+  for(const model of ['claude-opus-5-5','gpt-6.2-sol']){
+    let sent;
+    const handler=createScoutHandler({anthropicKey:'fixture',apiKey:'fixture',models:[model],queryModel:async(url,options)=>{
+      sent=JSON.parse(options.body);
+      return Response.json({content:[{type:'text',text:'From the model'}],output:[{content:[{type:'output_text',text:'From the model'}]}]});
+    }});
+    const messages=[{role:'user',content:'Remember my favorite number.'},{role:'assistant',content:'Which number?'},
+      {role:'user',content:'What time is it?'},{role:'user',content:'what 14 squared'}];
+    const body={model,context:'',messages};
+    const result=await handler({method:'POST',headers:{'content-type':'application/json'},body},new EventEmitter(),
+      '/api/assistant',(status,value)=>({status,value}));
+    assert.equal(result.value.text,'From the model');
+    const turns=sent.messages || sent.input;
+    assert.deepEqual(turns.map(turn=>turn.role),['user','assistant','user']);
+    const final=turns.at(-1).content;
+    const text=typeof final==='string'?final:final[0].text;
+    assert.match(text,/Earlier unanswered messages.+What time is it\?/s);
+    assert.ok(text.endsWith('User request:\nwhat 14 squared'));
   }
-  assert.equal(providerCalls,0);
 });
 
 test('Scout supplies real zoned clocks and isolates cited searches from conversation data',async()=>{
@@ -84,16 +103,16 @@ test('Scout supplies real zoned clocks and isolates cited searches from conversa
   const handler=createScoutHandler({apiKey:'fixture',anthropicKey:'fixture',models:['gpt-6.2-sol','claude-opus-5-5'],
     queryModel:async(url,req)=>{sent=JSON.parse(req.body);return Response.json(answer);}});
   const call=(model,extra={},guest=false)=>handler({method:'POST',headers:{'content-type':'application/json'},scoutGuest:guest,
-    body:{model,context:'private workspace',messages:[{role:'user',content:'private conversation'}],timeZone:'America/New_York',...extra}},
+    body:{model,context:'private workspace',messages:[{role:'user',content:'private conversation'}],timeZone:'America/New_York',clockFollowup:true,...extra}},
     new EventEmitter(),'/api/assistant',(status,value)=>({status,value}));
   answer={content:[{type:'tool_use',name:'get_current_time',input:{zones:['Asia/Kathmandu','Europe/London']}}]};
   const clock=await call('claude-opus-5-5',{},true);
   assert.deepEqual(clock.value.clockZones,['Asia/Kathmandu','Europe/London']);
-  assert.match(clock.value.text,/Kathmandu.+\d:\d{2}[\s\S]+London.+\d:\d{2}/);
+  assert.equal(clock.value.text,undefined);
   answer={content:[{type:'text',text:'Clock result.'}]};
   await call('claude-opus-5-5',clock.value,true);
   assert.match(sent.system,/Asia\/Kathmandu = .+Europe\/London = /);
-  assert.match(sent.system,/America\/New_York = /);
+  assert.match(sent.system,/user’s time zone is America\/New_York/);
   assert.ok(!sent.tools.some(tool=>tool.name==='get_current_time'));
 
   const text='IANA publishes the database.',url='https://www.iana.org/time-zones',title='Time Zone Database';
