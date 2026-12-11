@@ -384,6 +384,7 @@ function renderAssistantProgress(history,request) {
     line.setAttribute('role','status');
     history.append(line);
   }
+  line.classList.toggle('assistant-thinking',text==='Thinking');
   line.textContent=text;
   if(follow)history.scrollTop=history.scrollHeight;
 }

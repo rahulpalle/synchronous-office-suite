@@ -71,6 +71,7 @@ async function main() {
       await ask(prompt);
       const route=await incoming.promise;
       await thinking.waitFor();
+      assert.equal(await thinking.evaluate(line=>getComputedStyle(line,'::before').content),'none');
       assert.ok(!route.request().postDataJSON().messages.some(message=>message.content==='Thinking'));
       return route;
     };
