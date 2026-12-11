@@ -984,7 +984,7 @@ function renderHome() {
   tools.append(card('Projects', 'project', 'Project', byType('Project')),
     card('Folders', 'folder', 'Folders', byType('Folder')),
     card('Chats', 'scout', 'Chats', byType('Chat')),
-    card('Reviews', 'review', null, [], 'Review requests aren’t available yet.'));
+    card('Reviews', 'review', null, [], 'No reviews yet.'));
   const activity=card('Activity','activity','Activity',[]);
   activity.querySelector('.home-empty').remove();
   renderActivityHeatmap(activity);
@@ -992,7 +992,7 @@ function renderHome() {
   const notification=homeNotificationText();
   const statusCards = element('div', '', 'home-dashboard');
   statusCards.append(
-    card('Shared', 'link', workspaceStaticPreview ? 'Shared' : null, fileRows(available.filter(file=>existingSharedId(file))), 'No shared files opened here yet.'),
+    card('Shared', 'link', workspaceStaticPreview ? 'Shared' : null, fileRows(available.filter(file=>existingSharedId(file))), 'No shared files yet.'),
     card('Notifications', 'bell', openNotifications,
       notification?[{title:notification,open:openNotifications}]:[], 'No notifications yet.'),
     activity,

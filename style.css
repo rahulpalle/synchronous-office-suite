@@ -197,7 +197,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-launch{color:var(--text);display:inline-flex;align-items:center;padding:8px}
 #sidebar-toggle{background:transparent;color:var(--nav-icon)}
 #sidebar-toggle:is(:hover,:focus-visible){background:var(--chrome-hover);color:var(--nav-icon-hover)}
-.home-grid{--home-card-height:146px;--home-card-icon-size:18px;--home-shortcut-icon-size:20px;display:grid;gap:12px;min-width:0}
+.home-grid{--home-card-height:146px;--home-card-icon-size:18px;--home-shortcut-icon-size:20px;--home-row-height:29px;--home-plugin-size:22px;display:grid;gap:12px;min-width:0}
 .home-launcher{min-width:0;padding-block:2px}
 .home-panel h2{margin:0;font-size:13px}
 .home-shortcuts{display:flex;align-items:center;gap:3px;overflow-x:auto;scrollbar-width:thin}
@@ -214,7 +214,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel-arrow{margin-inline-start:auto;color:var(--muted)}
 .home-panel-link[data-home-card="Starred"] .outline-icon{color:#ffd269;fill:currentColor}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
-.home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
+.home-item{min-height:var(--home-row-height,29px);padding:4px 3px;font-size:12px;border-radius:5px}
 .home-item > .outline-icon{color:var(--nav-icon)}
 .home-item-title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .home-activity-grid{--activity-square:9px;display:grid;width:100%;grid-template-columns:26px repeat(var(--activity-weeks,1),var(--activity-square));grid-template-rows:11px repeat(7,var(--activity-square));gap:2px;align-items:center;padding:3px 3px 0}
@@ -247,22 +247,20 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-item time{grid-column:3;justify-self:end;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .home-grid :is(.home-shortcut,.home-panel-link,.home-item):hover{background:var(--chrome-hover)}
 .home-empty{font-size:12px;margin:7px 3px;color:var(--muted)}
-.home-plugin-row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:3px 3px 2px}
-.home-plugin-row button{display:grid;place-items:center;min-width:0;min-height:28px;padding:2px;border:0;background:transparent}
+.home-plugin-row{display:grid;grid-template-columns:repeat(5,minmax(0,var(--home-plugin-size)));justify-content:space-between;gap:0 4px;margin-top:2px;padding-inline:3px}
+.home-plugin-row button{display:grid;place-items:center;min-width:0;min-height:var(--home-row-height);padding:0;border:0;background:transparent}
 .home-plugin-row button:hover{background:var(--chrome-hover)}
-.home-plugin-row .plugin-icon,.home-plugin-row img{width:min(100%,22px);height:auto;aspect-ratio:1}
+.home-plugin-row .plugin-icon,.home-plugin-row img{width:min(100%,var(--home-plugin-size));height:auto;aspect-ratio:1}
 
 @media(min-width:1200px){
   .content:has(> .home-grid:not([hidden])){max-width:none;padding-inline:clamp(24px,2.4vw,48px)}
-  .home-grid{--home-card-height:clamp(164px,15vh,180px);--home-card-icon-size:20px;--home-shortcut-icon-size:24px;gap:14px}
+  .home-grid{--home-card-height:clamp(164px,15vh,180px);--home-card-icon-size:20px;--home-shortcut-icon-size:24px;--home-row-height:32px;--home-plugin-size:24px;gap:14px}
   .home-dashboard{gap:14px}
   .home-panel{padding:8px 12px 10px}
   .home-panel-link{min-height:38px;font-size:15px;padding-block:8px}
   .home-item,.home-empty{font-size:14px}
-  .home-item{min-height:32px}
   .home-item time{font-size:12px}
   .home-shortcut{min-height:57px;font-size:13px}
-  .home-plugin-row :is(.plugin-icon,img){width:min(100%,24px)}
 }
 
 
