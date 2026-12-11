@@ -538,6 +538,7 @@ function initializeWorkspaceSettings(){
     const initials=(name || email?.split('@')[0] || '').trim().split(/[\s._-]+/).filter(Boolean).slice(0,2)
       .map(part=>[...part][0].toLocaleUpperCase()).join('');
     avatar.replaceChildren(initials || outlineIcon('profile'));
+    libraryPreviews.refreshPeople();
     $('sidebar-profile-name').textContent=accountName;
     $('sidebar-profile-plan').textContent=accountMode;
     $('sidebar-profile').title=accountName+' · '+accountMode;

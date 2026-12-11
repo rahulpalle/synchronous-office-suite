@@ -1265,7 +1265,9 @@ function libraryFileEntry(file, useGrid, customPreview) {
   if (useGrid) {
     open.title = file.name;
     open.append(icon(file.type), nameLabel);
-    entry.append(open, customPreview || libraryPreviews.card(file), libraryPreviews.footer(file), actions);
+    const header = element('div', '', 'library-card-header');
+    header.append(open, actions);
+    entry.append(header, customPreview || libraryPreviews.card(file), libraryPreviews.footer(file));
   } else {
     open.append(icon(file.type),nameLabel);
     const name = element('td'), tools = element('td', '', 'actions-cell');

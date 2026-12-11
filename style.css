@@ -868,18 +868,20 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .library-grid,.notes-grid:not(.list){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(148px,18.5%,214px)),1fr));gap:12px}
 .library-grid{padding:14px 0}
 .library-grid:empty{display:none}
-.library-card,.note-card.library-card{position:relative;display:flex;flex-direction:column;min-width:0;width:100%;max-width:250px;padding:0;background:#0c0c0c;border:1px solid var(--line);border-radius:9px}
+.library-card,.note-card.library-card{--card-icon-column:30px;--card-row-inset:4px;position:relative;display:flex;flex-direction:column;min-width:0;width:100%;max-width:250px;padding:0;background:#0c0c0c;border:1px solid var(--line);border-radius:9px}
 .library-card:hover,.library-card:focus-within{border-color:#4a4a4a}
-.library-card-open{display:flex;align-items:center;gap:8px;min-width:0;height:38px;padding:0 34px 0 10px;border:0;border-radius:inherit;background:transparent;text-align:left}
+.library-card-header{display:flex;align-items:center;padding-inline:var(--card-row-inset);border-radius:inherit}
+.library-card-open,.library-card-footer{display:grid;grid-template-columns:var(--card-icon-column) minmax(0,1fr);align-items:center;column-gap:2px}
+.library-card-open{flex:1;min-width:0;height:38px;padding:0;border:0;border-radius:inherit;background:transparent;text-align:left}
 .library-card-open::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit}
 .library-card-open:hover{background:transparent}
 .library-card-open:focus-visible{outline:none}
 .library-card-open:focus-visible::after{outline:2px solid var(--accent);outline-offset:1px}
-.library-card-open .file-icon{flex:none;display:inline-grid;place-items:center;margin:0;width:16px;height:16px;color:var(--nav-icon)}
+.library-card-open .file-icon{justify-self:center;display:grid;place-items:center;margin:0;width:16px;height:16px;color:var(--nav-icon)}
 .library-card-open .file-icon svg{width:16px;height:16px}
 .library-filename{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-card .library-filename{font-size:13px;font-weight:600}
-.library-card .file-actions{position:absolute;top:3px;right:3px;z-index:2}
+.library-card-header .file-actions{position:relative;z-index:2;width:var(--card-icon-column);height:var(--card-icon-column)}
 .library-card .action-dots{transform:rotate(90deg)}
 .library-card-preview{position:relative;container-type:size;flex:none;width:calc(100% - 14px);display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;min-width:0;margin:0 7px;aspect-ratio:3/2;overflow:hidden;border:1px solid #212121;border-radius:4px;background:#000;color:var(--text);pointer-events:none;user-select:none}
 .library-card-preview>img,.library-card-preview>svg,.grid-note-page>svg{display:block;width:100%;height:100%;object-fit:contain}
@@ -910,10 +912,11 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .grid-form-page strong{margin-top:.3em}.grid-form-line{display:block;border:1px solid #363636;height:1.35em;border-radius:3px}
 .grid-item-list>span{display:flex;align-items:center;gap:1.5cqw}.grid-item-list .file-icon,.grid-item-list svg{width:1.2em;height:1.2em;color:var(--nav-icon);flex:none}
 .grid-chat-page>span{padding:.32em .65em;max-width:90%;border-radius:7px;background:#202020;justify-self:end}.grid-chat-page>.grid-chat-reply{justify-self:start;background:transparent}
-.library-card-footer{display:flex;align-items:center;gap:5px;min-width:0;min-height:33px;padding:0 10px;color:var(--muted);font-size:12px}
+.library-card-footer{min-width:0;min-height:33px;padding-inline:var(--card-row-inset);color:var(--muted);font-size:12px}
+.library-card-byline{display:flex;align-items:center;gap:4px;min-width:0}
 .library-card-person{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .library-card-footer time{white-space:nowrap}
-.library-card-footer .sidebar-profile-avatar{width:18px;height:18px;margin-right:2px;font-size:9px}
+.library-card-footer .sidebar-profile-avatar{justify-self:center;width:18px;height:18px;font-size:9px}
 .library-card-footer .outline-icon{width:12px;height:12px}
 .note-card.library-card .grid-note-board{display:block;padding:12px;overflow:auto;font-size:12px}
 .grid-note-board .note-preview{margin:0 0 .4em}

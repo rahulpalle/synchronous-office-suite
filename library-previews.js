@@ -14,28 +14,34 @@ const libraryPreviews = (() => {
   function recordOpen(id) {
     try { localStorage.setItem(openedKey(id), String(Date.now())); } catch { /* Storage can be full. */ }
   }
+  function refreshPeople(rows = document.querySelectorAll('.library-card-footer')) {
+    const name = workspaceStorage.getItem(displayNameKey) || window.betaAccount?.email || 'You';
+    const profile = $('sidebar-profile-avatar');
+    for (const row of rows) {
+      const person = row.querySelector('.library-card-person');
+      person.textContent = person.title = name;
+      row.querySelector('.sidebar-profile-avatar').replaceChildren(profile?.firstChild?.cloneNode(true) || outlineIcon('profile'));
+    }
+  }
   function footer(file) {
     let opened;
     try { opened = Number(localStorage.getItem(openedKey(file.id))); } catch { /* Use the file timestamp. */ }
     const ownView = opened && !file.trash;
     const stamp = new Date(ownView ? opened : libraryFileTime(file));
-    const profileName = workspaceStorage.getItem('synchronous.displayName') || window.betaAccount?.email || 'You';
-    const label = ownView ? 'You opened' : file.trash ? 'Deleted' : file.sharedDocument ? 'Shared with you' : profileName;
     const row = element('span','','library-card-footer');
     const avatar = element('span','','sidebar-profile-avatar');
-    const profile = $('sidebar-profile-avatar');
     avatar.setAttribute('aria-hidden','true');
-    avatar.append(profile?.firstChild?.cloneNode(true) || outlineIcon('profile'));
-    const person=element('span',label,'library-card-person');
-    person.title=label;
-    row.append(avatar,person);
+    const byline=element('span','','library-card-byline');
+    byline.append(element('span','','library-card-person'));
+    row.append(avatar,byline);
     if (stamp.valueOf() && Number.isFinite(stamp.valueOf())) {
       const formatted=shortDate.format(stamp);
-      const time = element('time',ownView || file.trash ? formatted : 'Updated '+formatted);
+      const time = element('time',formatted);
       time.dateTime = stamp.toISOString();
-      time.title = (ownView ? 'Opened ' : file.trash ? 'Deleted ' : 'Updated ') + date.format(stamp);
-      row.append(element('span','·'),time);
+      time.title = date.format(stamp);
+      byline.append(element('span','·'),time);
     }
+    refreshPeople([row]);
     return row;
   }
   const observer = new IntersectionObserver(entries => {
@@ -500,5 +506,5 @@ const libraryPreviews = (() => {
     return localPage(file);
   }
 
-  return {card,reset,footer,recordOpen};
+  return {card,reset,footer,recordOpen,refreshPeople};
 })();

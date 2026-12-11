@@ -120,9 +120,34 @@ async function verify(browser,base,width){
     const action=await tile('Release brief').locator('.file-actions').boundingBox();
     const title=await tile('Release brief').locator('.library-card-open').boundingBox();
     assert.ok(action.x>title.x && action.y<title.y+title.height);
+    const cards=page.locator('#file-grid .library-card');
+    const layout=await cards.evaluateAll(nodes=>nodes.map(card=>{
+      const box=selector=>card.querySelector(selector).getBoundingClientRect();
+      const centerX=box=>box.x+box.width/2, centerY=box=>box.y+box.height/2;
+      const icon=box('.library-card-open .file-icon'), avatar=box('.sidebar-profile-avatar');
+      const dots=box('.action-dots'), name=box('.library-filename'), person=box('.library-card-person');
+      const footer=card.querySelector('.library-card-footer'), time=footer.querySelector('time');
+      const expectedDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'}).format(new Date(time.dateTime));
+      return {positions:[centerX(icon)-centerX(avatar),centerY(icon)-centerY(dots),centerY(icon)-centerY(name),
+        centerY(avatar)-centerY(person),name.x-person.x],text:footer.innerText.replace(/\s+/g,''),expectedDate,
+        clipped:footer.querySelector('.library-card-person').scrollWidth>person.width+1};
+    }));
+    for (const card of layout) {
+      assert.ok(card.positions.every(offset=>Math.abs(offset)<1),JSON.stringify(card.positions));
+      assert.equal(card.text,'You·'+card.expectedDate.replace(/\s+/g,''));
+      assert.ok(!card.clipped,'The guest name must fit alongside the date');
+    }
+    await page.evaluate(()=>{
+      workspaceStorage.setItem(displayNameKey,'Morgan Lee');
+      window.dispatchEvent(new StorageEvent('storage',{key:displayNameKey,newValue:'Morgan Lee'}));
+    });
+    assert.equal(await cards.first().locator('.library-card-person').textContent(),'Morgan Lee');
+    assert.equal(await cards.first().locator('.sidebar-profile-avatar').textContent(),'ML');
     await btn('Release workspace').click();
     await page.locator('#nav [data-view="Recent"]').click();
-    await tile('Release workspace').getByText('You opened',{exact:true}).waitFor();
+    await tile('Release workspace').getByText('Morgan Lee',{exact:true}).waitFor();
+    const opened=await tile('Release workspace').locator('.library-card-footer time').getAttribute('datetime');
+    assert.ok(Math.abs(Date.now()-Date.parse(opened))<60000,'A recently opened card uses its open date');
     await page.locator('#nav [data-view="Folders"]').click();await btn('Grid view').click();
     await tile('Ready to share').scrollIntoViewIfNeeded();
     await preview('Ready to share').getByText('No items yet',{exact:true}).waitFor();
