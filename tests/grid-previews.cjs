@@ -14,6 +14,7 @@ async function verify(browser,base,width){
     await page.goto(base+'?view=Slides');
     await btn('Grid view').click();
     await preview('Weekly review').getByText('Team discussion').waitFor();
+    const sparseWidth=(await tile('Weekly review').boundingBox()).width;
     await page.evaluate(async()=>{
       const slides=[['Project Golden','The business case for expanding our pilot','cover','',{background:'192B37',color:'F3FAFC',accent:'80CBB1'}]];
       const deck=create('Slide','Project Golden: The business case',slides);
@@ -46,7 +47,12 @@ async function verify(browser,base,width){
     await photo.waitFor();assert.equal(await photo.evaluate(el=>el.naturalWidth),160);
     assert.equal(await page.locator('iframe.office-frame').count(),0);
     const bounds=await source.boundingBox();
-    assert.ok(Math.abs(bounds.width/bounds.height-1.36)<0.04,JSON.stringify(bounds));
+    assert.ok(Math.abs(bounds.width/bounds.height-1.5)<0.04,JSON.stringify(bounds));
+    assert.ok(sparseWidth<=250 && Math.abs(sparseWidth-(await tile('Weekly review').boundingBox()).width)<1);
+    const slideBounds=await source.locator('.mini-slide').boundingBox();
+    assert.ok(Math.abs(slideBounds.width/slideBounds.height-16/9)<.04,JSON.stringify(slideBounds));
+    const columns=await page.locator('#file-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.ok(columns>=(width<600?2:4),String(columns)+' columns at '+width);
     const visibleWidth=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
     assert.ok(visibleWidth);
     await btn('Actions for Weekly review').click();await page.locator('#file-menu:popover-open').waitFor();await page.keyboard.press('Escape');
@@ -91,6 +97,18 @@ async function verify(browser,base,width){
     };
     await contains('Release brief','Release criteria');
     await contains('Imported brief','Release criteria');
+    for (const name of ['Release brief','Imported brief']) {
+      const geometry=await preview(name).locator('.grid-paper').evaluate(svg=>{
+        const box=svg.viewBox.baseVal, matrix=svg.getScreenCTM();
+        const content=svg.querySelector('.grid-doc-page');
+        return {pageWidth:box.width,layoutWidth:content.offsetWidth,scaleX:matrix.a,scaleY:matrix.d,
+          typeSize:parseFloat(getComputedStyle(content).fontSize)*matrix.d,
+          top:svg.getBoundingClientRect().top-svg.parentElement.getBoundingClientRect().top};
+      });
+      assert.ok(geometry.pageWidth>=750 && Math.abs(geometry.layoutWidth-geometry.pageWidth)<1);
+      assert.ok(Math.abs(geometry.scaleX-geometry.scaleY)<.001 && geometry.typeSize>1 && geometry.typeSize<5);
+      assert.ok(Math.abs(geometry.top)<=1.1,'Page should start at the top of the preview');
+    }
     assert.equal(await preview('Imported brief').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(0, 0, 0)');
     await actual('Flow diagram','polyline');await actual('Imported diagram','polyline');
     await contains('Release survey','How was the rollout?');await contains('Release chat','Deploy after review');

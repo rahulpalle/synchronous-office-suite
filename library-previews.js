@@ -78,11 +78,14 @@ const libraryPreviews = (() => {
     return element('span',text.trim().slice(0,600),'grid-text-page');
   }
 
+  const sheetPreviewRows = 12;
+  const sheetPreviewColumns = 8;
+
   function sheetPage(rows) {
     if (!rows?.some(row=>row?.some(value=>String(value ?? '').trim()))) return;
     const page=element('span','','grid-sheet-page');
-    const visible=rows.slice(0,6);
-    const columns=Math.min(4,Math.max(1,...visible.map(row=>row?.length || 0)));
+    const visible=rows.slice(0,sheetPreviewRows);
+    const columns=Math.min(sheetPreviewColumns,visible.reduce((count,row)=>Math.max(count,row?.length || 0),4));
     page.style.setProperty('--columns',columns);
     for (const [index,row] of visible.entries()) {
       for (let col=0;col<columns;col++) page.append(element('span',String(row?.[col] ?? '').slice(0,60),index===0?'grid-sheet-heading':''));
@@ -98,7 +101,8 @@ const libraryPreviews = (() => {
         break;
       }
       case 'Sheet': return sheetPage(file.officeSheetPreview);
-      case 'Doc': case 'Drawing': return textPage(file.officeExcerpt);
+      case 'Doc': return docPage({content:file.officeExcerpt || ''});
+      case 'Drawing': return textPage(file.officeExcerpt);
     }
   }
 
@@ -122,13 +126,28 @@ const libraryPreviews = (() => {
     return page.childElementCount ? page : null;
   }
 
+  // Typeset at page size, then scale both axes together. The tile clips the bottom of a long page.
+  function paperThumbnail(content, width = 816, height = 1056) {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const paper = document.createElementNS(namespace, 'svg');
+    paper.classList.add('grid-paper');
+    paper.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    paper.setAttribute('preserveAspectRatio', 'xMidYMin meet');
+    const page = document.createElementNS(namespace, 'foreignObject');
+    page.setAttribute('width', String(width));
+    page.setAttribute('height', String(height));
+    content.className = 'grid-doc-page';
+    page.append(content);
+    paper.append(page);
+    return paper;
+  }
+
   function docPage(file) {
     const content = typeof file.content==='string' ? file.content.slice(0,3200) : {html:file.content?.html?.slice(0,32000)};
     const page = documentContent({content});
     if (!page.textContent.trim() && !page.querySelector('hr,table')) return;
-    page.className = 'grid-doc-page';
     for (const link of page.querySelectorAll('a')) link.removeAttribute('href');
-    return page;
+    return paperThumbnail(page);
   }
 
   async function reportPage(report) {
@@ -171,7 +190,7 @@ const libraryPreviews = (() => {
         const sheets=workbookSheets(file.content) || [];
         const first=sheets.find(sheet=>!sheet.hidden);
         if (!first?.rows?.length) return;
-        const hasFormula=first.rows.slice(0,6).some(row=>row.slice(0,4).some(v=>typeof v==='string' && v.startsWith('=')));
+        const hasFormula=first.rows.slice(0,sheetPreviewRows).some(row=>row.slice(0,sheetPreviewColumns).some(v=>typeof v==='string' && v.startsWith('=')));
         return sheetPage(hasFormula ? evaluateSheet(first.rows,sheets,first.name) : first.rows);
       }
       case 'Doc': return docPage(file);
@@ -329,7 +348,7 @@ const libraryPreviews = (() => {
     const doc=await officeArchiveXml(archive,'word/document.xml') || await officeArchiveXml(archive,'content.xml');
     const body=doc?.getElementsByTagNameNS('*','body')[0];
     if (!body) return;
-    const page=element('span','','grid-doc-page');
+    const page=element('div');
     let budget=2400, blocks=0, images=0, rels;
     async function paint(node, target) {
       if (blocks>=36 || budget<=0) return;
@@ -339,12 +358,19 @@ const libraryPreviews = (() => {
           const style=node.getElementsByTagNameNS('*','pStyle')[0]?.getAttribute('w:val') || '';
           const heading=node.localName==='h' || /^(heading|title)/i.test(style);
           const line=element(heading?'strong':'span','','grid-doc-line');
+          const align=node.getElementsByTagNameNS('*','jc')[0]?.getAttribute('w:val');
+          if (['left','right','center','both'].includes(align)) line.style.textAlign=align==='both'?'justify':align;
           const runs=node.getElementsByTagNameNS('*','r');
           if (runs.length) {
             for (const run of runs) {
               const value=Array.from(run.getElementsByTagNameNS('*','t'),n=>n.textContent).join('').slice(0,budget);
               budget-=value.length;
-              if (value) line.append(element(run.getElementsByTagNameNS('*','b').length?'strong':'span',value));
+              if (value) {
+                const span=element(run.getElementsByTagNameNS('*','b').length?'strong':'span',value);
+                const size=Number(run.getElementsByTagNameNS('*','sz')[0]?.getAttribute('w:val'));
+                if (size>0 && size<=800) span.style.fontSize=size/2+'pt';
+                line.append(span);
+              }
               if (budget<=0) break;
             }
           } else {
@@ -389,16 +415,27 @@ const libraryPreviews = (() => {
       }
     }
     await paint(body,page);
-    return page.textContent.trim() || page.querySelector('img') ? page : null;
+    if (!page.textContent.trim() && !page.querySelector('img')) return;
+    const section=body.getElementsByTagNameNS('*','sectPr')[0];
+    const size=section?.getElementsByTagNameNS('*','pgSz')[0];
+    const margins=section?.getElementsByTagNameNS('*','pgMar')[0];
+    if (margins) {
+      for (const edge of ['top','right','bottom','left']) {
+        const twips=margins.getAttribute('w:'+edge);
+        if (twips!==null && Number(twips)>=0) page.style.setProperty('padding-'+edge,Number(twips)/15+'px');
+      }
+    }
+    const width=Number(size?.getAttribute('w:w'))/15, height=Number(size?.getAttribute('w:h'))/15;
+    return width>0 && height>0 ? paperThumbnail(page,width,height) : paperThumbnail(page);
   }
 
   async function packagePage(blob,file,signal) {
     const ext=file.officeExtension || file.ext;
     if (ext==='xls') {
       const engine=await chartLibrary('workbook');
-      const book=engine.read(await blob.arrayBuffer(),{type:'array',sheetRows:8});
+      const book=engine.read(await blob.arrayBuffer(),{type:'array',sheetRows:sheetPreviewRows});
       const first=book.SheetNames.find((name,i)=>!book.Workbook?.Sheets?.[i]?.Hidden);
-      return first && sheetPage(engine.utils.sheet_to_json(book.Sheets[first],{header:1,raw:false,range:'A1:D6'}));
+      return first && sheetPage(engine.utils.sheet_to_json(book.Sheets[first],{header:1,raw:false,range:{s:{r:0,c:0},e:{r:sheetPreviewRows-1,c:sheetPreviewColumns-1}}}));
     }
     const modern={doc:'docx',rtf:'docx',ppt:'pptx'}[ext];
     if (modern) {
