@@ -323,7 +323,7 @@ function pluginDetailActions(app, added, infoHeading) {
     setPluginAdded(app, false);
     $('plugin-primary-action')?.focus();
   }]);
-  const {trigger, panel} = libraryPopup(app.name + ' options', 'menuLines');
+  const {trigger, panel} = libraryPopup(app.name + ' options', 'more');
   for (const [label, run] of options) {
     panel.append(button(label, () => {
       panel.hidePopover();
@@ -379,14 +379,10 @@ function pluginInformation(app, profile, heading) {
   for (const [label, url] of [
     ['Website', profile.website], ['Privacy Policy', profile.privacy], ['Terms of Service', profile.terms]
   ]) {
-    if (!url) {
-      const provider = pluginLink('See provider website', profile.website, 'plugin-policy-fallback');
-      field(label, provider);
-      continue;
-    }
-    const link = pluginLink('', url, 'plugin-info-link');
-    link.setAttribute('aria-label', app.name + ' ' + label);
-    link.title = label;
+    const link = pluginLink('', url || profile.website, 'plugin-info-link');
+    const destination = url ? label : label + ' · Visit provider website';
+    link.setAttribute('aria-label', app.name + ' ' + destination);
+    link.title = destination;
     link.append(outlineIcon('externalLink'));
     field(label, link);
   }

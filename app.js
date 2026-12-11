@@ -226,7 +226,6 @@ const iconPaths = {
   contract: 'm6 15 6-6 6 6',
   summary: 'M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5',
   plus: 'M12 5v14M5 12h14',
-  menuLines: 'M4 6h16M4 12h16M4 18h16',
   externalLink: 'M13 4h7v7m0-7L10 14m-1-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
   import: 'M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5',
   trash: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5',
