@@ -217,9 +217,9 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-use-cases{
   padding:32px 0;border-radius:18px;
   background:
-    radial-gradient(ellipse at 24% 37%,#7777778c,transparent 40%),
-    radial-gradient(ellipse at 84% 81%,#6b6b6ba6,transparent 46%),
-    linear-gradient(125deg,#191919 4%,#333 33%,#171717 60%,#303030);
+    radial-gradient(ellipse at 24% 37%,#38383870,transparent 40%),
+    radial-gradient(ellipse at 84% 81%,#34343470,transparent 46%),
+    linear-gradient(125deg,#121212 4%,#1d1d1d 33%,#101010 60%,#1b1b1b);
 }
 .plugin-example-list{display:grid;gap:16px;width:69%;margin:auto}
 .plugin-example{display:flex;align-items:center;gap:10px;width:100%;padding:10px 8px 10px 10px;text-align:start;border:0;border-radius:16px;background:#0c0c0c;color:#f4f4f4}
