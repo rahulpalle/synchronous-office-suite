@@ -1422,18 +1422,6 @@ function reportFromWorksheet(sheet) {
   openWorkspaceFile(report, true, {chooseData:true, sheetId:sheet.id});
 }
 
-function chartLibrarySources() {
-  const area=element('section','','report-library'),list=element('div','','report-library-list');
-  const sheets=files.filter(f=>f.type==='Sheet' && !f.trash).sort((a,b)=>b.updated-a.updated);
-  if(sheets.length) {
-    area.append(element('h2','Start from a worksheet'),list);
-    for(const sheet of sheets) {
-      const entry=button('',()=>reportFromWorksheet(sheet));
-      entry.append(outlineIcon('sheet'),document.createTextNode(sheet.name));list.append(entry);
-    }
-  }
-  return area;
-}
 function importChartReport() {
   const picker=element('input');picker.type='file';picker.accept='.json,application/json';
   picker.onchange=async()=>{

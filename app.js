@@ -1084,7 +1084,6 @@ function render() {
   $('file-section').hidden = Boolean(connector) || plugins || home || notes || messages || activity || shared;
   $('folders').replaceChildren();
   $('file-section').querySelector('.project-board')?.remove();
-  $('file-section').querySelector('.report-library')?.remove();
   $('file-section').querySelector('.library-toolbar')?.remove();
   if (plugins) {
     refreshPluginAccounts();
@@ -1140,8 +1139,6 @@ function render() {
     const byName = sort === 'az' || sort === 'za';
     headers[byName ? 0 : 2].setAttribute('aria-sort', sort === 'az' || sort === 'oldest' ? 'ascending' : 'descending');
     const restricted = library.search.trim() || library.starred || library.days || library.type;
-    const starters = section.querySelector('.report-library');
-    if (starters) starters.hidden = Boolean(restricted);
     $('empty').textContent = restricted ? 'No matching files.' : view === 'Trash' ? 'Trash is empty.' : view === 'Charts' ? 'No saved reports yet.' : 'No files found.';
     $('empty').hidden = shown.length > 0;
     $('count').textContent = shown.length + (shown.length === 1 ? ' file' : ' files');
@@ -1222,7 +1219,6 @@ function render() {
   const name = current ? current.name : view === 'Project' ? 'projects' : view.toLowerCase();
   const toolbar = libraryToolbar(name, actions, draw, { mixed: !kind, extraActions, moreActions });
   section.prepend(toolbar);
-  if (kind === 'Chart') toolbar.after(chartLibrarySources());
   if (current?.type === 'Project') toolbar.after(renderProjectBoard(current));
   draw();
 }

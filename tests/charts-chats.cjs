@@ -15,7 +15,13 @@ async function verify(page,url,width) {
   const editor=page.locator('#editor');
   assert.deepEqual(await page.locator('#nav [data-view]').evaluateAll(ns=>ns.map(n=>n.title).slice(ns.findIndex(n=>n.title==='Docs')).slice(0,5)),['Docs','Slides','Sheets','Charts','Notes']);
   await nav('Charts');
-  await btn('Weekly metrics').click();
+  for (const view of ['Grid view','List view']) {
+    await btn(view).click();
+    assert.equal(await page.getByRole('heading',{name:'Start from a worksheet'}).count(),0);
+    assert.equal(await btn('Weekly metrics').count(),0);
+  }
+  await btn('New chart').click();await btn('Choose data').click();
+  await label('Workspace sheet').selectOption({label:'Weekly metrics'});
   await btn('Use worksheet').click();
   await page.locator('.report-plot svg').waitFor();
   await label('File name').fill('Sales analysis');
@@ -71,7 +77,9 @@ async function verify(page,url,width) {
     await writeOfficeRevision(key,new Blob([lib.write(book,{type:'array',bookType:'xlsx'})]));
     save([...files,{...f,officeBlob:key,officeExtension:'xlsx'}]);
   });
-  await btn('Saved workbook').click();await label('Worksheet').selectOption('Orders');await btn('Use worksheet').click();
+  await btn('New chart').click();await btn('Choose data').click();
+  await label('Workspace sheet').selectOption({label:'Saved workbook'});
+  await label('Worksheet').selectOption('Orders');await btn('Use worksheet').click();
   await label('Visual type').selectOption('kpi');
   assert.equal(await page.locator('.report-kpi strong').textContent(),'18,145');
   await page.evaluate(async()=>{
@@ -98,6 +106,7 @@ async function verify(page,url,width) {
   await btn('New Scout conversation').click();
   await prompt.fill('List my second thread');await prompt.press('Enter');
   await page.locator('.assistant-assistant').waitFor();
+  await btn('Close Scout').click();
   if(page.url().startsWith('http') && await page.evaluate(()=>Boolean(window.betaAccount)))await page.evaluate(()=>betaFlush());
   await page.reload();await nav('Chats');await btn('Summarize my first thread',page.locator('#files')).click();
   assert.match(await page.locator('#assistant-thread').textContent(),/Summarize my first thread/);
