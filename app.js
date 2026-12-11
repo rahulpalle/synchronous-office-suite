@@ -924,7 +924,7 @@ function renderHome() {
     for (const {title, icon:rowIcon, detail, open} of rows.slice(0, homePreviewLimit)) {
       const row = element('li');
       const item = button('', open, 'home-item');
-      item.append(workspaceAppIcon(rowIcon || icon));
+      item.append(outlineIcon(rowIcon || icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
       row.append(item);

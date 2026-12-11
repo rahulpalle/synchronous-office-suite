@@ -215,7 +215,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel-link[data-home-card="Starred"] .outline-icon{color:#ffd269;fill:currentColor}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
-.home-item > svg{filter:grayscale(1)}
+.home-item > .outline-icon{color:var(--nav-icon)}
 .home-item-title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .home-activity-grid{--activity-square:9px;display:grid;width:100%;grid-template-columns:26px repeat(var(--activity-weeks,1),var(--activity-square));grid-template-rows:11px repeat(7,var(--activity-square));gap:2px;align-items:center;padding:3px 3px 0}
 .home-activity-weekday,.home-activity-month{font-size:10px;line-height:1;color:var(--muted)}
@@ -244,7 +244,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .activity-commits-panel :is(.home-activity-grid,.activity-commits-footer){--activity-square:11px}
 .activity-commits-panel .home-activity-grid{padding:4px 0}
 @supports(width:round(down,10px,1px)){.activity-commits-panel :is(.home-activity-grid,.activity-commits-footer){--activity-square:max(11px,round(down,calc((100cqi - 130px)/52),1px))}}
-.home-item time{color:var(--muted);font-size:11px;white-space:nowrap}
+.home-item time{grid-column:3;justify-self:end;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .home-grid :is(.home-shortcut,.home-panel-link,.home-item):hover{background:var(--chrome-hover)}
 .home-empty{font-size:12px;margin:7px 3px;color:var(--muted)}
 .home-plugin-row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:3px 3px 2px}
