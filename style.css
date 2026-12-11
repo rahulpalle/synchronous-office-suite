@@ -215,6 +215,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-panel-link[data-home-card="Starred"] .outline-icon{color:#ffd269;fill:currentColor}
 .home-panel ul{padding:0;margin:2px 0 0;list-style:none}
 .home-item{min-height:29px;padding:4px 3px;font-size:12px;border-radius:5px}
+.home-item > svg{filter:grayscale(1)}
 .home-item-title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .home-activity-grid{--activity-square:9px;display:grid;width:100%;grid-template-columns:26px repeat(var(--activity-weeks,1),var(--activity-square));grid-template-rows:11px repeat(7,var(--activity-square));gap:2px;align-items:center;padding:3px 3px 0}
 .home-activity-weekday,.home-activity-month{font-size:10px;line-height:1;color:var(--muted)}
