@@ -352,13 +352,6 @@ function syncAssistantConversation() {
   }
   const busy=assistantRequests.has(assistantThreadId);
   renderAssistantProgress(history,assistantRequests.get(assistantThreadId));
-  const retry=history.querySelector('.assistant-retry');
-  if(!busy && unfinishedScoutMessage(messages)){
-    if(!retry){
-      history.append(button('Retry request',()=>sendAssistantMessage('Retry task'),'assistant-retry'));
-      history.scrollTop=history.scrollHeight;
-    }
-  }else retry?.remove();
   $('assistant-send').disabled=busy;
   $('assistant-send').hidden=busy;
   $('assistant-stop').hidden=!busy;
@@ -933,7 +926,13 @@ async function runAssistantMessage(value) {
     return;
   }
   const selectedScope=assistantProjects.get(assistantThreadId) || 'current';
-  if(!useSelection && !attached.length && scope && scope.mode!=='page' && /\b(it|them|that|those|attached|previous|same)\b/i.test(prompt)){
+  const sheetFollowup=/^(?:(?:please|(?:can|could|would) (?:you|u))\s+)*(?:build|create|make|put|convert|export|move|do|rebuild)\s+(?:it|that|this|(?:the |that |this )?(?:dashboard|report))\s+(?:in|on|as|to|into)\s+(?:(?:a|an|the|google|synchronous|new)\s+)*(?:sheets?|spreadsheet|workbook|excel)(?:\s+(?:with|w\/?)\s+(?:multi[- ]?page|(?:multiple|separate|different)\s+(?:pages|tabs|worksheets|sheets)))?(?:\s+(?:instead|please))?[.!?]*$/i.test(prompt);
+  const receipt=sheetFollowup && !useSelection && !attached.length &&
+    priorMessages.findLast(message=>message.role==='assistant' && message.links?.some(link=>!link.record));
+  const priorReports=(receipt?.links || []).filter(link=>!link.record).map(link=>
+    files.find(file=>file.id===link.id && file.type==='Chart' && !file.trash)).filter(Boolean);
+  const priorReport=priorReports.length===1 ? priorReports[0] : null;
+  if(!priorReport && !useSelection && !attached.length && scope && scope.mode!=='page' && /\b(it|them|that|those|attached|previous|same)\b/i.test(prompt)){
     const receipt=conversation?.content.at(-1);
     if(!scope?.item && receipt?.role==='assistant' && !/\b(attached|previous|same)\b/i.test(prompt)){
       for(const link of (receipt.links || []).filter(l=>!l.record).slice(-4)){
@@ -990,30 +989,24 @@ async function runAssistantMessage(value) {
   let committed=false;
   try {
     const actionsEnabled=assistantActionsEnabled();
-    const sheetFollowup=/^(?:(?:please|(?:can|could|would) (?:you|u))\s+)*(?:build|create|make|put|convert|export|move|do|rebuild)\s+(?:it|that|this|(?:the |that |this )?(?:dashboard|report))\s+(?:in|on|as|to|into)\s+(?:(?:a|an|the|google|synchronous|new)\s+)*(?:sheets?|spreadsheet|workbook|excel)(?:\s+(?:instead|please))?[.!?]*$/i.test(prompt);
-    if(sheetFollowup && !useSelection && !attached.length){
-      const receipt=priorMessages.findLast(message=>message.role==='assistant' && message.links?.some(link=>!link.record));
-      const reports=(receipt?.links || []).filter(link=>!link.record).map(link=>
-        files.find(file=>file.id===link.id && file.type==='Chart' && !file.trash)).filter(Boolean);
-      if(reports.length===1){
-        if(!actionsEnabled)throw Error('Enable workspace actions in Settings to create a spreadsheet.');
-        const source=reports[0],report=source.content;
-        if(!report?.columns?.length || !report?.rows?.length)throw Error('This dashboard has no saved data to put in Sheets.');
-        setAssistantProgress(request,'Building the spreadsheet');
-        request.signal.throwIfAborted();
-        request.committing=true;
-        request.artifactId=crypto.randomUUID();
-        syncAssistantConversation();
-        const content=scoutReportWorkbook(report);
-        const file={...create('Sheet',source.name+' Workbook',content),id:request.artifactId,parent};
-        if(!save([...files,file]))throw Error('Could not save the spreadsheet.');
-        committed=true;
-        if(!writeAssistantMessage(assistantConversation(id),'assistant',
-          'Created '+file.name+' with the source data and a worksheet for each dashboard page.',
-          {links:[{id:file.id,name:file.name}]}))throw Error('The spreadsheet was saved. Open it from Sheets.');
-        if(window.betaAccount)await betaFlush();
-        return;
-      }
+    if(priorReport){
+      if(!actionsEnabled)throw Error('Enable workspace actions in Settings to create a spreadsheet.');
+      const source=priorReport,report=source.content;
+      if(!report?.columns?.length || !report?.rows?.length)throw Error('This dashboard has no saved data to put in Sheets.');
+      setAssistantProgress(request,'Building the spreadsheet');
+      request.signal.throwIfAborted();
+      request.committing=true;
+      request.artifactId=crypto.randomUUID();
+      syncAssistantConversation();
+      const content=scoutReportWorkbook(report);
+      const file={...create('Sheet',source.name+' Workbook',content),id:request.artifactId,parent};
+      if(!save([...files,file]))throw Error('Could not save the spreadsheet.');
+      committed=true;
+      if(!writeAssistantMessage(assistantConversation(id),'assistant',
+        'Created '+file.name+' with the source data and a worksheet for each dashboard page.',
+        {links:[{id:file.id,name:file.name}]}))throw Error('The spreadsheet was saved. Open it from Sheets.');
+      if(window.betaAccount)await betaFlush();
+      return;
     }
     if(!useSelection && /\b(?:build|create|make|refresh|update|rebuild)\s+(?:(?!from\b|into\b|in\b|for\b|with\b)[\w-]+\s+){0,5}project\b/i.test(prompt)){
       const sources=(await assistantSources(prompt,scope,attached)).filter(s=>s.matrix || s.file?.type==='Sheet');

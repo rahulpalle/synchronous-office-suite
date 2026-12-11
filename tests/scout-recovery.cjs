@@ -31,7 +31,8 @@ async function main() {
     const dashboard = page.getByRole('button',{name:'Open Mock Financial Dashboard',exact:true});
     await ask(prompt);
     await dashboard.waitFor();
-    await ask('build it on sheets');
+    await page.evaluate(() => setWorkspacePreference('assistantContext','workspace'));
+    await ask('do it in sheet w multiple pages');
     await page.getByRole('button',{name:'Open Mock Financial Dashboard Workbook',exact:true}).waitFor();
     assert.equal(await page.evaluate(() => files.find(file => file.type==='Sheet' && file.name==='Mock Financial Dashboard Workbook').content.worksheets.length),6);
 
@@ -44,7 +45,7 @@ async function main() {
       },prompt);
       await page.reload();
       await page.evaluate(id => openAssistantThread(id),id);
-      await page.getByRole('button',{name:'Retry request',exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Retry request',exact:true}).count(),0);
     }
 
     await reopenInterruptedRequest();
@@ -53,10 +54,10 @@ async function main() {
     assert.equal(await page.getByRole('button',{name:'Retry request',exact:true}).count(),0);
 
     await reopenInterruptedRequest();
-    await page.getByRole('button',{name:'Retry request',exact:true}).click();
+    await ask('finish task above');
     await dashboard.waitFor();
     assert.equal(modelCalls,0,'Local dashboard regeneration should not call Claude');
-    console.log('PASS dashboard creation, Sheets conversion, interrupted-chat recovery after reload, and retry button');
+    console.log('PASS dashboard creation, multi-tab Sheets follow-up, and conversational recovery after reload');
   } finally {
     await browser?.close();
     if (server) await new Promise(resolve => server.close(resolve));
