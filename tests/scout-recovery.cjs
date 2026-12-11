@@ -75,7 +75,27 @@ async function main() {
       assert.ok(!route.request().postDataJSON().messages.some(message=>message.content==='Thinking'));
       return route;
     };
+    await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'none'});
     const reply=await pending('Explain a quarterly close in one sentence.');
+    await thinking.evaluate(async label => {
+      const animation = label.getAnimations().find(item => item.animationName === 'scout-thinking-shimmer');
+      animation.pause();
+      await animation.ready;
+      animation.currentTime = 0;
+    });
+    const resting = await thinking.screenshot();
+    await thinking.evaluate(label => { label.getAnimations()[0].currentTime = 850; });
+    assert.ok(!resting.equals(await thinking.screenshot()), 'The highlight should move through the rendered label');
+    for (const media of [{reducedMotion:'reduce'}, {reducedMotion:'no-preference',forcedColors:'active'}]) {
+      await page.emulateMedia(media);
+      const [animation, color] = await thinking.evaluate(label => {
+        const style = getComputedStyle(label);
+        return [style.animationName, style.color];
+      });
+      assert.equal(animation, 'none');
+      assert.notEqual(color, 'rgba(0, 0, 0, 0)');
+    }
+    await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'none'});
     const id=await page.evaluate(()=>assistantThreadId);
     await page.getByRole('button',{name:'New Scout conversation'}).click();
     assert.equal(await thinking.count(),0);
