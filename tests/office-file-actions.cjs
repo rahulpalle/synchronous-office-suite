@@ -141,10 +141,10 @@ async function checkPreview(page, section, file) {
   const frame = page.frameLocator('.office-frame');
   if(section==='Docs'){
     await page.locator('.office-status').filter({hasText:'The editor toolbar could not load. Retry opening the file.'}).waitFor({state:'attached',timeout:90000});
-    assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
+    assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),false);
     await page.unroute('**/office/runtime/ribbon.json');
     await page.getByRole('textbox',{name:'File name',exact:true}).fill('Rename while opening');
-    await page.getByRole('button',{name:'Open full editor',exact:true}).click();
+    await page.getByRole('button',{name:'Retry opening',exact:true}).click();
     await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
     assert.equal(await page.getByRole('textbox',{name:'File name',exact:true}).inputValue(),'Rename while opening');
     await page.getByRole('textbox',{name:'File name',exact:true}).fill(file);

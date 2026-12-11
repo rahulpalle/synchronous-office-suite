@@ -1037,6 +1037,7 @@ function syncSidebarSelection() {
   }
 }
 function render() {
+  libraryOfficeCandidate=undefined;
   libraryPreviews.reset();
   updateActivityTime=undefined;
   homeActivityObserver?.disconnect();
@@ -1127,6 +1128,10 @@ function render() {
   function draw() {
     const layout = libraryView();
     const shown = filterLibraryFiles(matches);
+    if (officeDefaults[kind]) {
+      libraryOfficeCandidate=shown.find(canPrepareOfficeFile) || {type:kind};
+      scheduleWorkspacePreload();
+    }
     table.hidden = layout !== 'list';
     grid.hidden = layout !== 'grid';
     libraryPreviews.reset();
@@ -1159,7 +1164,9 @@ function render() {
     }));
     actions.push(menu.trigger, menu.panel);
   } else if (kind) {
-    actions.push(pageCreate('New ' + kind.toLowerCase(), types[kind][0], () => openWorkspaceFile(create(kind), true, {blank: true})));
+    const add=pageCreate('New ' + kind.toLowerCase(), types[kind][0], () => openWorkspaceFile(create(kind), true, {blank: true}));
+    warmOfficeOnIntent(add,{type:kind});
+    actions.push(add);
   }
   if (canRunOffice && officeDefaults[kind]) extraActions.push(ribbonTool('Import ' + officeDefaults[kind].toUpperCase(), 'import', () => importOfficeFile(kind), true));
   if (canRunOffice && kind === 'Drawing') extraActions.push(ribbonTool('Import diagram', 'import', importDiagram, true));
@@ -1618,7 +1625,7 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   }
   if (useOffice) {
     activeEditor = (window.betaAccount ? mountHostedOffice : mountOfficeFile)(file, isNew, { form, surface, name, actions, submit, download, insertChart, trigger, status, blank: options.blank, csv: options.csv, drawingSource: options.drawingSource });
-    showFileEditor(isNew ? name : back,file);
+    showFileEditor(window.betaAccount && isNew ? name : back,file);
     return;
   }
   let content = () => file.content;
@@ -1799,6 +1806,7 @@ function createOption(type) {
     openWorkspaceFile(create(type), true, { blank: true });
   });
   item.append(icon(type), 'New ' + type);
+  warmOfficeOnIntent(item,{type});
   return item;
 }
 function chooseWorkspaceImport(directory=false) {

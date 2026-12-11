@@ -15,7 +15,7 @@ function copiedOfficeDrawing(token) {
 const canRunOffice = Boolean(window.betaAccount) || window.crossOriginIsolated && typeof SharedArrayBuffer === 'function' && typeof WebAssembly === 'object';
 // The frame stays in one DOM slot for its lifetime. Its browsing context and workers survive activation on WebKit too.
 let idleOfficeEngine;
-function prepareOfficeEngine(nextFile) {
+function prepareOfficeEngine() {
   if (window.betaAccount) {
     const origin=window.betaAccount.editorOrigin;
     if (origin && !document.getElementById('office-preconnect')) {
@@ -24,9 +24,6 @@ function prepareOfficeEngine(nextFile) {
     return;
   }
   if (!canRunOffice || !canPreloadWorkspace() || activeEditor) return;
-  const previous=idleOfficeEngine?.snapshot || idleOfficeEngine?.opening;
-  if (nextFile && previous && (previous.id!==nextFile.id || previous.key!==nextFile.officeBlob || previous.updated!==nextFile.updated))
-    idleOfficeEngine.discard();
   if (idleOfficeEngine) return;
   const frame = element('iframe','','office-idle-engine');
   frame.inert = true;
@@ -100,30 +97,33 @@ async function officeOpenPayload(file,extension,source,csv,drawingSource) {
 
 // Prepare one small local file. Hand off an open in progress through the same port
 // if the user clicks before the native editor reports ready.
-function prepareLocalOfficeSession(file,entry) {
+function prepareLocalOfficeSession(file) {
+  if (activeEditor || !canRunOffice || !canPreloadWorkspace() || !canPrepareOfficeFile(file)) return;
+  const target=officeTarget(file,!file.id);
+  if (file.id && !files.some(f=>sameOfficeTarget(officeTarget(f),target) && !f.trash)) return;
+  const current=idleOfficeEngine?.snapshot || idleOfficeEngine?.prepared?.target;
+  if (sameOfficeTarget(current,target)) return;
+  if (idleOfficeEngine?.opening || idleOfficeEngine?.snapshot) idleOfficeEngine.discard();
+  prepareOfficeEngine();
   const idle=idleOfficeEngine;
-  if (!idle || !entry || idle.snapshot || idle.opening || idle.preparing===entry ||
-      (file.openingContentRevision!==file.officeBlob && !entry.surface)) return;
-  const current=()=>idleOfficeEngine===idle && pendingOpeningFile===entry && canPreloadWorkspace() && !activeEditor &&
-    files.some(f=>f.id===file.id && !f.trash && !f.sharedDocument && f.officeBlob===entry.key) &&
-    !existingSharedId(file) && !sharedEditingSessions.has(file.id);
-  idle.preparing=entry;
+  if (!idle) return;
+  const source=Promise.resolve().then(()=>target.blank ? null :
+    file.officeBlob ? savedOfficeBlob(file) : nativeExport[file.type][3](file));
+  const extension=file.officeExtension || officeDefaults[file.type];
+  const entry={target,source};
+  // Read and convert concurrently with engine startup. Large and legacy binary imports open on demand.
+  entry.payload=source.then(blob=>!blob || (blob.size<=2*1024*1024 && /^(docx|odt|xlsx|ods|pptx|odp|odg)$/.test(extension))
+    ? officeOpenPayload(file,extension,blob) : undefined).catch(()=>undefined);
+  idle.prepared=entry;
   idle.prepareFile=async()=>{
-    try {
-      if (!current()) return;
-      const source=await entry.source;
-      if (source.size>2*1024*1024 || (file.openingContentRevision!==file.officeBlob && !await entry.surface) || !current()) return;
-      const {message,structureLock}=await officeOpenPayload(file,file.officeExtension,source);
-      if (!current()) return;
-      idle.opening={id:file.id,key:entry.key,updated:file.updated,revision:0,structureLock};
-      idle.channel.port1.postMessage(message,[message.bytes]);
-    } catch {
-      if (idle.opening && idle.preparing===entry) idle.discard();
-    } finally {
-      if (idle.preparing===entry) {idle.preparing=undefined;idle.prepareFile=undefined;}
-    }
+    const payload=await entry.payload;
+    if (!payload || idleOfficeEngine!==idle || idle.prepared!==entry || idle.opening || activeEditor ||
+        !canPreloadWorkspace() || !canPrepareOfficeFile(file)) return;
+    if (!target.blank && !files.some(f=>!f.trash && sameOfficeTarget(officeTarget(f),target))) return;
+    idle.opening={...target,revision:0,structureLock:payload.structureLock};
+    idle.channel.port1.postMessage(payload.message,payload.message.bytes ? [payload.message.bytes] : []);
   };
-  if (idle.started) idle.prepareFile();
+  if (idle.started) void idle.prepareFile();
 }
 
 function configureOfficeFrame(frame) {
@@ -233,8 +233,7 @@ async function commitOfficeBlob(record, previous, blob, options={}) {
     if (JSON.stringify(existing) !== JSON.stringify(previous)) throw Error('This file changed in another tab. Export your edits before reopening it.');
     const now = Date.now();
     const next = { ...record, officeBlob: key, officeOriginal: previous?.officeBlob ? firstOfficeVersion(previous) : { key, at: now }, officeVersions: previousOfficeVersions(previous, key), officeSavedAt: now, updated: now };
-    if (options.openingContent) next.openingContentRevision=key;
-    else delete next.openingContentRevision;
+    delete next.openingContentRevision;
     if(options.queryResult)next.sheetQuery={...record.sheetQuery,dataRevision:key};
     committed = save(previous ? files.map(item => item.id === next.id ? next : item) : [...files, next],options);
     if (!committed) throw Error('Workspace save failed. Your editor is still open.');
@@ -489,23 +488,23 @@ function offerOfficeWindow(file) {
 
 function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, download, insertChart, trigger, status, blank, csv, drawingSource }) {
   const extension = file.officeExtension || officeDefaults[file.type];
-  let opening, openingWrite, openingTimer, openingRevision=0, writtenRevision=0;
-  let nativeVersion, openingSerial=0, firstFocus, fullRequested=false, switching=false;
-  const openingPanel=element('section','','office-opening');
-  openingPanel.hidden=true;
-  const openingBody=element('div','','office-opening-body');
-  const full=button('Open full editor',()=>void useFullEditor(),'opening-full');
-  openingPanel.append(openingBody,full);
-  const readSource=()=>drawingSource || csv || (file.officeBlob ? savedOfficeBlob(file) : null);
-  // Read the immutable revision while the engine starts; both paths use the very same bytes.
-  const preparedOpening=drawingSource || csv ? undefined : takeOpeningFile(file);
-  let sourceRead=preparedOpening?.source;
+  let sourceRead;
   function sourceBlob() {
     if (!sourceRead) {
-      sourceRead=Promise.resolve().then(readSource);
+      sourceRead=Promise.resolve().then(()=>drawingSource || csv || (file.officeBlob ? savedOfficeBlob(file) : null));
       sourceRead.catch(()=>{sourceRead=undefined;});
     }
     return sourceRead;
+  }
+  async function prepareCurrentFile(sourcePort,prepared) {
+    if (prepared) {
+      const staged=await prepared.payload;
+      if (staged || disposed || sourcePort!==port) return staged;
+    }
+    let source=await sourceBlob();
+    if (disposed || sourcePort!==port) return;
+    if (!source && !blank && nativeExport[file.type]) source=nativeExport[file.type][3](file);
+    return officeOpenPayload(file,extension,source,csv,drawingSource);
   }
   let ready = false, startupFailed=false;
   let disposed = false;
@@ -525,7 +524,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   let closeCheck = 0;
   let refreshView;
   async function prepareQueryRefresh(base,shared=false){
-    if(!base || !shared && !base.sheetQuery || !ready || disposed || leaving || frame.inert || form.inert || dirty() || opening || previous?.officeBlob!==base.officeBlob ||
+    if(!base || !shared && !base.sheetQuery || !ready || disposed || leaving || frame.inert || form.inert || dirty() || previous?.officeBlob!==base.officeBlob ||
       document.querySelector('dialog[open]') || frame.contentDocument?.querySelector('dialog[open]'))return;
     const source=frame,sourcePort=port,id=crypto.randomUUID();
     const focused=document.activeElement===source;
@@ -571,7 +570,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     leaving=undefined;
   }
   async function readChartWorksheet(signal,worksheet) {
-    if (!ready || opening || disposed) throw Error('Wait for the worksheet to finish opening.');
+    if (!ready || disposed) throw Error('Wait for the worksheet to finish opening.');
     const readSignal = AbortSignal.any([signal,chartReads.signal,AbortSignal.timeout(15000)]);
     readSignal.throwIfAborted();
     const id=crypto.randomUUID(), sourcePort=port;
@@ -593,15 +592,6 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     });
   }
   function requestContext() {
-    if (opening?.engaged && !disposed) {
-      const current=opening, version=openingRevision;
-      const blob=current.read ? nativeExport[file.type][3]({...file,content:current.read()}) : current.package();
-      return officeContext(blob,file.type).then(context=>{
-        if (current===opening && version===openingRevision) {
-          excerpt=context.officeExcerpt;sheetPreview=context.officeSheetPreview;
-        }
-      });
-    }
     if (!ready || disposed) return Promise.resolve();
     if (contextWaiter) return contextWaiter.promise;
     let resolve;
@@ -611,7 +601,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     port.postMessage({ kind: 'context' });
     return promise;
   }
-  let channel, port, frame, startTimer;
+  let channel, port, frame, startTimer, stagedPayload;
   let connected=false, recoveredStartup=false;
   actions.classList.add('native-file-actions');
   status.className = 'office-status';
@@ -633,118 +623,29 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   let closedClean=false;
   let previous = isNew ? undefined : file;
   const readFile = () => ({ ...file, name: name.value.trim(), officeExtension: extension, officeExcerpt: excerpt, officeSheetPreview: sheetPreview });
-  const dirty = () => openingDirty() || Boolean(openingWrite) || cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
+  const dirty = () => cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
     revision !== savedRevision || name.value.trim() !== file.name || Boolean(pending);
   function display(message) { status.textContent = message; submit.title = 'Save · ' + message; }
   function setBusy() {
     const busy=!ready || Boolean(pending);
-    submit.disabled=opening ? Boolean(openingWrite) : busy;
-    download.disabled=busy || Boolean(opening);
-    if(insertChart)insertChart.disabled=busy || Boolean(opening);
+    submit.disabled=busy;
+    download.disabled=busy;
+    if(insertChart)insertChart.disabled=busy;
   }
-  function openingDirty() {
-    return Boolean(opening?.engaged && (openingRevision!==writtenRevision ||
-      opening.read && JSON.stringify(opening.read())!==opening.baseline));
-  }
-  async function saveOpening() {
-    if (openingWrite) {await openingWrite;if (dirtyAfterWrite()) return saveOpening();return file;}
-    if (!opening || !name.reportValidity()) throw Error('Enter a file name to save.');
-    if (!openingDirty() && !isNew && name.value.trim()===file.name) return file;
-    const current=opening, seq=openingRevision, record={...file,name:name.value.trim(),officeExtension:extension};
-    if (current.read) record.content=structuredClone(current.read());
-    const baseline=current.read ? JSON.stringify(record.content) : undefined;
-    const blob=current.read ? nativeExport[file.type][3](record) : current.package();
-    display('Saving…');
-    openingWrite=(async()=>{
-      Object.assign(record,await officeContext(blob,file.type));
-      return commitOfficeBlob(record,previous,blob,{openingContent:Boolean(current.read)});
-    })();
-    setBusy();
-    try {
-      file=previous=await openingWrite;
-      isNew=false;sourceRead=Promise.resolve(blob);writtenRevision=seq;current.baseline=baseline;
-      excerpt=file.officeExcerpt;sheetPreview=file.officeSheetPreview;
-      display(dirtyAfterWrite()?'Unsaved changes':'Saved');
-      return file;
-    } catch(error) { display(error.message);throw error; }
-    finally {openingWrite=undefined;setBusy();}
-  }
-  function dirtyAfterWrite() { return openingDirty() || name.value.trim()!==file.name; }
-  function scheduleOpeningSave() {
-    clearTimeout(openingTimer);
-    if (autosaveEnabled() && opening && (opening.engaged || name.value.trim()!==file.name))
-      openingTimer=setTimeout(()=>{if(dirtyAfterWrite())saveOpening().catch(error=>display(error.message));},autosaveDelay);
-  }
-  function discardOpening() {
-    openingSerial++;clearTimeout(openingTimer);
-    opening=undefined;openingPanel.remove();openingBody.replaceChildren();
-  }
-  async function useFullEditor() {
-    if (!opening || switching || openingPanel.inert) return;
-    switching=true;full.disabled=true;
-    const revision=openingRevision, title=name.value.trim();
-    try {
-      if (openingWrite || dirtyAfterWrite()) await saveOpening();
-      if (disposed || !opening || revision!==openingRevision || name.value.trim()!==title || dirtyAfterWrite()) return;
-      // Keep the visible surface editable until this exact revision is ready in the full editor.
-      fullRequested=true;
-      if (startupFailed || nativeVersion!==file.officeBlob) {ready=false;startFrame();}
-      else if (ready) showNative();
-    } catch(error) { workspaceAlert(error.message); }
-    finally {switching=false;full.disabled=fullRequested;}
+  function focusCanvas() {
+    if (!disposed && ready && document.activeElement===$('file-path')?.querySelector('button'))
+      frame.contentDocument?.querySelector('#qtcanvas')?.focus({preventScroll:true});
   }
   function showNative() {
-    const focus=openingPanel.contains(document.activeElement) || document.activeElement===firstFocus;
-    discardOpening();
-    frame.inert=false;delete frame.dataset.opening;
-    surface.removeAttribute('aria-busy');notice.hidden=true;
-    if (focus) frame.contentDocument?.querySelector('#qtcanvas')?.focus({preventScroll:true});
-    setBusy();
-  }
-  function revealOpening(read,writePackage) {
-    if (disposed || ready || (!read && !writePackage)) return;
-    opening={read,package:writePackage,engaged:false,baseline:read?JSON.stringify(read()):undefined};
-    openingPanel.hidden=false;notice.hidden=true;
+    frame.inert=false;
+    delete frame.dataset.opening;
     surface.removeAttribute('aria-busy');
+    notice.hidden=true;
     setBusy();
-    focusOpening();
+    queueMicrotask(focusCanvas);
   }
-  function focusOpening() {
-    if (!opening || (document.activeElement!==name && document.activeElement!==$('file-path')?.querySelector('button'))) return;
-    firstFocus=openingBody.querySelector('.document-page, .sheet-grid input, [aria-label="Slide title"], [aria-label="Drawing canvas"], [contenteditable], .opening-cells input:not([readonly])');
-    firstFocus?.focus({preventScroll:true});
-  }
-  async function beginOpening() {
-    const ticket=++openingSerial;
-    if (ready || file.sharedDocument || sharedEditingSessions.has(file.id) || drawingSource || csv) return;
-    try {
-      if (!file.officeBlob || file.openingContentRevision===file.officeBlob) {
-        if (extension===officeDefaults[file.type]) revealOpening(openingWorkspaceContent(file,openingBody));
-      }
-      else {
-        const prepared=await (preparedOpening?.surface || prepareOpeningSurface(file,await sourceBlob()));
-        if (disposed || ready || ticket!==openingSerial || !prepared) return;
-        openingBody.replaceChildren(...prepared.host.childNodes);revealOpening(null,prepared.writePackage);
-      }
-    } catch { /* Unsupported or protected content opens in its original full editor. */ }
-  }
-  function engageOpening() {
-    if (!opening) return;
-    opening.engaged=true;fullRequested=false;full.disabled=switching;
-  }
-  openingBody.addEventListener('pointerdown',engageOpening,true);
-  openingBody.addEventListener('keydown',engageOpening,true);
-  openingBody.addEventListener('beforeinput',engageOpening,true);
-  openingBody.addEventListener('compositionstart',engageOpening,true);
-  function earlyChange() {
-    if (!opening) return;
-    engageOpening();openingRevision++;display('Unsaved changes');scheduleOpeningSave();
-  }
-  openingBody.addEventListener('input',earlyChange);
-  openingBody.addEventListener('change',earlyChange);
   function scheduleSave() {
     clearTimeout(autosaveTimer);
-    if (opening) { scheduleOpeningSave();return; }
     if (!ready || disposed || pending || leaving || cellEditing || formulaEditing || !autosaveEnabled() || !dirty() || !name.validity.valid) return;
     autosaveTimer = setTimeout(() => request('save', name.value.trim(), extension, false), 5000);
   }
@@ -756,7 +657,6 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     });
   }
   async function saveForInsertion(){
-    if (opening) return saveOpening();
     if(!ready || disposed || insertionWaiter)throw Error('Wait for the editor to finish opening or saving.');
     if(!name.reportValidity())throw Error('Give this file a name first.');
     if(pending)await waitForOfficeSave();
@@ -764,7 +664,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     return previous;
   }
   function scoutSelectionRequest(kind,id,replacement,signal){
-    if(!ready || opening || disposed || leaving || !name.checkValidity())throw Error('Wait for the Office editor to finish opening.');
+    if(!ready || disposed || leaving || !name.checkValidity())throw Error('Wait for the Office editor to finish opening.');
     signal?.throwIfAborted();
     const source=port;
     return new Promise((resolve,reject)=>{
@@ -808,18 +708,17 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     setBusy();
     display(message);
     if (!ready) {
-      startupFailed=true;fullRequested=false;full.disabled=false;
+      startupFailed=true;
       surface.removeAttribute('aria-busy');
       notice.replaceChildren(element('p', message));
       notice.append(button('Retry opening',startFrame));
       if (drawingSource) notice.append(button('Choose another diagram',importDiagram));
       else if (file.officeBlob) notice.append(button('Download saved file', () => downloadSavedOfficeFile(file)));
-      notice.hidden = Boolean(opening);
+      notice.hidden = false;
     }
   }
   function request(kind, outputName = name.value.trim(), outputFormat = formatPicker.value, commit = true) {
-    if (opening && kind==='save') {engageOpening();void saveOpening().catch(error=>workspaceAlert(error.message));return;}
-    if (!name.reportValidity() || !ready || pending || opening) return;
+    if (!name.reportValidity() || !ready || pending) return;
     if(kind==='download' && outputFormat==='sync'){
       saveForInsertion().then(saved=>exportSynchronousFile({...saved,name:outputName})).catch(e=>workspaceAlert(e.message));
       return;
@@ -871,7 +770,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     } else {
       const next = await commitOfficeBlob({ ...readFile(), name: operation.name }, previous, blob);
       file = previous = next;
-      nativeVersion=next.officeBlob;sourceRead=Promise.resolve(blob);
+      sourceRead=Promise.resolve(blob);
       isNew = false;
       savedRevision = data.revision;
       savedFormulaRevision = operation.formulaRevision;
@@ -976,10 +875,13 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     stopFrame();startupFailed=false;
     let warm=idleOfficeEngine;
     const cached=warm?.snapshot || warm?.opening;
-    if (cached && (cached.id!==file.id || cached.key!==file.officeBlob || cached.updated!==file.updated ||
-        file.sharedDocument || existingSharedId(file) || sharedEditingSessions.has(file.id) || drawingSource || csv || isNew)) {
+    const target=officeTarget(file,Boolean(isNew && blank && !file.officeBlob));
+    const safeToReuse=!drawingSource && !csv && canPrepareOfficeFile(file) && (!isNew || target.blank);
+    if (cached && (!safeToReuse || !sameOfficeTarget(cached,target))) {
       warm.discard();warm=undefined;
     }
+    const prepared=safeToReuse && sameOfficeTarget(warm?.prepared?.target,target) ? warm.prepared : undefined;
+    if (prepared) sourceRead=prepared.source;
     warm?.release();
     connected=warm?.connected || false;
     channel=warm?.channel || new MessageChannel();
@@ -993,17 +895,20 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     frame.dataset.opening='';
     frame.inert=true;
     if (!warm) frame.src='office/frame.html';
-    nativeVersion=file.officeBlob;
-    if (!warm?.snapshot) sourceBlob();
+    // File preparation and native startup are independent, including on a direct or touch open.
+    if (!warm?.opening && !warm?.snapshot) {
+      stagedPayload=prepareCurrentFile(port,prepared);
+      stagedPayload.catch(()=>{}); // The active port reports the error when it requests the file.
+    } else stagedPayload=undefined;
     notice.textContent='Opening '+file.type.toLowerCase()+'…';
-    notice.hidden=Boolean(opening);
-    if (!opening) surface.setAttribute('aria-busy','true');
+    notice.hidden=false;
+    surface.setAttribute('aria-busy','true');
     if (!warm) $('editor').after(frame);
     if (warm?.snapshot) {
       ready=true;
       revision=savedRevision=cached.revision;
       importedStructureLock=cached.structureLock;
-      showNative();display('Saved');port.postMessage({kind:'context'});
+      showNative();display(isNew ? 'Unsaved' : 'Saved');port.postMessage({kind:'context'});
       return;
     }
     const sourcePort=port;
@@ -1030,10 +935,10 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           break;
         }
         case 'started': {
-          let source=await sourceBlob();
-          if (!source && !blank && nativeExport[file.type]) source=nativeExport[file.type][3](file);
-          const {message,structureLock}=await officeOpenPayload(file,extension,source,csv,drawingSource);
+          const payload=await stagedPayload;
           if(disposed || sourcePort!==port)return;
+          const {message,structureLock}=payload;
+          stagedPayload=undefined;
           importedStructureLock=structureLock;
           const bytes=message.bytes;
           const starter=!file.officeBlob && !drawingSource && !csv && (!bytes || bytes.byteLength<=262144);
@@ -1055,8 +960,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           if(!data.preserveStructureLock)importedStructureLock=undefined;
           clearTimeout(startTimer);
           ready = true;
-          if (!opening?.engaged || (fullRequested && !dirtyAfterWrite() && nativeVersion===file.officeBlob)) showNative();
-          else {fullRequested=false;full.disabled=false;}
+          showNative();
           display(isNew || dirty() ? 'Unsaved' : 'Saved');
           setBusy();
           scheduleSave();
@@ -1080,7 +984,6 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           scheduleSave();
           break;
         case 'context':
-          if (opening?.engaged) {contextWaiter?.finish();break;}
           excerpt = data.text;
           sheetPreview = data.sheetPreview;
           contextWaiter?.finish();
@@ -1100,26 +1003,19 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   }
   // Transfer the port only after this particular iframe has installed its listener.
   // A load event can also belong to the iframe's initial empty document.
-  surface.append(notice,openingPanel);
+  surface.append(notice);
   startFrame();
-  void beginOpening();
-  queueMicrotask(()=>{
-    if (disposed) return;
-    if (ready && !opening && document.activeElement===$('file-path')?.querySelector('button'))
-      frame.contentDocument?.querySelector('#qtcanvas')?.focus({preventScroll:true});
-    else focusOpening();
-  });
   return {
     type:file.type, trigger, form, readFile, dirty, prepareQueryRefresh, isNew: () => isNew,
     assistantBase(current) {
-      if(isNew || openingDirty() || openingWrite || pending || leaving || name.value.trim()!==file.name)throw Error('Finish saving the file before changing its details.');
+      if(isNew || pending || leaving || name.value.trim()!==file.name)throw Error('Finish saving the file before changing its details.');
       if(JSON.stringify(previous)!==JSON.stringify(current))throw Error('Reopen the latest version of this file before changing it.');
       return current;
     },
     acceptAssistantFile(updated) {
       file=previous=updated;name.value=updated.name;
     },
-    busy: () => Boolean(pending || openingWrite),
+    busy: () => Boolean(pending),
     requestContext, readChartWorksheet, scheduleSave, saveForInsertion,
     readScoutSelection, applyScoutSelection,
     async buildScoutPivot(plan){
@@ -1134,14 +1030,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       return {file:saved,result};
     },
     saveBeforeLeave() {
-      if (opening && (openingWrite || dirtyAfterWrite())) {
-        if (!autosaveEnabled()) return openingWrite ? openingWrite.then(()=>!dirtyAfterWrite() || workspaceConfirm('Discard unsaved changes?', 'Discard')) : undefined;
-        openingPanel.inert=true;name.readOnly=true;
-        return saveOpening().then(()=>true,error=>{
-          openingPanel.inert=false;name.readOnly=false;workspaceAlert(error.message);throw error;
-        });
-      }
-      if (opening || !ready) return;
+      if (!ready) return;
       if (!name.validity.valid) return;
       clearTimeout(autosaveTimer);
       frame.inert = true;
@@ -1152,7 +1041,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       });
     },
     dispose() {
-      discardOpening();actions.remove();
+      actions.remove();
       disposed = true;insertionWaiter?.(Error('The editor closed before saving.'));
       chartReads.abort(Error('The worksheet closed before the chart data was read.'));
       window.removeEventListener('message',frameListening);
@@ -1164,7 +1053,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
         frame.inert=true;
         frame.className='office-idle-engine';
         frame.setAttribute('aria-hidden','true');
-        const idle={frame,channel,connected:true,snapshot:{id:file.id,key:file.officeBlob,updated:file.updated,
+        const idle={frame,channel,connected:true,snapshot:{...officeTarget(file),
           revision:savedRevision,structureLock:importedStructureLock}};
         channel.port1.onmessage=({data})=>{
           if (['changed','error','formula-edit','cell-edit'].includes(data.kind)) idle.discard();

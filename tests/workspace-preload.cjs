@@ -43,24 +43,7 @@ async function verify(browser,url) {
     });
     await button('Preload test document').click();
     await button('Back to files').click();
-    await page.goto(url);
-    await page.waitForFunction(()=>Boolean(pendingOpeningFile?.surface));
-    const preparedText=await page.evaluate(async()=>{
-      const entry=pendingOpeningFile;
-      const result=await entry?.surface;
-      if (!result) return;
-      const field=result.host.querySelector('[contenteditable]');
-      field.dataset.preloadTest='prepared';return field.textContent;
-    });
-    assert.equal(preparedText,'First version');
-    await nav('Docs');
-    await button('Preload test document').click();
-    const field=page.locator('.office-opening [data-preload-test="prepared"]');
-    await field.fill('Saved from the prepared editor');
-    await button('Save').click();
-    await page.waitForFunction(()=>files.some(f=>f.officeExcerpt==='Saved from the prepared editor'));
-    await button('Back to files').click();
-
+    await page.evaluate(()=>sessionStorage.removeItem(recentOfficeKey));
     await page.goto(url);
     await page.locator('#search-toggle').focus();
     await page.waitForFunction(()=>idleOfficeEngine?.snapshot?.id===files.find(f=>f.name==='Preload test document')?.id && Boolean(idleOfficeEngine?.snapshot),null,{timeout:90000});
@@ -82,10 +65,9 @@ async function verify(browser,url) {
     await page.waitForFunction(()=>files.some(f=>f.id===sessionStorage.getItem(recentOfficeKey) && f.officeExcerpt?.includes('Warm edit')));
     await button('Back to files').click();
 
-    // A newer revision must supersede a prepared surface for the same file.
+    // A newer revision must supersede the native session prepared for the same file.
     await page.goto(url);
-    await page.waitForFunction(()=>Boolean(pendingOpeningFile?.surface));
-    await page.evaluate(()=>pendingOpeningFile.surface.then(()=>true));
+    await page.waitForFunction(()=>Boolean(idleOfficeEngine?.snapshot),null,{timeout:90000});
     await page.evaluate(async()=>{
       const old=files.find(f=>f.name==='Preload test document');
       const updated={...old,content:'Changed since preload'};
@@ -93,7 +75,12 @@ async function verify(browser,url) {
     });
     await nav('Docs');
     await button('Preload test document').click();
-    await page.getByRole('textbox',{name:'Document text',exact:true}).filter({hasText:'Changed since preload'}).waitFor();
+    await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
+    await page.waitForFunction(async()=>{
+      await activeEditor.requestContext();
+      return activeEditor.readFile().officeExcerpt?.includes('Changed since preload');
+    });
+    assert.equal(await page.locator('.office-opening').count(),0);
     assert.deepEqual(errors,[]);
     console.log('Home preloaded editor tools, retained navigation, and opened the correct saved revision.',{fullOpenMs,recentFullOpenMs});
   } finally {await page.close();}
@@ -106,8 +93,9 @@ async function verify(browser,url) {
     assert.equal(await saver.locator('.office-idle-engine,script[src*="vendor/charts/"]').count(),0);
     await saver.locator('#nav').getByRole('button',{name:'Docs',exact:true}).click();
     await saver.getByRole('button',{name:'New doc',exact:true}).click();
-    await saver.getByRole('textbox',{name:'Document content'}).fill('On demand');
-    console.log('Data Saver skipped speculative downloads and allowed immediate editing.');
+    await saver.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
+    await saver.frameLocator('.office-frame').getByRole('tab',{name:'Home',exact:true}).waitFor();
+    console.log('Data Saver skipped speculative downloads and opened the full editor on demand.');
   } finally {await saver.close();}
 }
 

@@ -502,12 +502,12 @@ async function boot() {
               narrow.addEventListener('change',fit);
               fit();
             }
-            mountOfficeRibbon(data.module, officeThread, insertPicture,data.fonts,() => {
+            mountOfficeRibbon(data.module, officeThread, insertPicture,data.fonts,data.floatingForms).then(apply => {
+              applyCommandState=apply;
               if(['simpress','sdraw'].includes(data.module))officeThread.postMessage({kind:'hide-startup-toolbars'});
               canvas.style.visibility='visible';
               notify(data);
-            },data.floatingForms).then(apply => {applyCommandState=apply;})
-              .catch(() => notify({kind:'error',message:'The editor toolbar could not load. Retry opening the file.'}));
+            }).catch(() => notify({kind:'error',message:'The editor toolbar could not load. Retry opening the file.'}));
             return;
           }
           notify(data);

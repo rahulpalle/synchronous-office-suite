@@ -7,7 +7,7 @@ function loadOfficeCommandCatalog() {
   }).catch(error=>{officeCommandCatalog=undefined;throw error;});
   return officeCommandCatalog;
 }
-async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[],onFirstReady,floatingForms=true) {
+async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[],floatingForms=true) {
   const { modules, commands, palettes } = await loadOfficeCommandCatalog();
   const commandGroups = palettes[moduleName];
   // Window font enumeration is optional in the browser runtime. Keep the packaged
@@ -724,8 +724,6 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       if (data.generation === generation) {
         controls.setAttribute('aria-busy','false');
         refreshCommands();
-        onFirstReady?.();
-        onFirstReady=undefined;
       }
       return;
     }
