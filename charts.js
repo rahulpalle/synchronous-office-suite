@@ -542,12 +542,13 @@ function chartEditor(file,surface,options={}) {
   function renderPlot(target,v,points,ticket) {
     const issue=reportPlotIssue(v,points);
     if(issue){target.append(element('p',issue,'report-plot-empty'));return;}
-    const loading=element('p','Loading...','report-plot-empty');
-    loading.setAttribute('role','status');
-    target.append(loading);
+    // Show the plotted values from the report while the chart renderer loads on a cold visit.
+    const preview=reportTable([v.x || 'Category',v.y || 'Value'],
+      points.slice(0,8).map(point=>[point.x,chartFormat(point.value,v.format)]));
+    target.append(preview);
     chartLibrary('plot').then(engine=>{
       if (disposed || ticket!==renderId || !target.isConnected) return;
-      loading.remove();
+      preview.remove();
       const plot=engine.init(target,null,{renderer:'svg'});
       plots.set(target,plot);observer.observe(target);
       const messages=[];
@@ -1422,18 +1423,6 @@ function reportFromWorksheet(sheet) {
   openWorkspaceFile(report, true, {chooseData:true, sheetId:sheet.id});
 }
 
-function chartLibrarySources() {
-  const area=element('section','','report-library'),list=element('div','','report-library-list');
-  const sheets=files.filter(f=>f.type==='Sheet' && !f.trash).sort((a,b)=>b.updated-a.updated);
-  if(sheets.length) {
-    area.append(element('h2','Start from a worksheet'),list);
-    for(const sheet of sheets) {
-      const entry=button('',()=>reportFromWorksheet(sheet));
-      entry.append(outlineIcon('sheet'),document.createTextNode(sheet.name));list.append(entry);
-    }
-  }
-  return area;
-}
 function importChartReport() {
   const picker=element('input');picker.type='file';picker.accept='.json,application/json';
   picker.onchange=async()=>{

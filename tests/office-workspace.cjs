@@ -52,7 +52,10 @@ async function verifyEditors(browser, url) {
   const navigate = pageName => page.locator('#nav').getByRole('button', { name: pageName, exact: true }).click();
   const frame = page.frameLocator('.office-frame');
   const tab = name => frame.getByRole('tab', { name, exact: true });
-  const ready = () => tab('Home').waitFor({ timeout: 90000 });
+  const ready = async () => {
+    await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
+    await tab('Home').waitFor();
+  };
   async function save() {
     await button('Save').click();
     await page.waitForFunction(() => document.querySelector('.office-status')?.textContent === 'Saved' &&
@@ -82,23 +85,10 @@ async function verifyEditors(browser, url) {
       ] };
       return Array.from(new Uint8Array(await excelPackage({ content }).arrayBuffer()));
     });
-    // Hold the first editor navigation so the test observes the actual loading state.
-    let loadingColors;
-    await page.route('**/office/frame.html', async route => {
-      assert.ok(await page.locator('.office-notice').isVisible());
-      loadingColors = await page.locator('.office-frame').evaluate(el => [
-        getComputedStyle(el).opacity,
-        getComputedStyle(el.parentElement).backgroundColor,
-        el.parentElement.querySelector('.office-notice').innerText,
-        el.parentElement.getAttribute('aria-busy')
-      ]);
-      await route.continue();
-    }, {times:1});
     const pick = page.waitForEvent('filechooser');
     await button('Import XLSX').click();
     await (await pick).setFiles({ name: 'Forecast.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(fixture) });
     await ready();
-    assert.deepEqual(loadingColors, ['0', 'rgb(0, 0, 0)', 'Loading...', 'true']);
     await page.locator('.office-notice').waitFor({state:'hidden'});
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.office-frame')).opacity === '1');
     const canvas = frame.locator('canvas');

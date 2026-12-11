@@ -329,16 +329,19 @@ async function rewriteExcelLookups(blob, forEditor=false) {
   return changed?new Blob([CFB.write(archive,{fileType:'zip',type:'array',compression:true})],{type:blob.type}):blob;
 }
 
-async function officeContext(blob,type) {
-  const {read,names}=await readOfficeArchive(blob);
-  async function xml(path){
-    const member=await read(path,4*1024*1024);
-    if(!member)return;
-    const text=await member.text();
-    if(/<!DOCTYPE/i.test(text))return;
-    const doc=new DOMParser().parseFromString(text,'application/xml');
-    if(!doc.getElementsByTagName('parsererror').length)return doc;
-  }
+async function officeArchiveXml(archive,path){
+  const member=await archive.read(path,4*1024*1024);
+  if(!member)return;
+  const source=await member.text();
+  if(/<!DOCTYPE/i.test(source))return;
+  const doc=new DOMParser().parseFromString(source,'application/xml');
+  if(!doc.getElementsByTagName('parsererror').length)return doc;
+}
+
+async function officeContext(blob,type,archive) {
+  archive ??= await readOfficeArchive(blob);
+  const {names}=archive;
+  const xml=path=>officeArchiveXml(archive,path);
   const nodes=(doc,name)=>doc?Array.from(doc.getElementsByTagNameNS('*',name)):[];
   const text=(doc,name)=>nodes(doc,name).map(n=>n.textContent).join('\n');
   const odf=await xml('content.xml');

@@ -143,7 +143,7 @@ let pluginAccounts = {};
 let pluginAccountsRequest = 0;
 
 async function refreshPluginAccounts() {
-  if (!workspaceHasServer) return;
+  if (!workspaceHasProviderAPI) return;
   const request = ++pluginAccountsRequest;
   try {
     const response = await fetch('/api/accounts/status', {cache:'no-store', signal:AbortSignal.timeout(10000)});
@@ -287,7 +287,7 @@ function managePluginAccount(app) {
     'Google Calendar': () => {navigate('Calendar');calendarAccounts();},
     'Microsoft OneNote': () => {navigate('Notes');oneNoteDialog();}
   };
-  if (!workspaceHasServer || !routes[app.name]) return;
+  if (!workspaceHasProviderAPI || !routes[app.name]) return;
   routes[app.name]();
 }
 
@@ -296,8 +296,13 @@ function openPluginDetail(app) {
   $('plugin-detail-title')?.focus();
 }
 
-function startPluginScout(prompt) {
+function attachScoutPlugin(app) {
+  addAssistantAttachment(app.name,app.name+' · '+app.description+'. App reference only. Private account data is available only through an authorized tool or material the user supplies.',{plugin:true});
+}
+
+function startPluginScout(app,prompt) {
   openAssistantThread(null);
+  attachScoutPlugin(app);
   const composer=$('assistant-prompt');
   composer.value=prompt;
   composer.focus();
@@ -316,7 +321,7 @@ function pluginDetailActions(app, added, infoHeading) {
   const options = [
     ['View app information', () => infoHeading.focus()]
   ];
-  if (workspaceHasServer && pluginAccountKeys.has(app.name)) {
+  if (workspaceHasProviderAPI && pluginAccountKeys.has(app.name)) {
     options.push(['Account settings', () => managePluginAccount(app)]);
   }
   if (added) options.push(['Remove from workspace', () => {
@@ -331,7 +336,7 @@ function pluginDetailActions(app, added, infoHeading) {
     }));
   }
   const primary = button(added ? 'Try' : '', () => {
-    if (added) startPluginScout('Help me with ' + app.name + '. ');
+    if (added) startPluginScout(app,'Help me with ' + app.name + '. ');
     else {
       setPluginAdded(app, true);
       $('plugin-primary-action')?.focus();
@@ -350,7 +355,7 @@ function pluginWorkflowPreview(app) {
   preview.setAttribute('aria-label', app.name + ' workflow examples');
   const list = element('div', '', 'plugin-example-list');
   for (const prompt of pluginExamples(app)) {
-    const option = button('', () => startPluginScout(app.name + ' — ' + prompt), 'plugin-example');
+    const option = button('', () => startPluginScout(app,app.name + ' — ' + prompt), 'plugin-example');
     const copy = element('span', '', 'plugin-example-prompt');
     const mention = element('span', '', 'plugin-example-mention');
     mention.append(pluginIcon(app), app.name);
@@ -404,8 +409,8 @@ function renderPluginDetail(app) {
   const infoHeading = element('h2', 'Information');
   infoHeading.tabIndex = -1;
   const back = button('‹ All plugins', () => {
-    navigate('Plugins');
-    $('plugin-search').focus();
+    if (!workspaceNavigation.backToList('Plugins')) navigate('Plugins');
+    $('plugin-search').focus({preventScroll:true});
   }, 'plugin-detail-back');
   const intro = element('div', '', 'plugin-detail-intro');
   const identity = element('div', '', 'plugin-detail-identity');

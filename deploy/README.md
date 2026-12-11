@@ -39,7 +39,9 @@ New restricted file links use the dedicated **Synchronous Office Workspace** Sup
 
 The **Shared** library lists files by their cloud ID after sign-in, with Owner, Editor, and Viewer roles. Apply the Shared library migration before deploying the browser and API changes.
 
-Connected Scout models on the public workspace require server-side Vercel Production secrets `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY`. The default model IDs are `gpt-6.2-sol` and `claude-opus-5-5`, with optional overrides in `SYNCHRONOUS_MODELS`. The public endpoint uses the file-account session and limits requests per account and across the deployment.
+Connected Scout models on the public workspace require server-side Vercel Production secrets `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY`. The default model IDs are `gpt-6.2-sol` and `claude-opus-5-5`, with optional overrides in `SYNCHRONOUS_MODELS`. Guests can use the configured models and workspace tools without a daily message quota. Provider billing and concurrency limits apply. Guests can copy their guest ID from Shared to receive a restricted file invitation. Clearing the browser’s guest cookie removes access under that ID.
+
+For connected apps on Vercel, configure `SYNCHRONOUS_PROVIDER_KEY` (32 random bytes encoded as hex) and the Google or Microsoft OAuth client ID and secret shown in connection settings. Register each selected app’s callback on the production origin. Guests authorize their own provider accounts. The public deployment stores short-lived grants encrypted in the private workspace store, scoped to the browser and its current workspace identity.
 
 To exercise the live service, set `WORKSPACE_TEST_URL=https://synchronousoffice.vercel.app` and run `npm run test:public-messages` with Playwright Chromium installed (or set `CHROME_PATH` to a Chrome executable). This creates disposable accounts and private test conversations on that deployment.
 

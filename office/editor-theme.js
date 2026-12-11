@@ -6,7 +6,7 @@ function applyWorkspaceColors(css,bridge,factory) {
     ObjectBoundaries:0x494949,TableBoundaries:0x555555,CalcGrid:0x333333,WriterTextGrid:0x333333,
     CalcNotesBackground:0x303030,CalcComments:0xcacaca,DrawGrid:0x444444,Shadow:0x080808,WriterFieldShadings:0x343434,CalcText:0xf3f3f3};
   if (factory === 'swriter') {
-    colors.AppBackground = 0x101010;
+    colors.DocColor = 0x202020;
     // Writer also uses the section boundary color to fill the whole comments margin.
     colors.WriterSectionBoundaries = colors.AppBackground;
     colors.Shadow = 0x888888;
@@ -57,7 +57,6 @@ function hideDesktopControls(frame,css,bridge,moduleName,onTextToolbar) {
       layout.hideElement(menu);
     } finally {layout.unlock();}
   }
-  hide();
   return show=>{
     desktop=show;
     if(!show) {hide();return;}

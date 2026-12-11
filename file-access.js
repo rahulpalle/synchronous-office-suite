@@ -1,10 +1,15 @@
-// Private links identify files. The signed-in account determines access on every request.
+// Private links identify files. The browser's workspace identity determines access.
 const roleFileTypes=new Set(['Doc','Sheet','Slide','Drawing','Chart','Form','Note','Chat']);
 function hasFileRoles(file){return (window.betaAccount || window.synchronousStaticPreview) && roleFileTypes.has(file.type) && !file.responseSourceForm;}
 function fileAccountRequest(id,action,query={},data){
   // The file ID fixes the account namespace. A handle registered in a new
   // database must never inherit access to an older account's file.
   return collabRequest(action,{...query,...(!id || id[14]==='7'?{space:'files'}:{})},data);
+}
+function fileIdentity(id){
+  if(id && id[14]!=='7')return fileAccountRequest(id,'session');
+  const identify=()=>fileAccountRequest(id,'file-guest',{},{});
+  return navigator.locks?navigator.locks.request('synchronous-guest-files',identify):identify();
 }
 async function roleRequest(action,id,data){
   if(!window.betaAccount)return fileAccountRequest(id,action,id?{id}:{},data);
@@ -17,19 +22,22 @@ function renderSharedLibrary(target){
   status.setAttribute('role','status');
   const list=element('div','','shared-library-list');
   const more=button('Show more',()=>load());
+  const copyGuest=button('Copy guest ID',async()=>{
+    try{await navigator.clipboard.writeText(copyGuest.dataset.user);status.hidden=false;status.textContent='Guest ID copied.';}
+    catch{status.hidden=false;status.textContent=copyGuest.dataset.user;}
+  });
+  copyGuest.hidden=true;
   more.hidden=true;
-  section.append(status,list,more);
+  section.append(status,list,more,copyGuest);
   target.append(section);
   let after='';
   async function load(){
     more.disabled=true;
     status.textContent='Loading shared files…';
     try{
-      const account=await fileAccountRequest(null,'session');
-      if(!account.user){
-        status.textContent='Sign in to see your shared files.';
-        return;
-      }
+      const account=await fileIdentity(null);
+      copyGuest.hidden=!account.guest;
+      copyGuest.dataset.user=account.user;
       const {items,next}=await fileAccountRequest(null,'file-list',{after});
       if(!section.isConnected)return;
       for(const item of items){
@@ -116,14 +124,20 @@ function sharedWorkingRecord(item,old){
   validateArchive({id:crypto.randomUUID(),created:new Date().toISOString(),files:[draft],records:[],apps:[],blobs:[]});
   return draft;
 }
-async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
+async function showFileAccess(local=null,linkId=null,openFromLibrary=false,fromUrl=false){
   linkId ||= existingSharedId(local);
   const box=element('dialog','','office-file-dialog access-dialog'),title=element('h2','Share file');
   const area=element('div','','access-controls'),status=element('p'),cancel=new AbortController();
   status.setAttribute('role','status');
   box.append(title,area,status,button('Close',()=>box.close()));document.body.append(box);
   box.addEventListener('close',()=>{cancel.abort();box.remove();},{once:true});box.showModal();
-  let current,user,conflict=false;
+  if ((openFromLibrary || fromUrl) && linkId) {
+    box.dataset.routeShared=linkId;
+    box.dataset.routeMode=openFromLibrary?'shared':'sharedFile';
+    workspaceNavigation.changed();
+    box.addEventListener('close',workspaceNavigation.changed,{once:true});
+  }
+  let current,user,guest=false,conflict=false;
   function action(label,fn,host=area){
     const b=button(label,async()=>{
       if(area.inert)return;
@@ -153,11 +167,13 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
         current=updated.saved;
       }
       if(sharedEqual(payload,current.file)){
+        if(!box.open)return;
         rememberWorkingLink(existing,user,current);box.close();startSharedEdit(existing,user,current);return;
       }
     }else if(existing && base?.version===current.contentVersion){box.close();startSharedEdit(existing,user,current);return;}
     if(existing && !base?.ancestor && !await workspaceConfirm('Replace this local working copy with the latest shared version?', 'Use shared version'))return;
     if(existing && (!sharedEqual(checkedLocal(),existing) || sharedEditingSessions.get(existing.id)?.running))throw Error('Your working copy changed. Reopen the latest shared version.');
+    if(!box.open)return;
     const record=sharedWorkingRecord(current.file,existing);
     if(existing)sharedEditingSessions.delete(existing.id);
     let saved;
@@ -166,13 +182,15 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
       if(!save(existing?files.map(f=>f.id===existing.id?record:f):[...files,record]))throw Error('Could not save the working copy.');
       saved=record;
     }
-    rememberWorkingLink(saved,user,current);box.close();startSharedEdit(saved,user,current);
+    rememberWorkingLink(saved,user,current);
+    if(!box.open)return;
+    box.close();startSharedEdit(saved,user,current);
   }
   function draw(){
     if(!box.open)return;
     area.replaceChildren();title.textContent=current?.file.name || local?.name || 'Shared file';
     if(!current){
-      area.append(element('p','Only invited accounts can open this link.'));
+      area.append(element('p','Only people you invite can open this link.'));
       action('Create restricted link',async()=>{
         const file=checkedLocal();
         current=await roleRequest('file-create',null,{file:await portableFile(file)});
@@ -195,7 +213,7 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
         select.value=role;row.append(element('span',member),select);
         action('Update',()=>change(member,select.value),row);action('Remove',()=>change(member,'remove'),row);list.append(row);
       }
-      const userField=field(window.betaAccount?'Member email':'Member username','input','',area);
+      const userField=field(window.betaAccount?'Member email':'Username or guest ID','input','',area);
       const roleField=field('Access','select','',area);roleField.append(new Option('Viewer','viewer'),new Option('Editor','editor'));
       action('Grant access',()=>change(userField.value,roleField.value));
     }
@@ -239,6 +257,11 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
   }
   function accountActions(){
     if(window.betaAccount || linkId && linkId[14]!=='7')return;
+    if(guest){
+      action('Copy guest ID',async()=>{try{await navigator.clipboard.writeText(user);status.textContent='Guest ID copied.';}catch{status.textContent=user;}});
+      action('Sign in with a username',()=>{guest=false;current=null;return start(null);});
+      return;
+    }
     action('Sign out @'+user,async()=>{
       await fileAccountRequest(linkId,'logout',{},{});
       for(const [id,session] of sharedEditingSessions)if(session.user===user && session.id[14]==='7'){
@@ -253,25 +276,25 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
   async function start(account){
     try{
       user=account;
+      if(!box.open)return;
       if(!user){collabLogin(area,start,linkId && linkId[14]!=='7'?'Workspace account':'File sharing account',
         (action,query,data)=>fileAccountRequest(linkId,action,query,data));return;}
       linkId ||= workingLink(local,user)?.id;
       if(linkId){
         await reload();
-        if(openFromLibrary && current.role!=='viewer')await openWorkingCopy();
+        if(box.open && openFromLibrary && current.role!=='viewer')await openWorkingCopy();
       }else draw();
-    }catch(e){area.replaceChildren();status.textContent=e.message;}
+    }catch(e){area.replaceChildren();status.textContent=e.message;if(guest)accountActions();}
   }
-  try{await start(window.betaAccount?.email || (await fileAccountRequest(linkId,'session')).user);}catch(e){status.textContent=e.message;}
+  try{
+    const identity=window.betaAccount?{user:window.betaAccount.email}:await fileIdentity(linkId);
+    guest=identity.guest===true;await start(identity.user);
+  }catch(e){status.textContent=e.message;}
 }
 function manageShare(file){
   if(hasFileRoles(file))return showFileAccess(file);
   return managePublishedShare(file);
 }
-window.addEventListener('DOMContentLoaded',()=>{
-  const id=new URL(location.href).searchParams.get('sharedFile');
-  if(id && /^[a-f0-9-]{36}$/.test(id))showFileAccess(null,id);
-});
 
 const sharedEditingSessions=new Map();
 function sharedEditStatus(id,message){
@@ -399,7 +422,7 @@ function scoutGrantCommand(prompt){
 }
 async function scoutGrantFile(file,grant,signal){
   if(!hasFileRoles(file))throw Error('Restricted sharing requires a signed-in workspace.');
-  const user=window.betaAccount?.email || (await fileAccountRequest(existingSharedId(file),'session')).user;
+  const user=window.betaAccount?.email || (await fileIdentity(existingSharedId(file))).user;
   if(!user)throw Error('Sign in through Share on the file, then ask Scout to grant access.');
   const local=files.find(f=>f.id===file.id && !f.trash);
   if(!local || local.updated!==file.updated)throw Error('The file changed. Review the latest version before sharing.');

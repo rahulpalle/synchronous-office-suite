@@ -55,19 +55,22 @@ function eventPayload(provider,event,creating) {
   return dto;
 }
 
-export function createCalendarProviders({env = process.env, upstream = fetch, workspaceOrigin, grants} = {}) {
+export function createCalendarProviders({env = process.env, upstream = fetch, workspaceOrigin, grants,browserSession} = {}) {
   const sessions = new Map(), refreshing=new Map();
   const credentials = Object.fromEntries(Object.keys(catalogs).map(key => {
     const prefix = 'SYNCHRONOUS_' + (key === 'onenote' ? 'microsoft' : connectedApps[key]?.[0] || key).toUpperCase();
     return [key,{client_id:env[prefix + '_CLIENT_ID'],client_secret:env[prefix + '_CLIENT_SECRET']}];
   }));
   return async function handle(req,res,pathname) {
-    const json = (status,body) => {res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
     const clock = Date.now();
     for (const [id,item] of sessions) if (item.expires < clock) sessions.delete(id);
     const cookie = req.headers.cookie?.match(/(?:^|;\s*)sync_cal=([A-Za-z0-9_-]+)/)?.[1];
     let session = sessions.get(cookie);
     if (session && session.user!==req.workspaceAccount) session=undefined;
+    const json = async(status,body) => {
+      await session?.persist?.();
+      res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));
+    };
     const notePath = pathname.startsWith('/api/onenote/');
     const appPath = pathname.startsWith('/api/accounts/');
     const [, , , segment, subaction] = pathname.split('/');
@@ -77,7 +80,9 @@ export function createCalendarProviders({env = process.env, upstream = fetch, wo
       return json(404,{error:'Unknown account.'});
     const origin = workspaceOrigin || 'http://' + req.headers.host;
     const input = new URL(req.url,origin);
-    if (!session && (provider === 'status' || action === 'status' || action === 'connect')) {
+    if(browserSession){
+      session=await browserSession(req,res,action==='connect' && Boolean(credentials[provider]?.client_id && credentials[provider]?.client_secret));
+    }else if (!session && (provider === 'status' || action === 'status' || action === 'connect')) {
       if (sessions.size > 1024) return json(429,{error:'Calendar service is busy.'});
       const id = nonce();
       session = {user:req.workspaceAccount,accounts:{},pending:{},expires:clock + 8*3600000};
@@ -94,15 +99,17 @@ export function createCalendarProviders({env = process.env, upstream = fetch, wo
     if (listAccounts) return json(200,Object.fromEntries(Object.keys(catalogs).map(key=>[key,status(key)])));
     if ((appPath || notePath) && action === 'status') return json(200,status(provider));
     if (provider === 'status') return json(200,Object.fromEntries(['google','microsoft'].map(key => [key,status(key)])));
-    if (!Object.hasOwn(catalogs,provider) || (!session && (!persistent || action==='callback'))) return json(401,{error:'Connect the account first.'});
+    if (!Object.hasOwn(catalogs,provider))return json(404,{error:'Unknown account.'});
     const service = catalogs[provider], config = credentials[provider];
+    if (action==='connect' && (!config.client_id || !config.client_secret))return json(503,{error:service.name+' credentials are not configured on this server.'});
+    if (!session && (!persistent || action==='callback'))return json(401,{error:'Connect the account first.'});
     if (req.method !== 'GET' && (req.headers.origin !== origin || req.headers['x-workspace-calendar'] !== '1'))
       return json(403,{error:'Open the calendar in Synchronous.'});
-    if (action === 'disconnect' && req.method === 'POST') {forget(provider);return json(200,{ok:true});}
+    if (action === 'disconnect' && req.method === 'POST') {forget(provider);if(session)delete session.pending[provider];return json(200,{ok:true});}
     if (!config.client_id || !config.client_secret) return json(503,{error:service.name + ' credentials are not configured on this server.'});
     const redirect_uri = origin + (notePath ? '/api/onenote' : (appPath ? '/api/accounts/' : '/api/calendars/') + provider) + '/callback';
     const returnPath = appPath ? '/#account-' + provider : notePath ? '/#notes-account' : '/#calendar-connected';
-    const redirect = url => {res.writeHead(302,{Location:url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();};
+    const redirect = async url => {await session?.persist?.();res.writeHead(302,{Location:url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();};
     if (action === 'connect' && req.method === 'GET') {
       const state = nonce(), verifier = nonce();
       session.pending[provider] = {state,verifier,expires:clock + 600000,settings:input.searchParams.get('return')==='settings'};

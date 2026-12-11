@@ -15,7 +15,7 @@ function renderNotes(host) {
   archive.setAttribute('aria-pressed', String(noteBoard.archive));
   const imports = libraryPopup('Import', 'import');
   imports.panel.append(button('Google Keep JSON', importKeepNotes));
-  if (workspaceHasServer) imports.panel.append(button('OneNote pages', () => oneNoteDialog()));
+  if (workspaceHasProviderAPI) imports.panel.append(button('OneNote pages', () => oneNoteDialog()));
   imports.panel.addEventListener('click', event => {
     if (event.target.closest('button')) imports.panel.hidePopover();
   }, {capture: true});
@@ -35,6 +35,7 @@ function renderNotes(host) {
   ]});
   const board = element('div', '', 'notes-board');
   function draw() {
+    libraryPreviews.reset();
     board.replaceChildren();
     const shown = filterLibraryFiles(notes.filter(file => Boolean(file.note?.archived) === noteBoard.archive));
     function change(file, patch) {
@@ -44,29 +45,46 @@ function renderNotes(host) {
       const group = shown.filter(file => Boolean(file.note?.pinned) === pinned);
       if (!group.length) continue;
       if (pinned || shown.some(file => file.note?.pinned)) board.append(element('h2', pinned ? 'Pinned' : 'Other notes'));
-      const grid = element('div', '', 'notes-grid' + (libraryView() === 'list' ? ' list' : ''));
+      const tiled = libraryView() === 'grid';
+      const grid = element('div', '', 'notes-grid' + (tiled ? '' : ' list'));
       for (const file of group) {
-        const card = element('article', '', 'note-card');
-        card.style.backgroundColor = noteColors[file.note?.color] || '';
+        if (tiled && hasFileRoles(file) && existingSharedId(file)) {
+          grid.append(libraryFileEntry(file,true));
+          continue;
+        }
+        const content = element('div','','library-card-preview grid-note-board');
+        const card = tiled ? libraryFileEntry(file,true,content) : element('article');
+        card.classList.add('note-card');
+        const body = tiled ? content : card;
+        body.style.backgroundColor = noteColors[file.note?.color] || '';
+        const pin = ribbonTool(pinned ? 'Unpin note' : 'Pin note', 'pin', () => change(file, { pinned: !pinned }));
         const top = element('div', '', 'note-card-head');
-        top.append(button(file.name, () => openWorkspaceFile(file), 'note-title'), ribbonTool(pinned ? 'Unpin note' : 'Pin note', 'pin', () => change(file, { pinned: !pinned })));
-        card.append(top);
+        if (!tiled) {
+          top.append(button(file.name, () => openWorkspaceFile(file), 'note-title'),pin);
+          card.append(top);
+        }
         if(file.note?.sketch?.length) {
-          const preview=drawingSvg(file.note.sketch);preview.classList.add('note-sketch-preview');card.append(preview);
+          const preview=drawingSvg(file.note.sketch);preview.classList.add('note-sketch-preview');body.append(preview);
         }
         const reminder=workspaceRecords.find(r=>r.noteId===file.id);
-        if(reminder) card.append(ribbonTool('Reminder · '+calendarDate(reminder.when).toLocaleString(),'calendar',()=>editRecord(reminder),true));
-        if (file.content) card.append(element('p', file.content, 'note-preview'));
+        if(reminder) body.append(ribbonTool('Reminder · '+calendarDate(reminder.when).toLocaleString(),'calendar',()=>editRecord(reminder),true));
+        if (file.content) body.append(element('p', file.content, 'note-preview'));
         for (const item of (file.note?.items || []).filter(item=>!file.note?.hideCompleted || !item.done).slice(0,5)) {
           const line = element('label', '', 'note-check');
           const box = element('input'); box.type = 'checkbox'; box.checked = item.done;
           box.onchange = () => change(file, { items: file.note.items.map(other => other.id === item.id ? { ...other, done: box.checked } : other) });
-          line.append(box, element('span', item.text)); card.append(line);
+          line.append(box, element('span', item.text)); body.append(line);
         }
         const footer = element('div', '', 'note-actions');
         for (const value of file.note?.labels || []) footer.append(button(value, () => { library.label = value; renderNotes(host); }, 'note-label'));
-        footer.append(ribbonTool(noteBoard.archive ? 'Unarchive note' : 'Archive note', 'archive', () => change(file, { archived: !noteBoard.archive })), actionTrigger(file));
-        card.append(footer); grid.append(card);
+        if (tiled) footer.append(pin);
+        footer.append(ribbonTool(noteBoard.archive ? 'Unarchive note' : 'Archive note', 'archive', () => change(file, { archived: !noteBoard.archive })));
+        if (tiled) {
+          content.append(footer);
+        } else {
+          footer.append(actionTrigger(file)); card.append(footer);
+        }
+        grid.append(card);
       }
       board.append(grid);
     }
@@ -348,6 +366,6 @@ function noteFileActions(file) {
     closeFileMenu();const drawing=create('Drawing',file.name+' · Sketch',structuredClone(file.note.sketch));drawing.parent=file.parent;
     if(save([...files,drawing])) openWorkspaceFile(drawing);
   }));
-  if (workspaceHasServer) tools.push(button('Copy to OneNote',() => {closeFileMenu();oneNoteDialog(file);}));
+  if (workspaceHasProviderAPI) tools.push(button('Copy to OneNote',() => {closeFileMenu();oneNoteDialog(file);}));
   return tools;
 }

@@ -34,11 +34,12 @@ function reportPaletteColors(visual){
   return visual.appearance?.brandPalette?.colors || chartPalettes[visual.palette];
 }
 const chartLibraries = new Map();
-function chartLibrary(name) {
+function chartLibrary(name,priority='auto') {
   const spec = name === 'workbook' ? ['XLSX','xlsx-0.20.3.min.js'] : ['echarts','echarts-6.0.0.min.js'];
   if (window[spec[0]]) return Promise.resolve(window[spec[0]]);
   if (!chartLibraries.has(name)) chartLibraries.set(name,new Promise((resolve,reject)=>{
     const script = document.createElement('script');
+    script.fetchPriority=priority;
     script.src = 'vendor/charts/'+spec[1];
     script.onload = () => resolve(window[spec[0]]);
     script.onerror = () => {chartLibraries.delete(name);script.remove();reject(Error('Could not load the report tools. Try again.'));};

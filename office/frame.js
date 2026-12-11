@@ -2,12 +2,20 @@
 const canvas = document.getElementById('qtcanvas');
 const asset = name => new URL(name, location.href).href;
 const runtimeScript = document.currentScript.dataset.runtime || 'runtime/soffice.js';
+const runtimeAssets={
+  'soffice.wasm':document.currentScript.dataset.wasm || 'soffice.dark.wasm?v=cac5e88c6d01',
+  'soffice.data':document.currentScript.dataset.data || 'soffice.data'
+};
 let host;
 let officeThread;
+const startupDownloads=new AbortController();
 let editorReleased=false;
+let runtimeLease;
 function releaseOfficeEngine(){
   if(editorReleased) return;
   editorReleased=true;
+  startupDownloads.abort();
+  runtimeLease?.release();
   officeThread?.close?.();
   window.PThread?.terminateAllThreads?.();
 }
@@ -305,6 +313,12 @@ function chooseReviewFile(moduleName, id, generation) {
   picker.click();
 }
 const notify = message => host?.postMessage(message);
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target === canvas || event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"],#slide-player') || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  notify({kind:'workspace-search'});
+});
 var Module = {
   canvas,
   preRun: [() => {
@@ -322,7 +336,7 @@ var Module = {
     }
   }],
   uno_scripts: [asset('vendor/zeta.js'), asset('editor-theme.js'), asset('choice-dialog.js'), asset('../office-package.js'), asset('thread.js')],
-  locateFile: path => asset('runtime/' + (path === 'soffice.wasm' ? 'soffice.dark.wasm?v=cac5e88c6d01' : path)),
+  locateFile: path => asset('runtime/' + (runtimeAssets[path] || path)),
   onAbort: () => notify({ kind: 'error', message: 'The office engine stopped. Reopen the file to try again.' })
 };
 canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -398,24 +412,59 @@ function supportClipboardPermissionQueries() {
   };
 }
 async function boot() {
+  loadOfficeCommandCatalog().catch(()=>{});
   supportClipboardPermissionQueries();
   identifyOfficeCopies();
   async function readThemeAsset(path) {
     try {
-      const response = await fetch(asset(path));
+      const response = await fetch(asset(path),{signal:startupDownloads.signal});
       if (response.ok) return new Uint8Array(await response.arrayBuffer());
     } catch { /* The installed editor also includes fallback fonts and icons. */ }
   }
-  [interfaceFont, interfaceIcons] = await Promise.all([
+  // Fetch the data package ourselves so leaving a file cancels startup cleanly.
+  // The runtime's built-in XHR throws a network error on WebKit when its frame is removed.
+  const wasmUrl=Module.locateFile('soffice.wasm');
+  if (parent!==window && host) runtimeLease=parent.acquireOfficeRuntime?.(wasmUrl);
+  const preloads=[['script',asset(runtimeScript)]];
+  if (!runtimeLease) preloads.push(['fetch',wasmUrl]);
+  for (const [as,href] of preloads) {
+    const link=document.createElement('link');
+    link.rel='preload';link.as=as;link.href=href;
+    if (as==='fetch') link.crossOrigin='anonymous';
+    document.head.append(link);
+  }
+  const dataUrl=Module.locateFile('soffice.data');
+  const dataDownload=fetch(dataUrl,{signal:startupDownloads.signal}).then(response=>{
+    if (!response.ok) throw Error('Could not download the Office data package.');
+    return response.arrayBuffer();
+  });
+  let packageBytes,compiledModule;
+  [interfaceFont, interfaceIcons, packageBytes, compiledModule] = await Promise.all([
     readThemeAsset('../vendor/fonts/instrument-sans.ttf'),
-    readThemeAsset('vendor/images_sifr_dark.zip')
+    readThemeAsset('vendor/images_sifr_dark.zip'),dataDownload,runtimeLease?.module
   ]);
+  if (editorReleased) return;
+  if (compiledModule) {
+    // Emscripten's pthread startup checks instanceof in this iframe's realm.
+    const localModule=structuredClone(compiledModule);
+    Module.instantiateWasm=(imports,receive)=>{
+      WebAssembly.instantiate(localModule,imports).then(instance=>{
+        if (!editorReleased) receive(instance,localModule);
+      }).catch(()=>notify({kind:'error',message:'The Office runtime could not start. Retry opening the file.'}));
+      return {};
+    };
+  }
+  Module.getPreloadedPackage=url=>{
+    if (url!==dataUrl) return;
+    const bytes=packageBytes;packageBytes=undefined;return bytes;
+  };
   const script = document.createElement('script');
   script.src = asset(runtimeScript);
   script.onerror = () => notify({ kind: 'error', message: 'Office engine unavailable. Run node office/install.mjs and reopen this file.' });
   script.onload = async () => {
     try {
       officeThread = await Module.uno_main;
+      if (editorReleased) {officeThread?.close?.();return;}
       updateChoiceDialog = mountChoiceDialog(officeThread);
       let started=false;
       officeThread.onmessage = ({ data }) => {
@@ -469,12 +518,12 @@ async function boot() {
               narrow.addEventListener('change',fit);
               fit();
             }
-            mountOfficeRibbon(data.module, officeThread, insertPicture,data.fonts,() => {
+            mountOfficeRibbon(data.module, officeThread, insertPicture,data.fonts,data.floatingForms).then(apply => {
+              applyCommandState=apply;
               if(['simpress','sdraw'].includes(data.module))officeThread.postMessage({kind:'hide-startup-toolbars'});
               canvas.style.visibility='visible';
               notify(data);
-            },data.floatingForms).then(apply => {applyCommandState=apply;})
-              .catch(() => notify({kind:'error',message:'The editor toolbar could not load. Retry opening the file.'}));
+            }).catch(() => notify({kind:'error',message:'The editor toolbar could not load. Retry opening the file.'}));
             return;
           }
           notify(data);
@@ -520,7 +569,7 @@ window.addEventListener('message', function connect(event) {
       notify({ kind: 'error', message: 'The browser could not read the Office file.' });
     }
   };
-  boot();
+  boot().catch(()=>{if (!editorReleased) notify({kind:'error',message:'The office engine could not be downloaded. Retry opening the file.'});});
 });
 if(window.parent===window)location.replace('../index.html');
 else parent.postMessage('office-frame-listening',location.origin);

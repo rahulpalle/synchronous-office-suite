@@ -32,7 +32,7 @@ async function calendarAccounts() {
   } catch(error) { status.textContent = error.message; }
 }
 async function attachConnectedCalendars(calendar,host,destination,search,warning,matchesTiming) {
-  if (!workspaceHasServer) return;
+  if (!workspaceHasProviderAPI) return;
   try {
     const accounts = await cloudCalendarRequest('status');
     if (!host.isConnected || calendarState.instance !== calendar) return;

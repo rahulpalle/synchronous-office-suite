@@ -13,6 +13,145 @@ function copiedOfficeDrawing(token) {
   return token && token===lastOfficeDrawing?.token ? lastOfficeDrawing.bytes : undefined;
 }
 const canRunOffice = Boolean(window.betaAccount) || window.crossOriginIsolated && typeof SharedArrayBuffer === 'function' && typeof WebAssembly === 'object';
+// The frame stays in one DOM slot for its lifetime. Its browsing context and workers survive activation on WebKit too.
+const idleOfficeEngines=new Set();
+const officePreloadLimit=(navigator.deviceMemory<=4 || matchMedia('(pointer:coarse)').matches) ? 1 : 2;
+function engineTarget(idle) {
+  return idle.snapshot || idle.opening || idle.prepared?.target;
+}
+function preparedOfficeEngine(target) {
+  return [...idleOfficeEngines].find(idle=>sameOfficeTarget(engineTarget(idle),target));
+}
+function prepareOfficeEngine(additional=false) {
+  if (window.betaAccount) {
+    const origin=window.betaAccount.editorOrigin;
+    if (origin && !document.getElementById('office-preconnect')) {
+      const link=element('link');link.id='office-preconnect';link.rel='preconnect';link.href=origin;document.head.append(link);
+    }
+    return;
+  }
+  if (!canRunOffice || !canPreloadWorkspace() || activeEditor) return;
+  if ((!additional && idleOfficeEngines.size) || idleOfficeEngines.size>=officePreloadLimit) return;
+  const frame = element('iframe','','office-idle-engine');
+  frame.inert = true;
+  frame.title = 'Office engine';
+  frame.setAttribute('aria-hidden','true');
+  configureOfficeFrame(frame);
+  const channel = new MessageChannel();
+  const idle = {frame,channel,connected:false};
+  function listening(event) {
+    if (event.source!==frame.contentWindow || event.origin!==location.origin || event.data!=='office-frame-listening') return;
+    idle.connected=true;
+    frame.contentWindow.postMessage('office-connect',location.origin,[channel.port2]);
+    window.removeEventListener('message',listening);
+  }
+  retainOfficeEngine(idle,()=>window.removeEventListener('message',listening));
+  channel.port1.onmessage=({data})=>{
+    if (data.kind==='error') {
+      if (idle.prepared) skipOfficePreload(idle.prepared.file);
+      idle.discard();
+      if (idle.opening) scheduleWorkspacePreload();
+    }
+    else if (data.kind==='started') {
+      idle.started=true;
+      idle.prepareFile?.();
+    } else if (data.kind==='ready' && idle.opening) {
+      idle.snapshot=idle.opening;
+      if (!data.preserveStructureLock) idle.snapshot.structureLock=undefined;
+      scheduleWorkspacePreload();
+    } else if (idle.opening && ['changed','formula-edit','cell-edit'].includes(data.kind)) idle.discard();
+  };
+  window.addEventListener('message',listening);
+  frame.src='office/frame.html';
+  $('editor').after(frame);
+  return idle;
+}
+// Each retained frame owns a single isolated native document and its workers.
+function retainOfficeEngine(idle,cleanup) {
+  if (idleOfficeEngines.size>=officePreloadLimit) idleOfficeEngines.values().next().value.discard();
+  let timer;
+  // Keep the engine available while browsing. Give an inactive tab a short grace period.
+  function visibilityChanged() {
+    clearTimeout(timer);
+    if (document.hidden) timer=setTimeout(()=>idle.discard(),120000);
+  }
+  document.addEventListener('visibilitychange',visibilityChanged);
+  visibilityChanged();
+  idle.release=()=>{
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange',visibilityChanged);
+    window.removeEventListener('pagehide',idle.discard);
+    cleanup?.();
+    idleOfficeEngines.delete(idle);
+  };
+  idle.discard=()=>{
+    if (!idleOfficeEngines.has(idle)) return;
+    idle.release();
+    idle.channel.port1.close();idle.channel.port2.close();
+    try {idle.frame.contentWindow?.releaseOfficeEngine?.();} finally {idle.frame.remove();}
+  };
+  idleOfficeEngines.add(idle);
+  window.addEventListener('pagehide',idle.discard);
+}
+async function officeOpenPayload(file,extension,source,csv,drawingSource) {
+  let compiledArrays=false,structureLock;
+  if (extension==='xlsx' && source && !csv) {
+    const prepared=await rewriteExcelLookups(source,true).catch(()=>source);
+    compiledArrays=prepared!==source;
+    source=prepared;
+  }
+  const bytes=source && await source.arrayBuffer();
+  const pivotCharts=extension==='xlsx' && bytes && !csv ? await workbookPivotCharts(source,undefined,undefined,bytes) : undefined;
+  if (extension==='xlsx' && file.officeBlob && !csv) structureLock=await readWorkbookStructureLock(source,bytes);
+  const message={kind:'open',extension,bytes,compiledArrays,pivotCharts,lockStructure:Boolean(structureLock),
+    csv:Boolean(csv),drawingType:drawingSource?.name.split('.').pop().toLowerCase()};
+  return {message,structureLock};
+}
+
+// Prepare a small local file. Hand off an open in progress through the same port
+// if the user clicks before the native editor reports ready.
+function prepareLocalOfficeSession(file,priorities) {
+  if (activeEditor || !canRunOffice || !canPreloadWorkspace() || !canPrepareOfficeFile(file)) return;
+  const target=officeTarget(file,!file.id);
+  if (file.id && !files.some(f=>sameOfficeTarget(officeTarget(f),target) && !f.trash)) return;
+  if (preparedOfficeEngine(target)) return;
+  let idle=[...idleOfficeEngines].find(engine=>!engineTarget(engine));
+  if (!idle && idleOfficeEngines.size>=officePreloadLimit) {
+    const unused=[...idleOfficeEngines].find(engine=>!priorities.some(t=>sameOfficeTarget(t,engineTarget(engine))));
+    if (!unused) return;
+    unused.discard();
+  }
+  idle ??=prepareOfficeEngine(true);
+  if (!idle) return;
+  const source=Promise.resolve().then(()=>target.blank ? null :
+    file.officeBlob ? savedOfficeBlob(file) : nativeExport[file.type][3](file));
+  const extension=file.officeExtension || officeDefaults[file.type];
+  const entry={file,target,source};
+  // Read and convert concurrently with engine startup. Large and legacy binary imports open on demand.
+  entry.payload=source.then(blob=>!blob || (blob.size<=2*1024*1024 && /^(docx|odt|xlsx|ods|pptx|odp|odg)$/.test(extension))
+    ? officeOpenPayload(file,extension,blob) : undefined).catch(()=>undefined);
+  idle.prepared=entry;
+  idle.prepareFile=async()=>{
+    const payload=await entry.payload;
+    if (!idleOfficeEngines.has(idle) || idle.prepared!==entry || idle.opening || activeEditor ||
+        !canPreloadWorkspace() || !canPrepareOfficeFile(file)) return;
+    if (!payload) {
+      skipOfficePreload(file);
+      idle.prepared=idle.prepareFile=undefined;
+      scheduleWorkspacePreload();
+      return;
+    }
+    if (!target.blank && !files.some(f=>!f.trash && sameOfficeTarget(officeTarget(f),target))) return;
+    idle.opening={...target,revision:0,structureLock:payload.structureLock};
+    idle.channel.port1.postMessage(payload.message,payload.message.bytes ? [payload.message.bytes] : []);
+  };
+  if (idle.started) void idle.prepareFile();
+}
+
+function configureOfficeFrame(frame) {
+  frame.setAttribute('allow','cross-origin-isolated; fullscreen; clipboard-read; clipboard-write');
+  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-presentation');
+}
 let officeDatabase;
 function officeStore(mode, operation) {
   if (!officeDatabase) officeDatabase = new Promise((resolve, reject) => {
@@ -116,6 +255,7 @@ async function commitOfficeBlob(record, previous, blob, options={}) {
     if (JSON.stringify(existing) !== JSON.stringify(previous)) throw Error('This file changed in another tab. Export your edits before reopening it.');
     const now = Date.now();
     const next = { ...record, officeBlob: key, officeOriginal: previous?.officeBlob ? firstOfficeVersion(previous) : { key, at: now }, officeVersions: previousOfficeVersions(previous, key), officeSavedAt: now, updated: now };
+    delete next.openingContentRevision;
     if(options.queryResult)next.sheetQuery={...record.sheetQuery,dataRevision:key};
     committed = save(previous ? files.map(item => item.id === next.id ? next : item) : [...files, next],options);
     if (!committed) throw Error('Workspace save failed. Your editor is still open.');
@@ -306,7 +446,8 @@ function officePreviewPdf(blob,extension,signal){
 async function convertWorkspaceOffice(blob, extension, format, signal) {
   signal.throwIfAborted();
   if(window.betaAccount){
-    return (await betaRequest((format==='xlsx'?'/beta/recalculate/xlsx':'/beta/preview/'+extension),{method:'POST',body:blob,signal})).blob();
+    const url=format==='xlsx'?'/beta/recalculate/xlsx':'/beta/preview/'+extension+'?format='+encodeURIComponent(format);
+    return (await betaRequest(url,{method:'POST',body:blob,signal})).blob();
   }
   if(!canRunOffice)throw Error('Open the local workspace server to preview this Office file.');
   const bytes=await blob.arrayBuffer();
@@ -335,7 +476,10 @@ async function convertWorkspaceOffice(blob, extension, format, signal) {
     channel.port1.onmessage=({data})=>{
       if(data.kind==='started')channel.port1.postMessage({kind:'open',extension,bytes},[bytes]);
       if(data.kind==='ready')channel.port1.postMessage({kind:'convert',format,recalculate:format==='xlsx'});
-      if(data.kind==='converted')finish(null,new Blob([data.bytes],{type:format==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+      if(data.kind==='converted'){
+        const mime={pdf:'application/pdf',png:'image/png'}[format] || officeMime+nativeExport[officeExtensions[format]][2];
+        finish(null,new Blob([data.bytes],{type:mime}));
+      }
       if(data.kind==='error')finish(Error(data.message || 'The Office preview could not be rendered.'));
     };
     signal.addEventListener('abort',cancel,{once:true});
@@ -366,7 +510,25 @@ function offerOfficeWindow(file) {
 
 function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, download, insertChart, trigger, status, blank, csv, drawingSource }) {
   const extension = file.officeExtension || officeDefaults[file.type];
-  let ready = false;
+  let sourceRead;
+  function sourceBlob() {
+    if (!sourceRead) {
+      sourceRead=Promise.resolve().then(()=>drawingSource || csv || (file.officeBlob ? savedOfficeBlob(file) : null));
+      sourceRead.catch(()=>{sourceRead=undefined;});
+    }
+    return sourceRead;
+  }
+  async function prepareCurrentFile(sourcePort,prepared) {
+    if (prepared) {
+      const staged=await prepared.payload;
+      if (staged || disposed || sourcePort!==port) return staged;
+    }
+    let source=await sourceBlob();
+    if (disposed || sourcePort!==port) return;
+    if (!source && !blank && nativeExport[file.type]) source=nativeExport[file.type][3](file);
+    return officeOpenPayload(file,extension,source,csv,drawingSource);
+  }
+  let ready = false, startupFailed=false;
   let disposed = false;
   let pending;
   let queuedFileAction;
@@ -400,7 +562,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       if(disposed || source!==frame)return;
       source.inert=false;
       if(!next)return;
-      file=previous=next;name.value=next.name;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;
+      file=previous=next;sourceRead=undefined;name.value=next.name;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;
       cellEditing=formulaEditing=false;refreshView=view.tab?{...view,focused}:undefined;startFrame();
     };
     if(!view || !shared && !view.tab || view.modified || view.revision!==savedRevision || dirty() || disposed || leaving || source!==frame){release();return;}
@@ -426,7 +588,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       const discard = await workspaceConfirm('Discard unsaved changes?', 'Discard');
       if (!discard) { frame.inert=false; name.readOnly=false; }
       leaving.resolve(discard);
-    } else leaving.resolve(true);
+    } else {closedClean=true;leaving.resolve(true);}
     leaving=undefined;
   }
   async function readChartWorksheet(signal,worksheet) {
@@ -461,7 +623,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     port.postMessage({ kind: 'context' });
     return promise;
   }
-  let channel, port, frame, startTimer;
+  let channel, port, frame, startTimer, stagedPayload;
   let connected=false, recoveredStartup=false;
   actions.classList.add('native-file-actions');
   status.className = 'office-status';
@@ -480,6 +642,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   formatPicker.title = 'Format for the Export button';
   actions.insertBefore(formatPicker, status);
   document.querySelector('.top-actions').before(actions);
+  let closedClean=false;
   let previous = isNew ? undefined : file;
   const readFile = () => ({ ...file, name: name.value.trim(), officeExtension: extension, officeExcerpt: excerpt, officeSheetPreview: sheetPreview });
   const dirty = () => cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
@@ -487,8 +650,21 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   function display(message) { status.textContent = message; submit.title = 'Save · ' + message; }
   function setBusy() {
     const busy=!ready || Boolean(pending);
-    submit.disabled=download.disabled=busy;
+    submit.disabled=busy;
+    download.disabled=busy;
     if(insertChart)insertChart.disabled=busy;
+  }
+  function focusCanvas() {
+    if (!disposed && ready && document.activeElement===$('file-path')?.querySelector('button'))
+      frame.contentDocument?.querySelector('#qtcanvas')?.focus({preventScroll:true});
+  }
+  function showNative() {
+    frame.inert=false;
+    delete frame.dataset.opening;
+    surface.removeAttribute('aria-busy');
+    notice.hidden=true;
+    setBusy();
+    queueMicrotask(focusCanvas);
   }
   function scheduleSave() {
     clearTimeout(autosaveTimer);
@@ -554,6 +730,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     setBusy();
     display(message);
     if (!ready) {
+      startupFailed=true;
       surface.removeAttribute('aria-busy');
       notice.replaceChildren(element('p', message));
       notice.append(button('Retry opening',startFrame));
@@ -615,6 +792,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     } else {
       const next = await commitOfficeBlob({ ...readFile(), name: operation.name }, previous, blob);
       file = previous = next;
+      sourceRead=Promise.resolve(blob);
       isNew = false;
       savedRevision = data.revision;
       savedFormulaRevision = operation.formulaRevision;
@@ -651,7 +829,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       const dialog=$('file-action-dialog');
       if(dialog.open)afterWorkspaceDialogClose(dialog,()=>{
         const saved=files.find(f=>f.id===current.id);
-        if(!disposed && frame===sourceFrame && saved && saved.officeBlob!==current.officeBlob){file=previous=saved;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;cellEditing=formulaEditing=false;startFrame();}
+        if(!disposed && frame===sourceFrame && saved && saved.officeBlob!==current.officeBlob){file=previous=saved;sourceRead=undefined;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;cellEditing=formulaEditing=false;startFrame();}
       });
     }catch(error){workspaceAlert(error.message);}finally{if(!disposed && frame===sourceFrame)sourceFrame.inert=false;}
   }
@@ -716,22 +894,50 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   }
   function startFrame() {
     if(disposed || ready)return;
-    stopFrame();
-    connected=false;
-    channel=new MessageChannel();
+    stopFrame();startupFailed=false;
+    const target=officeTarget(file,Boolean(isNew && blank && !file.officeBlob));
+    const safeToReuse=!drawingSource && !csv && canPrepareOfficeFile(file) && (!isNew || target.blank);
+    const warm=(safeToReuse && preparedOfficeEngine(target)) ||
+      [...idleOfficeEngines].find(engine=>!engine.opening && !engine.snapshot);
+    const cached=warm?.snapshot || warm?.opening;
+    // Give foreground startup the CPU and memory of any unrelated speculative import.
+    for (const idle of idleOfficeEngines) {
+      if (idle!==warm && (!idle.snapshot || (!warm && idleOfficeEngines.size>=officePreloadLimit))) idle.discard();
+    }
+    const prepared=safeToReuse && sameOfficeTarget(warm?.prepared?.target,target) ? warm.prepared : undefined;
+    if (prepared) sourceRead=prepared.source;
+    warm?.release();
+    connected=warm?.connected || false;
+    channel=warm?.channel || new MessageChannel();
     port=channel.port1;
     port.onmessage=receiveOfficeMessage;
-    frame=element('iframe','','office-frame');
+    frame=warm?.frame || element('iframe');
+    frame.className='office-frame';
+    frame.removeAttribute('aria-hidden');
     frame.title=officeNames[file.type]+' editor';
-    frame.setAttribute('allow','cross-origin-isolated; fullscreen; clipboard-read; clipboard-write');
-    frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-presentation');
+    if (!warm) configureOfficeFrame(frame);
     frame.dataset.opening='';
     frame.inert=true;
-    frame.src='office/frame.html';
-    notice.textContent='Loading...';
+    if (!warm) frame.src='office/frame.html';
+    // File preparation and native startup are independent, including on a direct or touch open.
+    if (!warm?.opening && !warm?.snapshot) {
+      stagedPayload=prepareCurrentFile(port,prepared);
+      stagedPayload.catch(()=>{}); // The active port reports the error when it requests the file.
+    } else stagedPayload=undefined;
+    notice.textContent='Opening '+file.type.toLowerCase()+'…';
     notice.hidden=false;
     surface.setAttribute('aria-busy','true');
-    notice.before(frame);
+    if (!warm) $('editor').after(frame);
+    if (warm?.snapshot) {
+      ready=true;
+      revision=savedRevision=cached.revision;
+      importedStructureLock=cached.structureLock;
+      showNative();display(isNew ? 'Unsaved' : 'Saved');port.postMessage({kind:'context'});
+      return;
+    }
+    const sourcePort=port;
+    if (warm?.opening) importedStructureLock=cached.structureLock;
+    else if (warm?.started) queueMicrotask(()=>receiveOfficeMessage({data:{kind:'started'},currentTarget:sourcePort}));
     status.textContent='';
     submit.title='Save';
     setBusy();
@@ -743,6 +949,9 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     if(disposed || sourcePort!==port)return;
     try {
       switch (data.kind) {
+        case 'workspace-search':
+          workspaceSearch.open(frame.contentDocument.activeElement);
+          break;
         case 'presentation-audio': {
           if(file.type!=='Slide')break;
           const tracks=await presentationAudioTracks(data.package).catch(()=>[]);
@@ -750,23 +959,14 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           break;
         }
         case 'started': {
-          let source;
-          if (drawingSource) source = drawingSource;
-          else if (csv) source = csv;
-          else if (file.officeBlob) source = await savedOfficeBlob(file);
-          else if (!blank && nativeExport[file.type]) source = nativeExport[file.type][3](file);
-          let compiledArrays=false;
-          if(extension==='xlsx' && source && !csv){
-            const prepared=await rewriteExcelLookups(source,true).catch(()=>source);
-            compiledArrays=prepared!==source;
-            source=prepared;
-          }
-          const bytes = source && await source.arrayBuffer();
-          const pivotCharts=extension==='xlsx' && bytes && !csv ? await workbookPivotCharts(source,undefined,undefined,bytes) : undefined;
-          if(extension==='xlsx' && file.officeBlob && !csv)importedStructureLock=await readWorkbookStructureLock(source,bytes);
+          const payload=await stagedPayload;
           if(disposed || sourcePort!==port)return;
+          const {message,structureLock}=payload;
+          stagedPayload=undefined;
+          importedStructureLock=structureLock;
+          const bytes=message.bytes;
           const starter=!file.officeBlob && !drawingSource && !csv && (!bytes || bytes.byteLength<=262144);
-          port.postMessage({ kind: 'open', extension, bytes, compiledArrays, pivotCharts, lockStructure:Boolean(importedStructureLock), csv: Boolean(csv), drawingType:drawingSource?.name.split('.').pop().toLowerCase() }, bytes ? [bytes] : []);
+          port.postMessage(message,bytes ? [bytes] : []);
           clearTimeout(startTimer);
           // For a new or starter file the full engine is now loaded and the
           // user has no editable canvas yet. Recover once from a silent hang.
@@ -784,10 +984,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           if(!data.preserveStructureLock)importedStructureLock=undefined;
           clearTimeout(startTimer);
           ready = true;
-          frame.inert=false;
-          delete frame.dataset.opening;
-          surface.removeAttribute('aria-busy');
-          notice.hidden = true;
+          showNative();
           display(isNew || dirty() ? 'Unsaved' : 'Saved');
           setBusy();
           scheduleSave();
@@ -875,7 +1072,18 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       contextWaiter?.finish();
       clearTimeout(startTimer);
       clearTimeout(autosaveTimer);
-      stopFrame();
+      if (closedClean && !startupFailed && ready && !isNew && file.officeBlob && frame.isConnected &&
+          !file.sharedDocument && !existingSharedId(file) && !sharedEditingSessions.has(file.id)) {
+        frame.inert=true;
+        frame.className='office-idle-engine';
+        frame.setAttribute('aria-hidden','true');
+        const idle={frame,channel,connected:true,snapshot:{...officeTarget(file),
+          revision:savedRevision,structureLock:importedStructureLock}};
+        channel.port1.onmessage=({data})=>{
+          if (['changed','error','formula-edit','cell-edit'].includes(data.kind)) idle.discard();
+        };
+        retainOfficeEngine(idle);
+      } else stopFrame();
     }
   };
 }

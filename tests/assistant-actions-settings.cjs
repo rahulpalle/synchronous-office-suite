@@ -48,13 +48,8 @@ async function run(){
     };
     await b('Scout').click();
     await send('hi');
-    await answer('Hi! What can I help you with?');
-    await send("hi'");
-    await answer('Hey again! What would you like to work on?');
-    await send('Thanks!');
-    await answer('You’re welcome!');
-    await send('What should I prioritize this week?');
-    await answer('For open-ended questions and follow-ups, choose a connected model');
+    await page.locator('#assistant-status').filter({hasText:'needs a connected model'}).waitFor();
+    assert.equal(await page.locator('#assistant-thread .assistant-assistant').count(),0);
     await send('Create project "Launch", then add task "Review budget" to "Launch" assigned to "Mina" due 2026-12-15, then mark "Review budget" done in "Launch"');
     await answer('Marked “Review budget” Done in Launch.');
     await send('Open project Launch');
@@ -95,7 +90,8 @@ async function run(){
     await page.locator('#settings-motion').selectOption('off');
     await settings.getByRole('tab',{name:'Scout'}).click();await page.locator('#settings-context').uncheck();
     await page.locator('#settings-actions').uncheck();await b('Close settings').click();
-    await b('Scout').click();assert.equal(await page.locator('#assistant-context-menu [value=off]').isChecked(),true);
+    if(!await page.locator('#assistant-prompt').isVisible())await b('Scout').click();
+    assert.equal(await page.locator('#assistant-context-menu [value=off]').isChecked(),true);
     await send('Create project "Denied"');await page.locator('#assistant-status').filter({hasText:'Enable workspace actions'}).waitFor();
     await b('Workspace settings').click();await settings.getByRole('tab',{name:'Connections'}).click();
     await b('Connect Google Drive',settings).waitFor();assert.match(await page.locator('#settings-providers').innerText(),/Server setup required/);
@@ -104,7 +100,7 @@ async function run(){
     await page.locator('#settings-personal-model summary').click();await page.getByLabel('Model ID',{exact:true}).fill(model);
     await page.getByLabel('API key',{exact:true}).fill('wrong-password');await b('Connect model').click();await page.locator('#settings-connection-status').filter({hasText:'could not verify'}).waitFor();
     await page.getByLabel('API key',{exact:true}).fill(fakeKey);await b('Connect model').click();await b('Disconnect model').waitFor();
-    assert.equal(await page.locator('#assistant-model').inputValue(),'personal:'+model);
+    assert.equal(await page.evaluate(()=>resolvedAssistantModel()),'personal:'+model);
     await b('Close settings').click();
     const info=await page.evaluate(async()=>{await betaFlush();const p=files.find(f=>f.name==='Launch'),note=files.find(f=>f.name==='Launch notes');save([...files,create('Note','Top secret','private outside scope')]);await betaFlush();return {id:note.id,project:p.id,inside:note.parent===p.id};});
     sourceId=info.id;assert.equal(info.inside,true);
@@ -134,7 +130,8 @@ async function run(){
     assert.equal(Number(await meter.getAttribute('value')),stored.used);
     assert.match(await meter.getAttribute('aria-valuetext'),/of 10 GB used/);
     await settings.getByRole('tab',{name:'Scout'}).click();await page.waitForFunction(()=>document.querySelector('#settings-model').value.startsWith('personal:'));
-    await b('Close settings').click();await b('Scout').click();
+    await b('Close settings').click();
+    if(!await page.locator('#assistant-prompt').isVisible())await b('Scout').click();
     delay=true;await send('Tell me about the current workspace');await b('Stop response').waitFor();await waiting.promise;await b('Stop response').click();await page.locator('#assistant-status').filter({hasText:'Stopped.'}).waitFor();
     await Promise.race([interrupted.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Provider request continued after Stop')),5000).unref())]);
     const other=await login('another@example.test');
@@ -142,7 +139,7 @@ async function run(){
     assert.equal(await other.evaluate(()=>files.some(f=>f.name==='Launch')),false);
     await b('Workspace settings').click();await settings.getByRole('tab',{name:'Scout'}).click();await page.locator('#settings-personal-model summary').click();
     await b('Disconnect model').click();await page.locator('#settings-connection-status').filter({hasText:'Disconnected.'}).waitFor();
-    assert.equal(await page.locator('#assistant-model').inputValue(),'local');
+    assert.equal(await page.evaluate(()=>resolvedAssistantModel()),'local');
     const signedIn=async pass=>{
       const peer=await browser.newPage();
       await peer.goto(origin+'/beta/login');await peer.getByLabel('Email',{exact:true}).fill('agent@example.test');

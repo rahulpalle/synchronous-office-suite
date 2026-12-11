@@ -304,8 +304,8 @@ function mountHostedOffice(file,isNew,options) {
     room=s.room;invite.hidden=!s.owner;name.readOnly=!s.owner || !!file.sharedDocument;
     const launch=element('form');launch.method='POST';launch.target=frame.name;launch.action=s.url;
     const settings={access_token:s.token,access_token_ttl:s.expires,ui_theme:'dark',ui_defaults:'UIMode=tabbed;UITheme=dark;SavedUIState=false'};
-    settings.css_variables = '--color-background-document=#000000;--color-canvas=' +
-      (s.type === 'Doc' ? '#101010;' : '#000000;');
+    const paper=s.type==='Doc'?'#202020':'#000';
+    settings.css_variables = '--color-canvas=#000000;--color-background-document='+paper+';--workspace-paper='+paper+';';
     if (s.type === 'Doc') settings.ui_defaults += ';TextSidebar=false';
     if (frame.clientWidth <= 700) settings.ui_defaults += ';SpreadsheetSidebar=false;PresentationSidebar=false;DrawingSidebar=false';
     for(const [k,v] of Object.entries(settings)){
@@ -364,7 +364,6 @@ function mountHostedOffice(file,isNew,options) {
     closed=true;widthObserver.disconnect();clearTimeout(connectTimer);clearInterval(accessCheck);window.removeEventListener('message',message);
     saveWaiter?.finish(false);
     scoutWaiter?.finish(Error('The collaborative editor closed.'));
-    const address=new URL(location.href);if(address.searchParams.get('edit')===docId){address.searchParams.delete('edit');history.replaceState(null,'',address);}
     actions.remove();frame.remove();betaRefresh().catch(e=>betaStatus(e.message));
   }};
 }
@@ -404,14 +403,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
     }
     if(!activeEditor || !officeDefaults[activeEditor.type] || closeEditor(change))change();
   };
-  const open=new URLSearchParams(location.search).get('edit');
   try{
     await betaFlush();
-    if(open && /^[a-f0-9-]{36}$/.test(open)){
-      const item=await (await betaRequest('/beta/office/'+open+'/info')).json();
-      navigate(types[item.type][1]);betaOpenShared(item);
-    }
     await betaRefresh();
-  }catch(e){betaStatus(e.message);if(open)workspaceAlert(e.message);}
+  }catch(e){betaStatus(e.message);}
   setInterval(()=>{if(!document.hidden)betaRefresh().catch(e=>betaStatus(e.message));},4000);
 });

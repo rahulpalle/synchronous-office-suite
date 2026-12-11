@@ -9,7 +9,7 @@ html[data-theme='dark'],html:not([data-theme]){
   --color-background-hover:#2b2b2b;
   --cool-font:"Instrument Sans",system-ui,sans-serif;
 }
-html[data-bg-theme='dark']{--color-background-document:#000;--color-calc-grid:#333}
+html[data-bg-theme='dark']{--color-background-document:var(--workspace-paper,#000);--color-calc-grid:#333}
 iframe.iframe-welcome-modal{color-scheme:dark;background:#080808}
 
 :is(#toolbar-up,#notebookbar,#toolbar-wrapper) button:not(:disabled) img.icon-maskable{opacity:.78}

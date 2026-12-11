@@ -1244,12 +1244,7 @@ function slideEditor(file, host) {
       item.dataset.slide=index;
       item.setAttribute('aria-label', 'Slide ' + (index + 1) + ', ' + (heading || 'Untitled'));
       item.setAttribute('aria-keyshortcuts','Meta+C Control+C Meta+V Control+V');
-      const preview = element('span', '', 'mini-slide');
-      preview.dataset.layout = layout;
-      applySlideStyle(preview,style);
-      preview.append(element('strong', heading), element('small', text));
-      if (layout === 'columns') preview.append(element('small', rightText));
-      if(logo)preview.append(makeSlideLogo(logo));
+      const preview = slideMiniature([heading,text,layout,rightText,style],logo);
       item.append(element('small', String(index + 1)),preview);
       if (index === selected) item.setAttribute('aria-current', 'true');
       return item;
@@ -1334,6 +1329,19 @@ function slideEditor(file, host) {
     target.control.dispatchEvent(new Event('input',{bubbles:true}));
   };
   return read;
+}
+
+function slideMiniature([heading,text,layout,rightText,style],logo) {
+  const preview = element('span', '', 'mini-slide');
+  preview.dataset.layout = layout || 'standard';
+  applySlideStyle(preview,style);
+  const title = element('strong',heading);
+  if (style?.headingFont) title.style.fontFamily = style.headingFont;
+  if (slideColor(style?.accent)) preview.style.setProperty('--slide-accent','#'+style.accent);
+  preview.append(title,element('small',text));
+  if (layout === 'columns') preview.append(element('small', rightText));
+  if(logo)preview.append(makeSlideLogo(logo));
+  return preview;
 }
 
 function applySlideStyle(node,style = {}) {

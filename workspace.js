@@ -718,7 +718,7 @@ function renderLocalWorkspace(page, host) {
   const newItem = pageCreate(page === 'Email' ? 'New email' : email ? 'New draft' : 'New event', connectors[page],
     () => editRecord({type:email ? 'draft' : 'event'}));
   toolbar.append(toolbarSearch(search),newItem);
-  if (page === 'Email' && workspaceHasServer) toolbar.append(mailboxSelector(null));
+  if (page === 'Email' && workspaceHasProviderAPI) toolbar.append(mailboxSelector(null));
   if (email) {
     toolbar.append(emailImportButton(mail => editRecord({type:'draft', title:mail.subject, recipient:mail.to, body:mail.body})),
       ...toolbarChoiceMenu('Filter email','filter',['All drafts','With recipients','Without recipients'],index => {recipientFilter=index;renderList();}),
@@ -730,7 +730,7 @@ function renderLocalWorkspace(page, host) {
       ['Subject','To','Body'], ...visibleRecords().map(r=>[r.title,r.recipient,r.body])])]
       : ['Export as CSV', () => chartExportCsv('Schedule', [
         ['Title','Start','End','Location'], ...visibleRecords().map(r=>[r.title,r.when,r.end,r.location])])],
-    ...(email && workspaceHasServer ? [['Manage accounts',()=>openWorkspaceSettings('connections')]] : []),
+    ...(email && workspaceHasProviderAPI ? [['Manage accounts',()=>openWorkspaceSettings('connections')]] : []),
     ...(!email ? [['Open calendar',()=>navigate('Calendar')]] : [])
   ]));
   host.append(toolbar,list);

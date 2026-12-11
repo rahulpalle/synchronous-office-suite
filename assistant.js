@@ -1,4 +1,7 @@
-const assistantAttachments = new Map();
+let assistantAttachments = new Map();
+const assistantUploadQueues = new WeakMap();
+const scoutWorkspaceDragType = 'application/x-synchronous-workspace-file';
+let scoutDraggedFile;
 let assistantThreadId = crypto.randomUUID();
 const assistantOpenTabs = new Set([assistantThreadId]);
 const assistantNewTabs = new Set([assistantThreadId]);
@@ -274,8 +277,8 @@ function renderAssistantTabs() {
 }
 
 async function closeAssistantTab(id) {
-  const draft = id === assistantThreadId ? {prompt:$('assistant-prompt').value,attachments:[...assistantAttachments]} : assistantDrafts.get(id);
-  if (assistantNewTabs.has(id) && (draft?.prompt.trim() || draft?.attachments.length) &&
+  const draft = id === assistantThreadId ? {prompt:$('assistant-prompt').value,attachments:assistantAttachments} : assistantDrafts.get(id);
+  if (assistantNewTabs.has(id) && (draft?.prompt.trim() || draft?.attachments.size || assistantUploadQueues.has(draft?.attachments)) &&
       !await workspaceConfirm('Discard this unsent chat?', 'Discard')) return;
   if (!assistantOpenTabs.has(id)) return;
   const tabs = [...assistantOpenTabs];
@@ -292,9 +295,20 @@ async function closeAssistantTab(id) {
     assistantDraftParents.delete(id);
     if (id === assistantThreadId) {
       $('assistant-prompt').value = '';
-      assistantAttachments.clear();
+      assistantAttachments=new Map();
     }
   }
+}
+
+function appendScoutText(paragraph,text) {
+  let offset=0;
+  // Build DOM nodes so markup from a reply can never become executable HTML.
+  for(const match of text.matchAll(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$|`([^`\n]+)`|\*\*(?=\S)([^\n]+?)\*\*/gm)){
+    paragraph.append(text.slice(offset,match.index));
+    paragraph.append(element(match[3]===undefined?'code':'strong',match[1] ?? match[2] ?? match[3]));
+    offset=match.index+match[0].length;
+  }
+  paragraph.append(text.slice(offset));
 }
 
 function syncAssistantConversation() {
@@ -320,7 +334,24 @@ function syncAssistantConversation() {
       const entry = element('article','','assistant-message assistant-'+role);
       if (role === 'user') entry.setAttribute('aria-label','You');
       else entry.append(element('strong','Scout'));
-      entry.append(element('p',message.text));
+      const paragraph=element('p','');
+      const body=typeof message.text==='string'?message.text:'';
+      let offset=0;
+      for(const [index,cite] of (Array.isArray(message.webCitations)?message.webCitations:[]).entries()){
+        if(!cite || typeof cite.url!=='string' || !/^https?:\/\//i.test(cite.url))continue;
+        const end=Number.isInteger(cite.after)?Math.min(body.length,Math.max(offset,cite.after)):body.length;
+        const before=Number.isInteger(cite.before) && cite.before>=offset && cite.before<=end?cite.before:end;
+        if(role==='assistant')appendScoutText(paragraph,body.slice(offset,before));
+        else paragraph.append(body.slice(offset,before));
+        const link=element('a','['+(index+1)+']','scout-web-citation');
+        link.href=cite.url;link.target='_blank';link.rel='noopener noreferrer';
+        link.title=cite.title || cite.url;link.setAttribute('aria-label','Source '+(index+1)+': '+link.title);
+        paragraph.append(link);
+        offset=end;
+      }
+      if(role==='assistant')appendScoutText(paragraph,body.slice(offset));
+      else paragraph.append(body.slice(offset));
+      entry.append(paragraph);
       if(/^[0-9a-f-]{36}$/.test(message.sharedFileId)){
         const url=new URL(location.pathname,location.origin);url.searchParams.set('sharedFile',message.sharedFileId);
         const link=element('a','Open restricted link','assistant-file-link');link.href=url.href;entry.append(link);
@@ -343,6 +374,11 @@ function syncAssistantConversation() {
           const icon=link.record ? (target.type==='meeting'?'video':target.type==='event'?'calendar':'draft') : types[target.type]?.[0];
           if(icon)open.prepend(workspaceAppIcon(icon));
           entry.append(open);
+          if(target.type==='draft' && ['gmail','outlook'].includes(link.mailbox)){
+            entry.append(button('Review in '+cloudApps[link.mailbox],()=>{
+              composeCloudMail(link.mailbox,{to:target.recipient,subject:target.title,body:target.body},render);
+            },'assistant-file-link'));
+          }
         }
       }
       if(detail.length) entry.append(element('small',detail.join(' · '),'assistant-message-source'));
@@ -352,7 +388,7 @@ function syncAssistantConversation() {
   }
   const busy=assistantRequests.has(assistantThreadId);
   renderAssistantProgress(history,assistantRequests.get(assistantThreadId));
-  $('assistant-send').disabled=busy;
+  $('assistant-send').disabled=busy || assistantUploadQueues.has(assistantAttachments);
   $('assistant-send').hidden=busy;
   $('assistant-stop').hidden=!busy;
   $('assistant-stop').disabled=busy && assistantRequests.get(assistantThreadId).committing===true;
@@ -382,6 +418,7 @@ function renderAssistantProgress(history,request) {
   if(!line){
     line=element('div','','assistant-progress');
     line.setAttribute('role','status');
+    line.setAttribute('aria-atomic','true');
     history.append(line);
   }
   line.textContent=text;
@@ -395,7 +432,9 @@ function setAssistantProgress(request,text) {
 }
 
 function openAssistantThread(id, focusTab = false, container = null) {
+  workspaceNavigation.remember();
   if (id && !assistantNewTabs.has(id) && !assistantConversation(id)) return;
+  if (id && assistantConversation(id)) libraryPreviews.recordOpen(id);
   if (!id) {
     id = crypto.randomUUID();
     assistantNewTabs.add(id);
@@ -407,12 +446,11 @@ function openAssistantThread(id, focusTab = false, container = null) {
   assistantOpenTabs.add(id);
   if (!assistantProjects.has(id)) assistantProjects.set(id,assistantConversation(id)?.content.findLast(message=>message.scopeId)?.scopeId || 'current');
   if (id !== assistantThreadId) {
-    assistantDrafts.set(assistantThreadId,{prompt:$('assistant-prompt').value,attachments:[...assistantAttachments]});
+    assistantDrafts.set(assistantThreadId,{prompt:$('assistant-prompt').value,attachments:assistantAttachments});
     const draft = assistantDrafts.get(id);
     assistantThreadId = id;
     assistantRecognition?.abort();
-    assistantAttachments.clear();
-    for (const [key,value] of draft?.attachments || []) assistantAttachments.set(key,value);
+    assistantAttachments = draft?.attachments || new Map();
     refreshAssistantContext();
     $('assistant-prompt').value = draft?.prompt || '';
     $('assistant-status').textContent = '';
@@ -428,19 +466,8 @@ function writeAssistantMessage(thread, role, text, details = {}) {
   return save(files.some(f=>f.id===thread.id) ? files.map(f=>f.id===thread.id ? updated : f) : [...files,updated]);
 }
 
-function localAssistantReply(prompt, scope, attachments, conversation) {
+function localAssistantReply(prompt, scope, attachments) {
   const message = prompt.toLowerCase().replace(/[.!?,'’…\s]+$/u,'');
-  const previous = conversation?.content.findLast(entry=>entry.role==='assistant');
-  if (/^(?:hi|hey|hello)(?:[ ,]+scout)?$/.test(message)) {
-    return previous ? 'Hey again! What would you like to work on?' : 'Hi! What can I help you with?';
-  }
-  if (/^(?:scout[ ,]+)?(?:(?:are you|r u) (?:working|workng|there)|do you work)(?:[ ,]+scout)?$/.test(message)) {
-    return 'I’m here. I can help with files and workspace actions. What would you like to do?';
-  }
-  if (/^(?:thanks|thank you)(?: so much| scout)?$/.test(message)) return 'You’re welcome!';
-  if (/^(?:help|what can you (?:do|help (?:me )?with))$/.test(message)) {
-    return 'I can summarize a file you open or attach, create projects and tasks, and draft emails. For example, try “Create a project called Launch with tasks Review budget and Schedule kickoff.”';
-  }
   const fileQuery = /^(?:please )?(?:(list|show)(?: me)? (?:the |my |all )?files|(count) (?:the |my |all )?files|(how many) files(?: are there| do i have)?)(?: (?:here|in this folder|in this workspace))?$/.exec(message);
   if (fileQuery) {
     if (!scope?.items) return 'Select a folder or workspace under Context so I can see its files.';
@@ -451,11 +478,7 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
       'I found '+count+' in '+scope.label+'.';
   }
   if (!/^(?:(?:please|can you|could you|would you)\s+)*(?:summari[sz]e\b|(?:give me )?(?:an? )?(?:summary|overview)\b)/i.test(prompt)) {
-    const connection = $('settings-model-state').textContent;
-    if (workspaceStaticPreview && connection === 'Sign in to use connected Scout models.') {
-      return 'Sign in to use a connected model for this question. I can still help with workspace commands.';
-    }
-    return 'I can help with workspace commands. To answer this question, select a connected model in Scout or check Settings → Assistant.';
+    throw Error('Scout needs a connected model to answer. Check Settings → Assistant.');
   }
   const sections = [];
   if (scope?.item?.type === 'Sheet' && (!scope.item.officeExtension || scope.item.officeSheetPreview)) {
@@ -529,18 +552,31 @@ function assistantArtifactType(prompt) {
   if (/spreadsheet|workbook|sheet/.test(name)) return 'Sheet';
   return name==='note'?'Note':'Doc';
 }
-async function assistantSources(prompt,scope,attached) {
+function assistantSourceActivity(sources) {
+  const files=sources.filter(source=>!source.plugin);
+  const plugins=sources.filter(source=>source.plugin).map(source=>source.name);
+  const fileLabel=files.length>2 ? files[0].name+' and '+(files.length-1)+' more files' :
+    files.map(source=>source.name).join(' and ');
+  if(!plugins.length)return files.length ? 'Reading '+fileLabel : '';
+  const references=plugins.join(', ')+(plugins.length===1?' reference':' references');
+  return 'Using '+references+(files.length?' with '+fileLabel:'');
+}
+
+async function assistantSources(prompt,scope,attached,request) {
   const sources=[...attached];
   function include(file) {
-    if (!sources.some(source=>source.file?.id===file.id)) sources.push({name:file.name,file,text:assistantFileText(file)});
+    if (!sources.some(source=>source.file?.id===file.id)) sources.push({name:file.name,file});
   }
   if (scope && scope.mode!=='page' && !sources.length) {
     const matching=(scope.items || []).filter(f=>f.id!==scope.item?.id && !f.trash && !f.assistantChat && !isContainer(f) && prompt.toLowerCase().includes(f.name.toLowerCase()));
     for (const file of matching.slice(0,4)) include(file);
   }
   if (scope?.item && !sources.length) {include(scope.item);sources[0].liveEdits=Boolean(activeEditor?.dirty());}
+  if(sources.length)setAssistantProgress(request,assistantSourceActivity(sources));
   for (const source of sources) {
+    if(source.file && source.text==null)source.text=assistantFileText(source.file);
     if (!source.text && source.file?.officeBlob) {
+      setAssistantProgress(request,'Reading '+source.name);
       const preview=await officeContext(await savedOfficeBlob(source.file),source.file.type);
       source.text=preview.officeExcerpt || '';
     }
@@ -816,7 +852,21 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   const savedInstructions = savedAssistantInstructions();
   const manualEffort = currentAssistantEffort();
   const reasoningEffort = workspacePreference('assistantEffortAuto')==='true' ? undefined : manualEffort;
-  async function query(allowRead){
+  const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let clockZones;
+  let webResearch='';
+  const appSources=new Map();
+  for(const source of sources){
+    const key=source.plugin && pluginAccountKeys.get(source.name);
+    if(key && Object.hasOwn(cloudApps,key))appSources.set(key,source);
+  }
+  if(appSources.size){
+    await refreshPluginAccounts();
+    request.signal.throwIfAborted();
+    for(const key of appSources.keys())if(!pluginAccounts[key]?.connected)appSources.delete(key);
+  }
+  async function query(allowRead,webQuery){
+    const usedSources=[];
     const context={page:scope && {name:scope.label.slice(0,300),text:scope.text.slice(0,14000)},files:[...included.values()],
       ...(selection ? {selection:selection.kind==='text'?{text:selection.text}:{rows:selection.rows}} : {}),
       localDate:calendarTime(new Date(),true),attachments:[],
@@ -829,29 +879,74 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       const item={name:source.name,text};
       while(item.text && JSON.stringify({...context,attachments:[...context.attachments,item]}).length>65000)item.text=item.text.slice(0,Math.floor(item.text.length*.8));
       if(item.text)context.attachments.push(item);
+      if(item.text || source.image)usedSources.push(source);
     }
-    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),!assistantGuestMode && reasoningEffort ? 95000 : 45000);
+    const activity=(webQuery?'Searching the web':clockZones?'Checking the time':'') || assistantSourceActivity(usedSources) ||
+      (selection ? 'Reviewing the selection' : '');
+    setAssistantProgress(request,activity);
+    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),webQuery ? 55000 : reasoningEffort ? 95000 : 45000);
+    const thinking=activity ? null : setTimeout(()=>setAssistantProgress(request,'Thinking'),220);
     try {
+      const payload={timeZone,clockFollowup:true,clockZones,webQuery,webResearch:webResearch || undefined,...(webQuery ?
+        {model,messages:[{role:'user',content:webQuery}],context:''} :
+        {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:[...history],context:JSON.stringify(context),connectedApps:[...appSources.keys()],
+          images:sources.filter(source=>source.image).map(source=>source.image)})};
+      let bytes=new Blob([JSON.stringify(payload)]).size;
+      while(bytes>512000 && payload.messages.length>1){
+        bytes-=new Blob([JSON.stringify(payload.messages.shift())]).size+1;
+      }
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
-          images:sources.filter(source=>source.image).map(source=>source.image)}),
+        body:JSON.stringify(payload),
         signal:request.signal});
       const result=await response.json();
       if(!response.ok)throw Object.assign(Error(result.error || 'The model request failed.'),{status:response.status});
       if((result.actions || result.draft) && !allowActions && !artifactType)throw Error('Ask Scout directly to make this change.');
       return result;
-    }finally{clearTimeout(timeout);}
+    }finally{
+      clearTimeout(thinking);
+      clearTimeout(timeout);
+      setAssistantProgress(request,'');
+    }
   }
   const readIds=new Set(sources.filter(source=>source.file).map(source=>source.file.id));
   let result;
-  for(let remaining=3;;remaining--){
+  for(let remaining=3;;){
     const canRead=remaining>0 && [...included.keys()].some(id=>!readIds.has(id));
-    const plugin=sources.find(source=>source.plugin);
-    if(plugin)setAssistantProgress(request,'Using plugin reference · '+plugin.name);
-    else if(sources.length)setAssistantProgress(request,sources.length===1?'Working with '+sources[0].name:'Working with '+sources.length+' files');
     result=await query(canRead);
+    if(result.appSearch){
+      const {app,query:term}=result.appSearch;
+      const source=appSources.get(app);
+      if(!source || typeof term!=='string')throw Error('That app is outside the selected context.');
+      setAssistantProgress(request,'Searching '+source.name);
+      const {items}=await accountRequest(app,'list?'+new URLSearchParams({q:term}),undefined,request.signal);
+      let matches;
+      if(driveService(app))matches=items.slice(0,15).map(({name,folder,updated,web})=>({name,folder,updated,web}));
+      else{
+        matches=await Promise.all(items.slice(0,5).map(async item=>{
+          const mail=await accountRequest(app,'message?id='+encodeURIComponent(item.id),undefined,request.signal);
+          return {subject:mail.subject,from:mail.from,date:mail.date,body:plainMail(mail).slice(0,1800)};
+        }));
+      }
+      request.signal.throwIfAborted();
+      source.text=JSON.stringify({provider:source.name,query:term,matches});
+      appSources.delete(app);
+      continue;
+    }
+    if(result.clockZones && !clockZones){
+      clockZones=result.clockZones;
+      continue;
+    }
+    if(result.webQuery && !webResearch){
+      const answer=await query(false,result.webQuery);
+      request.signal.throwIfAborted();
+      if(!result.continueTask && !artifactType && !selection)return answer;
+      webResearch=answer.text+'\n'+answer.webCitations.map(cite=>cite.title+' '+cite.url).join('\n');
+      request.webCitations=answer.webCitations.map(({url,title})=>({url,title}));
+      continue;
+    }
     if(!result.readFiles)break;
     if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
+    remaining--;
     for(const id of new Set(result.readFiles)){
       if(!included.has(id))throw Error('That file is outside the selected context.');
       const file=files.find(f=>f.id===id && !f.trash);
@@ -861,8 +956,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
         if(!parent || !fileTree(parent).some(f=>f.id===id))throw Error('A requested file moved outside the selected folder.');
       }
       if(!readIds.has(id)){
-        setAssistantProgress(request,'Reading '+file.name);
-        const source=(await assistantSources('',null,[{name:file.name,file,text:assistantFileText(file)}]))[0];
+        const source=(await assistantSources('',null,[{name:file.name,file}],request))[0];
         sources.push(source);
         readIds.add(id);
       }
@@ -891,6 +985,7 @@ async function sendAssistantMessage(value) {
 }
 
 async function runAssistantMessage(value) {
+  if(assistantUploadQueues.has(assistantAttachments))return;
   const submittedPrompt = value.trim();
   const conversation=assistantConversation();
   const priorMessages=conversation?.content || [];
@@ -926,6 +1021,7 @@ async function runAssistantMessage(value) {
     return;
   }
   const selectedScope=assistantProjects.get(assistantThreadId) || 'current';
+  const model=resolvedAssistantModel();
   const sheetFollowup=/^(?:(?:please|(?:can|could|would) (?:you|u))\s+)*(?:build|create|make|put|convert|export|move|do|rebuild)\s+(?:it|that|this|(?:the |that |this )?(?:dashboard|report))\s+(?:in|on|as|to|into)\s+(?:(?:a|an|the|google|synchronous|new)\s+)*(?:sheets?|spreadsheet|workbook|excel)(?:\s+(?:with|w\/?)\s+(?:multi[- ]?page|(?:multiple|separate|different)\s+(?:pages|tabs|worksheets|sheets)))?(?:\s+(?:instead|please))?[.!?]*$/i.test(prompt);
   const receipt=sheetFollowup && !useSelection && !attached.length &&
     priorMessages.findLast(message=>message.role==='assistant' && message.links?.some(link=>!link.record));
@@ -934,7 +1030,7 @@ async function runAssistantMessage(value) {
   const priorReport=priorReports.length===1 ? priorReports[0] : null;
   if(!priorReport && !useSelection && !attached.length && scope && scope.mode!=='page' && /\b(it|them|that|those|attached|previous|same)\b/i.test(prompt)){
     const receipt=conversation?.content.at(-1);
-    if(!scope?.item && receipt?.role==='assistant' && !/\b(attached|previous|same)\b/i.test(prompt)){
+    if(model==='local' && !scope.item && receipt?.role==='assistant' && !/\b(attached|previous|same)\b/i.test(prompt)){
       for(const link of (receipt.links || []).filter(l=>!l.record).slice(-4)){
         const file=scope?.items?.find(f=>f.id===link.id && !f.trash);
         if(file)attached.push({key:file.id,name:file.name,file,text:assistantFileText(file)});
@@ -944,21 +1040,16 @@ async function runAssistantMessage(value) {
     for(const source of attached.length?[]:(previous?.sources || [])) {
       if(source.fileId) {
         const file=scope.items?.find(f=>f.id===source.fileId && !f.trash);
-        if(file)attached.push({key:file.id,name:file.name,file,text:assistantFileText(file)});
+        if(file && model==='local')attached.push({key:file.id,name:file.name,file,text:assistantFileText(file)});
       } else if(!source.reattach) attached.push({key:'upload:'+source.name,name:source.name,text:source.text,matrix:source.matrix,fileType:source.fileType,plugin:source.plugin});
-      else { $('assistant-status').textContent='Reattach '+source.name+' to use its full dataset again.';return; }
+      else if(model==='local'){ $('assistant-status').textContent='Reattach '+source.name+' to use its full dataset again.';return; }
     }
   }
   const attachments = attached.map(source=>[source.name,source.text]);
   let artifactType = assistantArtifactType(prompt);
-  const sampleFinancialDashboard = !useSelection && !attached.length &&
+  const sampleFinancialDashboard = model==='local' && !useSelection && !attached.length &&
     /^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dash?b(?:oa|ao)rd\b/i.test(prompt.replace(/\s+/g,' '));
   if(sampleFinancialDashboard)artifactType='Chart';
-  const model = resolvedAssistantModel();
-  if(assistantGuestMode && model!=='local' && (useSelection || attached.length)){
-    $('assistant-status').textContent='Sign in to use attachments or edit existing files with Scout.';
-    return;
-  }
   if (model==='local' && attached.some(source=>source.image)) {
     $('assistant-status').textContent = 'Choose a connected model to read image or video attachments.';
     return;
@@ -980,7 +1071,11 @@ async function runAssistantMessage(value) {
   }
   assistantNewTabs.delete(id);
   assistantDraftParents.delete(id);
-  const history = assistantConversation(id).content.slice(-12).map(m=>({role:m.role === 'assistant'?'assistant':'user',content:messageText(m).slice(0,12000)}));
+  const history=assistantConversation(id).content.slice(-80).map((message,index,messages)=>{
+    let text=messageText(message);
+    if(index<messages.length-1 && message.attachmentNames?.length)text+='\nAttached: '+message.attachmentNames.join(', ');
+    return {role:message.role==='assistant'?'assistant':'user',content:text.slice(0,12000)};
+  });
   if(unfinished)history.at(-1).content=prompt;
   $('assistant-prompt').value = '';
   assistantAttachments.clear();
@@ -1009,7 +1104,7 @@ async function runAssistantMessage(value) {
       return;
     }
     if(!useSelection && /\b(?:build|create|make|refresh|update|rebuild)\s+(?:(?!from\b|into\b|in\b|for\b|with\b)[\w-]+\s+){0,5}project\b/i.test(prompt)){
-      const sources=(await assistantSources(prompt,scope,attached)).filter(s=>s.matrix || s.file?.type==='Sheet');
+      const sources=(await assistantSources(prompt,scope,attached,request)).filter(s=>s.matrix || s.file?.type==='Sheet');
       if(sources.length>1)throw Error('Choose one source worksheet or CSV for the project.');
       if(sources.length){
         setAssistantProgress(request,'Building the project from '+sources[0].name);
@@ -1112,7 +1207,7 @@ async function runAssistantMessage(value) {
         committed=true;
         reply='Updated and saved the selection in “'+scope.label+'”.';
       }
-      if(!writeAssistantMessage(assistantConversation(id) || latest,'assistant',reply))throw Error('Could not save the reply.');
+      if(!writeAssistantMessage(assistantConversation(id) || latest,'assistant',reply,request.webCitations?{webCitations:request.webCitations}:{}))throw Error('Could not save the reply.');
       if(assistantThreadId===id)$('assistant-status').textContent='';
       return;
     }
@@ -1141,14 +1236,13 @@ async function runAssistantMessage(value) {
     let sources=attached;
     if(chartSource)sources=[chartSource];
     else if(!sampleFinancialDashboard && (artifactType || model!=='local')){
-      if(attached.length===1)setAssistantProgress(request,attached[0].plugin?'Using plugin reference · '+attached[0].name:'Reading '+attached[0].name);
-      else if(attached.length)setAssistantProgress(request,'Reading '+attached.length+' files');
-      sources=await assistantSources(prompt,scope,attached);
+      sources=await assistantSources(prompt,scope,attached,request);
     }
     request.signal.throwIfAborted();
     let reply, draft, artifact, actions=localActions;
     if (model !== 'local' && !localActions && !sampleFinancialDashboard) {
       const result=await assistantModelReply({model,artifactType,history,scope,sources,request});
+      if(result.webCitations)request.webCitations=result.webCitations;
       reply=result.text;draft=result.draft;actions=result.actions;artifactType=draft?(result.artifactType || artifactType):null;
     }
     request.signal.throwIfAborted();
@@ -1165,6 +1259,13 @@ async function runAssistantMessage(value) {
       const previous=conversation?.content.findLast(m=>m.role==='assistant' && m.links?.some(l=>!l.record));
       const last=previous?.links.filter(l=>!l.record).at(-1)?.id;
       const plan=prepareAssistantActions(actions,scope || (project ? {parent:project.id} : null),attached,last);
+      const mailboxes=attached.filter(source=>source.plugin).map(source=>pluginAccountKeys.get(source.name))
+        .filter(key=>['gmail','outlook'].includes(key) && pluginAccounts[key]?.connected);
+      if(mailboxes.length===1){
+        for(const link of plan.links){
+          if(plan.records.some(record=>record.id===link.id && record.type==='draft'))link.mailbox=mailboxes[0];
+        }
+      }
       if(attachMeetingRooms){
         const beforeFiles=files,beforeRecords=workspaceRecords;
         for(const record of plan.records)if(record.type==='meeting'){
@@ -1176,7 +1277,7 @@ async function runAssistantMessage(value) {
         if(files!==beforeFiles || workspaceRecords!==beforeRecords)throw Error('The workspace changed while preparing the meeting. Try again.');
       }
       request.committing=true;
-      commitAssistantActions(plan,assistantConversation(id));
+      commitAssistantActions(plan,assistantConversation(id),request.webCitations);
       committed=true;
       if(window.betaAccount)await betaFlush();
       if(assistantThreadId===id){
@@ -1194,9 +1295,9 @@ async function runAssistantMessage(value) {
       request.artifactId=crypto.randomUUID();
       artifact=await assistantBuildArtifact(artifactType,prompt,sources,parent,draft,request.artifactId,sampleFinancialDashboard);
       reply='Created '+artifact.name+(sampleFinancialDashboard ? ' with 12 months of sample financial data and editable charts.' : '.');
-    } else if(model==='local') reply=localAssistantReply(prompt,scope,attachments,conversation);
+    } else if(model==='local') reply=localAssistantReply(prompt,scope,attachments);
     const latest = assistantConversation(id);
-    if (latest && !writeAssistantMessage(latest,'assistant',reply,{links:artifact?[{id:artifact.id,name:artifact.name}]:[]})) throw Error('Could not save the reply.');
+    if (latest && !writeAssistantMessage(latest,'assistant',reply,{links:artifact?[{id:artifact.id,name:artifact.name}]:[],...(request.webCitations?{webCitations:request.webCitations}:{})})) throw Error('Could not save the reply.');
     if (assistantThreadId === id) $('assistant-status').textContent = '';
   } catch (error) {
     delete request.nextPrompt;
@@ -1232,7 +1333,7 @@ async function runAssistantMessage(value) {
       $('assistant-prompt').value ||= prompt;
       for (const source of attached) assistantAttachments.set(source.key,source);
       refreshAssistantContext();
-    } else assistantDrafts.set(id,{prompt,attachments:attached.map(s=>[s.key,s])});
+    } else assistantDrafts.set(id,{prompt,attachments:new Map(attached.map(s=>[s.key,s]))});
   } finally {
     assistantRequests.delete(id);
     syncAssistantConversation();
@@ -1274,15 +1375,18 @@ function renderAssistantContextTabs(project,mode,detail) {
     return tab;
   }));
 }
-function addAssistantAttachment(name, text, {file,matrix,image,plugin,fileType}={}) {
+function addAssistantAttachment(name, text, {file,matrix,image,plugin,fileType}={}, target=assistantAttachments) {
   const key=file?.id || 'upload:'+name;
-  if (assistantAttachments.size >= 4 && !assistantAttachments.has(key)) {
-    $('assistant-status').textContent = 'Attach up to four files per message.';
-    return;
+  let notice='';
+  if(target.size>=4 && !target.has(key)){
+    notice='Attach up to four files per message.';
+  }else{
+    target.set(key,{key,name,text:text.slice(0,12000),file,matrix,image,plugin,fileType});
+    if(text.length>12000)notice='Attached the first 12,000 characters of '+name+'.';
+    if(target===assistantAttachments)refreshAssistantContext();
   }
-  assistantAttachments.set(key,{key,name,text:text.slice(0,12000),file,matrix,image,plugin,fileType});
-  if (text.length > 12000) $('assistant-status').textContent = 'Attached the first 12,000 characters of ' + name + '.';
-  refreshAssistantContext();
+  if(notice && target===assistantAttachments)$('assistant-status').textContent=notice;
+  return notice;
 }
 
 function toggleAssistant(open) {
@@ -1298,12 +1402,14 @@ function toggleAssistant(open) {
       activeEditor?.requestContext?.()?.catch(e=>{$('assistant-status').textContent=scoutErrorMessage(e);});
     $('assistant-prompt').focus({preventScroll:true});
   } else {
+    $('assistant-panel').classList.remove('scout-drop-active');
     $('assistant-form').querySelector('details[open]')?.removeAttribute('open');
     $('assistant-attach-dialog').close();
     showAssistantHistory(false);
     assistantRecognition?.stop();
     $('assistant').focus();
   }
+  workspaceNavigation.changed();
 }
 
 function startAssistantDictation() {
@@ -1423,45 +1529,6 @@ function initializeAssistant() {
       sendAssistantMessage($('assistant-prompt').value);
     }
   };
-  $('assistant-file').onchange = async event => {
-    const uploadThread = assistantThreadId;
-    for (const file of [...event.target.files].slice(0, 4)) {
-      const ext=file.name.split('.').pop().toLowerCase();
-      const type=scoutOfficeUploads[ext];
-      const portable=ext==='sync' || ext==='syncfile';
-      if (file.size > (type || portable ? 16*1024*1024 : 256*1024) || !type && !portable && !['txt','md','csv','tsv','json','log'].includes(ext)) {
-        $('assistant-status').textContent = 'Choose an Office or Synchronous file up to 16 MB or a text file up to 256 KB.';
-        continue;
-      }
-      try {
-        let text,matrix,fileType=type,blob=file,record;
-        if(portable){
-          const {manifest,blocks}=await inspectArchive(file);
-          if(manifest.kind!=='synchronous-file' || manifest.files.length!==1)throw Error('Choose an exported Synchronous file.');
-          record=manifest.files[0];
-          fileType=record.type;
-          blob=blocks.get(record.officeBlob)?.blob;
-        }
-        if(fileType==='Sheet' && blob) {
-          const lib=await chartLibrary('workbook'),book=lib.read(await blob.arrayBuffer(),{type:'array',sheetRows:10002});
-          matrix=lib.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{header:1,defval:'',blankrows:false});
-          chartDataset(matrix);
-          text=matrix.map(row=>row.join('\t')).join('\n');
-        } else if(record?.type==='Sheet'){
-          matrix=workbookSheets(record.content)[0].rows;
-          text=matrix.map(row=>row.join('\t')).join('\n');
-        } else if(fileType && blob) text=(await officeContext(blob,fileType)).officeExcerpt;
-        else if(record) text=assistantFileText(record);
-        else text=await file.text();
-        if (assistantThreadId !== uploadThread) break;
-        if(!matrix && ext==='csv')matrix=parseCSV(text);
-        if(!matrix && ext==='tsv')matrix=text.trim().split(/\r?\n/).map(row=>row.split('\t'));
-        addAssistantAttachment(file.name,text,{matrix,fileType});
-      }
-      catch { $('assistant-status').textContent = 'Could not read ' + file.name + '.'; }
-    }
-    event.target.value = '';
-  };
   initializeAssistantAttachments();
   loadAssistantModels();
 }
@@ -1540,6 +1607,90 @@ async function assistantMediaPreview(file) {
   }
 }
 
+async function readScoutUpload(file) {
+  if(/^(image|video)\//.test(file.type)){
+    const image=await assistantMediaPreview(file);
+    const text=file.type.startsWith('video/')?'Preview frame from '+file.name:'Image: '+file.name;
+    return {image,text};
+  }
+  const ext=file.name.split('.').pop().toLowerCase();
+  const type=Object.hasOwn(scoutOfficeUploads,ext)?scoutOfficeUploads[ext]:undefined;
+  const portable=ext==='sync' || ext==='syncfile';
+  if(!type && !portable && !['txt','md','csv','tsv','json','log'].includes(ext))
+    throw Error(file.name+' has an unsupported file type.');
+  if(file.size>(type || portable ? 16*1024*1024 : 256*1024))
+    throw Error(file.name+' exceeds the '+(type || portable?'16 MB':'256 KB')+' attachment limit.');
+  let text,matrix,fileType=type,blob=file,record;
+  if(portable){
+    const {manifest,blocks}=await inspectArchive(file);
+    if(manifest.kind!=='synchronous-file' || manifest.files.length!==1)throw Error('Choose an exported Synchronous file.');
+    record=manifest.files[0];
+    fileType=record.type;
+    blob=blocks.get(record.officeBlob)?.blob;
+  }
+  if(fileType==='Sheet' && blob) {
+    const lib=await chartLibrary('workbook'),book=lib.read(await blob.arrayBuffer(),{type:'array',sheetRows:10002});
+    matrix=lib.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{header:1,defval:'',blankrows:false});
+    chartDataset(matrix);
+    text=matrix.map(row=>row.join('\t')).join('\n');
+  } else if(record?.type==='Sheet'){
+    matrix=workbookSheets(record.content)[0].rows;
+    text=matrix.map(row=>row.join('\t')).join('\n');
+  } else if(fileType && blob) text=(await officeContext(blob,fileType)).officeExcerpt;
+  else if(record) text=assistantFileText(record);
+  else text=await file.text();
+  if(!matrix && ext==='csv')matrix=parseCSV(text);
+  if(!matrix && ext==='tsv')matrix=text.trim().split(/\r?\n/).map(row=>row.split('\t'));
+  return {text,matrix,fileType};
+}
+
+async function attachScoutUploads(selection) {
+  if(!selection.length)return;
+  const target=assistantAttachments;
+  const pending=assistantUploadQueues.get(target);
+  if(pending){pending.push(...selection);return;}
+  const queue=Array.from(selection);
+  assistantUploadQueues.set(target,queue);
+  const notices=new Set();
+  syncAssistantConversation();
+  try{
+    for(const file of queue){
+      if(target.size>=4 && !target.has('upload:'+file.name)){
+        notices.add('Attach up to four files per message.');
+        continue;
+      }
+      if(target===assistantAttachments)$('assistant-status').textContent='Reading '+file.name+'…';
+      try{
+        const source=await readScoutUpload(file);
+        const notice=addAssistantAttachment(file.name,source.text,source,target);
+        if(notice)notices.add(notice);
+      }catch(error){
+        notices.add(error instanceof Error && !internalScoutError(error)?error.message:'Could not read '+file.name+'.');
+      }
+    }
+  }finally{
+    assistantUploadQueues.delete(target);
+    if(target===assistantAttachments){
+      $('assistant-status').textContent=[...notices].join(' ');
+      syncAssistantConversation();
+    }
+  }
+}
+
+function enableScoutFileDrag(node,file) {
+  if(!file || file.trash || file.assistantChat || file.sharedDocument)return;
+  node.draggable=true;
+  node.addEventListener('dragstart',event=>{
+    scoutDraggedFile=file.id;
+    event.dataTransfer.setData(scoutWorkspaceDragType,file.id);
+    event.dataTransfer.effectAllowed='copy';
+  });
+  node.addEventListener('dragend',()=>{
+    scoutDraggedFile=undefined;
+    $('assistant-panel').classList.remove('scout-drop-active');
+  });
+}
+
 function initializeAssistantAttachments() {
   const dialog = $('assistant-attach-dialog');
   dialog.querySelector('header button').onclick=closeScoutPicker;
@@ -1587,7 +1738,7 @@ function initializeAssistantAttachments() {
     ['assistant-add-plugin','plug',()=>{
       const installed = pluginApps.filter(app=>addedPlugins.has(app.name)).map(app=>
         button(app.name,()=>{
-          addAssistantAttachment(app.name,app.name+' · '+app.description,{plugin:true});
+          attachScoutPlugin(app);
           finish();
         },'record-row'));
       const browse = button('Browse plugins',()=>{dialog.close();navigate('Plugins');},'record-row');
@@ -1598,19 +1749,38 @@ function initializeAssistantAttachments() {
     $(id).prepend(outlineIcon(icon));
     $(id).onclick = handler;
   }
-  $('assistant-media').onchange = async event=>{
-    const tab = assistantThreadId;
-    const selected = [...event.target.files].slice(0,4);
-    event.target.value = '';
-    for (const file of selected) {
-      try {
-        const image = await assistantMediaPreview(file);
-        if(tab!==assistantThreadId)break;
-        const caption = file.type.startsWith('video/') ? 'Preview frame from '+file.name : 'Image: '+file.name;
-        addAssistantAttachment(file.name,caption,{image});
-      } catch (error) {
-        if(tab===assistantThreadId)$('assistant-status').textContent = error.message;
-      }
+  for(const input of [$('assistant-file'),$('assistant-media')]){
+    input.onchange=()=>{
+      const selection=Array.from(input.files);
+      input.value='';
+      attachScoutUploads(selection);
+    };
+  }
+  const panel=$('assistant-panel');
+  const acceptsDrop=transfer=>transfer && (transfer.types.includes('Files') ||
+    (scoutDraggedFile && transfer.types.includes(scoutWorkspaceDragType)));
+  panel.ondragenter=panel.ondragover=event=>{
+    if(!acceptsDrop(event.dataTransfer))return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='copy';
+    panel.classList.add('scout-drop-active');
+  };
+  panel.ondragleave=event=>{
+    if(!panel.contains(event.relatedTarget))panel.classList.remove('scout-drop-active');
+  };
+  panel.ondrop=event=>{
+    panel.classList.remove('scout-drop-active');
+    const transfer=event.dataTransfer;
+    if(!acceptsDrop(transfer))return;
+    event.preventDefault();
+    if(transfer.types.includes('Files')){
+      const dropped=Array.from(transfer.files);
+      if(dropped.length)attachScoutUploads(dropped);
+      else $('assistant-status').textContent='Drop individual files to attach them.';
+    }else if(transfer.getData(scoutWorkspaceDragType)===scoutDraggedFile){
+      const file=files.find(f=>f.id===scoutDraggedFile && !f.trash && !f.assistantChat && !f.sharedDocument);
+      if(file)addAssistantAttachment(file.name,assistantFileText(file),{file});
     }
+    $('assistant-prompt').focus({preventScroll:true});
   };
 }

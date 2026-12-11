@@ -106,11 +106,6 @@
 .report-source-fields{display:grid;gap:8px}
 .report-status{margin:8px 0 0;color:#ccc;font-size:13px}
 .report-dialog header button{border:0;background:none}
-.report-library{padding:12px 0 20px}
-.report-library h2{margin:0 0 10px;font-weight:600;font-size:15px}
-.report-library-list{display:flex;gap:9px;flex-wrap:wrap}
-.report-library-list button{display:flex;align-items:center;gap:8px;font-size:13px}
-.report-library-list svg{width:16px;height:16px}
 @media(max-width:1050px){.report-canvas{grid-template-columns:minmax(0,1fr)}.report-layout{gap:12px;grid-template-columns:minmax(0,1fr) 185px}}
 @media(max-width:720px){.report-layout{display:flex;flex-direction:column}.report-canvas,.report-inspector{width:100%}.report-inspector{border-left:0;border-top:1px solid #292929;padding:12px 0}.report-plot{height:calc(210px + var(--report-key-height,0px))}.report-ribbon{padding-inline:4px}.report-slicer select{max-width:140px!important}.report-meta{gap:6px}.report-card header{padding-inline:9px}.report-card-name{font-size:13px}}
 .report-drill-back{display:inline-flex;align-items:center;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 6px;color:#ddd;font-size:11px}

@@ -269,8 +269,8 @@ function prepareAssistantActions(actions,scope,attached,priorId) {
 
 if(typeof module!=='undefined' && module.exports) module.exports={assistantActionTool,validateAssistantActions};
 
-function commitAssistantActions(plan, thread) {
-  const message={id:crypto.randomUUID(),role:'assistant',at:Date.now(),text:plan.text,links:plan.links};
+function commitAssistantActions(plan, thread, webCitations) {
+  const message={id:crypto.randomUUID(),role:'assistant',at:Date.now(),text:plan.text,links:plan.links,...(webCitations?{webCitations}:{})};
   const updated={...thread,updated:Date.now(),content:[...thread.content,message]};
   const withReply=plan.files.map(f=>f.id===thread.id?updated:f);
   const fileKey='synchronous.files';

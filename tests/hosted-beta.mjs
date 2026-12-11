@@ -29,6 +29,10 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
       assert.equal(options.body.get('data').name,'preview.docx');
       return new Response('%PDF-1.7\nfixture',{headers:{'Content-Type':'application/pdf'}});
     }
+    if(address.pathname==='/cool/convert-to/docx'){
+      assert.equal(options.body.get('data').name,'preview.rtf');
+      return new Response(Buffer.from('PK\x03\x04fixture'));
+    }
     if(address.hostname==='api.openai.com')return Response.json({usage:{input_tokens:20,output_tokens:8,
       input_tokens_details:{cached_tokens:3},output_tokens_details:{reasoning_tokens:2}},output:[{content:[{type:'output_text',text:'Fixture answer'}]}]});
     if(address.hostname==='api.stripe.com'){
@@ -66,6 +70,10 @@ test('hosted accounts, durable files, concurrent saves, sharing permissions, ses
   assert.equal(inlinePreview.status,200);
   assert.equal(inlinePreview.headers.get('content-type'),'application/pdf');
   assert.ok((await inlinePreview.text()).startsWith('%PDF-'));
+  const richText=await request('/beta/preview/rtf?format=docx',{...owner,method:'POST',data:'fixture'});
+  assert.equal(richText.status,200);
+  assert.match(richText.headers.get('content-type'),/wordprocessingml.document$/);
+  assert.equal((await request('/beta/preview/docx?format=pptx',{...owner,method:'POST',data:'fixture'})).status,400);
   assert.equal((await request('/beta/preview/docx',{method:'POST',data:'attachment'})).status,401);
   const home=await (await request('/',owner)).text();
   const scripts=Array.from(home.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),match=>new URL(match[1],origin).pathname);
