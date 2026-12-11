@@ -217,6 +217,16 @@ const pluginScoutExamples = {
   Notion: [['Summarize project notes','Turn the Notion project notes I paste below into a brief with decisions, owners, and next steps.']]
 };
 
+function pluginExamples(app) {
+  const defaults=[
+    ['Prepare a handoff','Turn the '+app.name+' notes I paste below into a handoff with decisions, owners, and next steps.'],
+    ['Make a checklist','Turn the '+app.name+' material I share into a checklist. Separate confirmed tasks from items that need clarification.'],
+    ['Draft an update','Use the '+app.name+' material I share to draft a short team update with progress, blockers, and next steps.']
+  ];
+  const examples=pluginScoutExamples[app.name] || [];
+  return [...examples,...defaults.slice(examples.length)];
+}
+
 function managePluginAccount(app) {
   const routes = {
     'Google Drive': () => browseCloudFiles('drive'), 'Microsoft OneDrive': () => browseCloudFiles('onedrive'),
@@ -261,20 +271,17 @@ function renderPluginDetail(app) {
 
   const examples=element('section','','plugin-use-cases');
   examples.append(element('h2','Try an example'));
-  const prompts=pluginScoutExamples[app.name] || [
-    ['Prepare a handoff','Use the '+app.name+' notes I paste below to write a handoff with a summary, decisions, and next steps.']
-  ];
   const rows=element('div','','plugin-example-list');
-  for(const [title,prompt] of prompts){
+  for(const [title,prompt] of pluginExamples(app)){
     const option=button('',()=>startPluginScout(prompt),'plugin-example');
-    const copy=element('span');
-    copy.append(element('strong',title),element('span',prompt));
+    option.setAttribute('aria-label',title+' in Scout');
+    const copy=element('span',prompt,'plugin-example-prompt');
     const arrow=element('span','→','plugin-example-arrow');
     arrow.setAttribute('aria-hidden','true');
-    option.append(copy,arrow);
+    option.append(pluginIcon(app),copy,arrow);
     rows.append(option);
   }
-  examples.append(rows,element('p','Examples open as editable prompts in Scout. Paste or attach the material you want Scout to use.'));
+  examples.append(rows,element('p','Choose a prompt to edit it in Scout.'));
 
   const appSection=element('section','','plugin-detail-section');
   const info=element('section','','plugin-detail-section plugin-detail-info');
