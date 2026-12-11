@@ -58,6 +58,48 @@ async function main() {
     await dashboard.waitFor();
     assert.equal(modelCalls,0,'Local dashboard regeneration should not call Claude');
     console.log('PASS dashboard creation, multi-tab Sheets follow-up, and conversational recovery after reload');
+
+    // Hold provider responses so the pending UI can be checked independently of network speed.
+    await page.route(/(?:action=scout-models|\/api\/assistant\/models)$/,route=>
+      route.fulfill({json:{models:['fixture-model']}}));
+    await page.evaluate(()=>loadAssistantModels());
+    await page.getByRole('button',{name:'New Scout conversation'}).click();
+    const thinking=page.locator('#assistant-thread .assistant-progress').filter({hasText:/^Thinking$/});
+    const pending=async prompt=>{
+      const incoming=Promise.withResolvers();
+      await page.route(/(?:action=scout|\/api\/assistant)$/,route=>incoming.resolve(route),{times:1});
+      await ask(prompt);
+      const route=await incoming.promise;
+      await thinking.waitFor();
+      assert.ok(!route.request().postDataJSON().messages.some(message=>message.content==='Thinking'));
+      return route;
+    };
+    const reply=await pending('Explain a quarterly close in one sentence.');
+    const id=await page.evaluate(()=>assistantThreadId);
+    await page.getByRole('button',{name:'New Scout conversation'}).click();
+    assert.equal(await thinking.count(),0);
+    await page.evaluate(id=>openAssistantThread(id),id);
+    await thinking.waitFor();
+    await reply.fulfill({json:{text:'A quarterly close finalizes the books for the quarter.'}});
+    await page.getByText('A quarterly close finalizes the books for the quarter.',{exact:true}).waitFor();
+    assert.equal(await thinking.count(),0);
+
+    const artifact=await pending('Prepare a summary of that process.');
+    await artifact.fulfill({json:{actions:[{action:'write_file',fileType:'Sheet',name:'Close checklist',text:'[["Task"],["Reconcile balances"]]',destination:''}]}});
+    await page.getByRole('button',{name:'Open Close checklist',exact:true}).waitFor();
+    assert.equal(await thinking.count(),0);
+    assert.ok(await page.evaluate(()=>assistantConversation().content.every(message=>message.text!=='Thinking')));
+
+    const failed=await pending('Explain the last step in detail.');
+    await failed.fulfill({status:503,json:{error:'Fixture unavailable.'}});
+    await page.locator('#assistant-status').filter({hasText:'Fixture unavailable.'}).waitFor();
+    assert.equal(await thinking.count(),0);
+    const stopped=await pending('Explain another step.');
+    await page.getByRole('button',{name:'Stop response'}).click();
+    await page.locator('#assistant-status').filter({hasText:'Stopped.'}).waitFor();
+    await stopped.abort();
+    assert.equal(await thinking.count(),0);
+    console.log('PASS transient Thinking status, chat switching, reply text, file links, failure and Stop');
   } finally {
     await browser?.close();
     if (server) await new Promise(resolve => server.close(resolve));

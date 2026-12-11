@@ -8,19 +8,22 @@ async function checkWriterPage(canvas) {
   do {
     const image = PNG.sync.read(await canvas.screenshot({scale:'css'}));
     const row = Math.floor(image.height * 0.6) * image.width * 4;
-    const shade = x => image.data[row + x * 4];
+    const shade = (x,value) => {
+      const i=row+x*4;
+      return image.data[i]===value && image.data[i+1]===value && image.data[i+2]===value;
+    };
     const mid = Math.floor(image.width / 2);
     let left = mid, right = mid;
-    while (left > 0 && shade(left - 1) === 0) left--;
-    while (right < image.width - 1 && shade(right + 1) === 0) right++;
-    const hasEdge = x => [0,1,2,3,4,5].some(d => shade(x < mid ? x - d : x + d) >= 48);
-    if (shade(mid) === 0 && right - left > 700 && left > 60 &&
+    while (left > 0 && shade(left - 1,32)) left--;
+    while (right < image.width - 1 && shade(right + 1,32)) right++;
+    const hasEdge = x => [0,1,2,3,4,5].some(d => image.data[row+(x < mid ? x-d : x+d)*4] >= 48);
+    if (shade(mid,32) && right - left > 700 && left > 60 &&
         Math.abs(left - (image.width - right)) < 32 &&
-        shade(left - 10) === 16 && shade(right + 10) === 16 &&
+        shade(left - 10,0) && shade(right + 10,0) &&
         hasEdge(left - 1) && hasEdge(right + 1)) return;
     await new Promise(resolve => setTimeout(resolve,150));
   } while (Date.now() < deadline);
-  assert.fail('Expected centered black paper, a visible edge on each side, and matching dark gutters.');
+  assert.fail('Expected a centered charcoal page with a visible edge and black gutters on both sides.');
 }
 
 // The Properties deck is painted by Qt inside the canvas. Exercise the

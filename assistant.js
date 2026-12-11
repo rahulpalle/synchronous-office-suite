@@ -833,6 +833,8 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       if(item.text)context.attachments.push(item);
     }
     const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),!assistantGuestMode && reasoningEffort ? 95000 : 45000);
+    // Keep quick replies from flashing a status. Only the conversation view receives it.
+    const thinking=setTimeout(()=>setAssistantProgress(request,'Thinking'),220);
     try {
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
@@ -842,7 +844,11 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       if(!response.ok)throw Object.assign(Error(result.error || 'The model request failed.'),{status:response.status});
       if((result.actions || result.draft) && !allowActions && !artifactType)throw Error('Ask Scout directly to make this change.');
       return result;
-    }finally{clearTimeout(timeout);}
+    }finally{
+      clearTimeout(thinking);
+      clearTimeout(timeout);
+      setAssistantProgress(request,'');
+    }
   }
   const readIds=new Set(sources.filter(source=>source.file).map(source=>source.file.id));
   let result;

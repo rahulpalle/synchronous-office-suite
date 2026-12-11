@@ -3,7 +3,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 // The pinned editor paints each visible Writer page here, including side-by-side pages.
 // Paint just outside the same rectangle, before its content and selection are drawn.
 function drawPaperEdge(page, fill) {
-  if (fill?.trim().toLowerCase() !== '#000000') return;
+  if (fill?.trim().toLowerCase() !== '#202020') return;
   const context = this.context;
   const pixel = app.dpiScale;
   context.save();

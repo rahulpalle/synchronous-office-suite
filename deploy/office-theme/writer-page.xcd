@@ -19,10 +19,10 @@
           <node oor:name="CalcComments"><prop oor:name="Color"><value>13290186</value></prop></node>
         </node>
         <node oor:name="Synchronous Writer" oor:op="replace">
-          <node oor:name="DocColor"><prop oor:name="Color"><value>0</value></prop></node>
+          <node oor:name="DocColor"><prop oor:name="Color"><value>2105376</value></prop></node>
           <node oor:name="FontColor"><prop oor:name="Color"><value>15987699</value></prop></node>
-          <node oor:name="AppBackground"><prop oor:name="Color"><value>1052688</value></prop></node>
-          <node oor:name="WriterSectionBoundaries"><prop oor:name="Color"><value>1052688</value></prop></node>
+          <node oor:name="AppBackground"><prop oor:name="Color"><value>0</value></prop></node>
+          <node oor:name="WriterSectionBoundaries"><prop oor:name="Color"><value>0</value></prop></node>
           <node oor:name="Shadow"><prop oor:name="Color"><value>8947848</value></prop></node>
           <node oor:name="DocBoundaries"><prop oor:name="Color"><value>5460819</value></prop></node>
           <node oor:name="TableBoundaries"><prop oor:name="Color"><value>5592405</value></prop></node>

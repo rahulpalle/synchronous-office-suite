@@ -304,8 +304,8 @@ function mountHostedOffice(file,isNew,options) {
     room=s.room;invite.hidden=!s.owner;name.readOnly=!s.owner || !!file.sharedDocument;
     const launch=element('form');launch.method='POST';launch.target=frame.name;launch.action=s.url;
     const settings={access_token:s.token,access_token_ttl:s.expires,ui_theme:'dark',ui_defaults:'UIMode=tabbed;UITheme=dark;SavedUIState=false'};
-    settings.css_variables = '--color-background-document=#000000;--color-canvas=' +
-      (s.type === 'Doc' ? '#101010;' : '#000000;');
+    const paper=s.type==='Doc'?'#202020':'#000';
+    settings.css_variables = '--color-canvas=#000000;--color-background-document='+paper+';--workspace-paper='+paper+';';
     if (s.type === 'Doc') settings.ui_defaults += ';TextSidebar=false';
     if (frame.clientWidth <= 700) settings.ui_defaults += ';SpreadsheetSidebar=false;PresentationSidebar=false;DrawingSidebar=false';
     for(const [k,v] of Object.entries(settings)){
