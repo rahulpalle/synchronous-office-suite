@@ -296,8 +296,13 @@ function openPluginDetail(app) {
   $('plugin-detail-title')?.focus();
 }
 
-function startPluginScout(prompt) {
+function attachScoutPlugin(app) {
+  addAssistantAttachment(app.name,app.name+' · '+app.description,{plugin:true});
+}
+
+function startPluginScout(app,prompt) {
   openAssistantThread(null);
+  attachScoutPlugin(app);
   const composer=$('assistant-prompt');
   composer.value=prompt;
   composer.focus();
@@ -331,7 +336,7 @@ function pluginDetailActions(app, added, infoHeading) {
     }));
   }
   const primary = button(added ? 'Try' : '', () => {
-    if (added) startPluginScout('Help me with ' + app.name + '. ');
+    if (added) startPluginScout(app,'Help me with ' + app.name + '. ');
     else {
       setPluginAdded(app, true);
       $('plugin-primary-action')?.focus();
@@ -350,7 +355,7 @@ function pluginWorkflowPreview(app) {
   preview.setAttribute('aria-label', app.name + ' workflow examples');
   const list = element('div', '', 'plugin-example-list');
   for (const prompt of pluginExamples(app)) {
-    const option = button('', () => startPluginScout(app.name + ' — ' + prompt), 'plugin-example');
+    const option = button('', () => startPluginScout(app,app.name + ' — ' + prompt), 'plugin-example');
     const copy = element('span', '', 'plugin-example-prompt');
     const mention = element('span', '', 'plugin-example-mention');
     mention.append(pluginIcon(app), app.name);

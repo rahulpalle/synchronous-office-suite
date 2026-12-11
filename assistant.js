@@ -382,9 +382,9 @@ function renderAssistantProgress(history,request) {
   if(!line){
     line=element('div','','assistant-progress');
     line.setAttribute('role','status');
+    line.setAttribute('aria-atomic','true');
     history.append(line);
   }
-  line.classList.toggle('assistant-thinking',text==='Thinking');
   line.textContent=text;
   if(follow)history.scrollTop=history.scrollHeight;
 }
@@ -532,18 +532,31 @@ function assistantArtifactType(prompt) {
   if (/spreadsheet|workbook|sheet/.test(name)) return 'Sheet';
   return name==='note'?'Note':'Doc';
 }
-async function assistantSources(prompt,scope,attached) {
+function assistantSourceActivity(sources) {
+  const files=sources.filter(source=>!source.plugin);
+  const plugins=sources.filter(source=>source.plugin).map(source=>source.name);
+  const fileLabel=files.length>2 ? files[0].name+' and '+(files.length-1)+' more files' :
+    files.map(source=>source.name).join(' and ');
+  if(!plugins.length)return files.length ? 'Reading '+fileLabel : '';
+  const references=plugins.join(', ')+(plugins.length===1?' reference':' references');
+  return 'Using '+references+(files.length?' with '+fileLabel:'');
+}
+
+async function assistantSources(prompt,scope,attached,request) {
   const sources=[...attached];
   function include(file) {
-    if (!sources.some(source=>source.file?.id===file.id)) sources.push({name:file.name,file,text:assistantFileText(file)});
+    if (!sources.some(source=>source.file?.id===file.id)) sources.push({name:file.name,file});
   }
   if (scope && scope.mode!=='page' && !sources.length) {
     const matching=(scope.items || []).filter(f=>f.id!==scope.item?.id && !f.trash && !f.assistantChat && !isContainer(f) && prompt.toLowerCase().includes(f.name.toLowerCase()));
     for (const file of matching.slice(0,4)) include(file);
   }
   if (scope?.item && !sources.length) {include(scope.item);sources[0].liveEdits=Boolean(activeEditor?.dirty());}
+  if(sources.length)setAssistantProgress(request,assistantSourceActivity(sources));
   for (const source of sources) {
+    if(source.file && source.text==null)source.text=assistantFileText(source.file);
     if (!source.text && source.file?.officeBlob) {
+      setAssistantProgress(request,'Reading '+source.name);
       const preview=await officeContext(await savedOfficeBlob(source.file),source.file.type);
       source.text=preview.officeExcerpt || '';
     }
@@ -820,6 +833,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   const manualEffort = currentAssistantEffort();
   const reasoningEffort = workspacePreference('assistantEffortAuto')==='true' ? undefined : manualEffort;
   async function query(allowRead){
+    const usedSources=[];
     const context={page:scope && {name:scope.label.slice(0,300),text:scope.text.slice(0,14000)},files:[...included.values()],
       ...(selection ? {selection:selection.kind==='text'?{text:selection.text}:{rows:selection.rows}} : {}),
       localDate:calendarTime(new Date(),true),attachments:[],
@@ -832,13 +846,23 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       const item={name:source.name,text};
       while(item.text && JSON.stringify({...context,attachments:[...context.attachments,item]}).length>65000)item.text=item.text.slice(0,Math.floor(item.text.length*.8));
       if(item.text)context.attachments.push(item);
+      if(item.text || source.image)usedSources.push(source);
     }
+    // Guests can use public catalog references. File contents stay out of guest requests.
+    const guestPlugins=assistantGuestMode ? sources.filter(source=>source.plugin && pluginApps.some(app=>app.name===source.name)) : [];
+    const activity=assistantSourceActivity(assistantGuestMode ? guestPlugins : usedSources) ||
+      (selection ? 'Reviewing the selection' : '');
+    setAssistantProgress(request,activity);
     const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),!assistantGuestMode && reasoningEffort ? 95000 : 45000);
-    // Keep quick replies from flashing a status. Only the conversation view receives it.
-    const thinking=setTimeout(()=>setAssistantProgress(request,'Thinking'),220);
+    const thinking=activity ? null : setTimeout(()=>setAssistantProgress(request,'Thinking'),220);
     try {
+      let messages=history;
+      if(guestPlugins.length){
+        const last=history.at(-1);
+        messages=[...history.slice(0,-1),{...last,content:'Plugin reference: '+guestPlugins.map(app=>app.name).join(', ')+'\n'+last.content}];
+      }
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(assistantGuestMode ? {model,messages:history,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
+        body:JSON.stringify(assistantGuestMode ? {model,messages,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
           images:sources.filter(source=>source.image).map(source=>source.image)}),
         signal:request.signal});
       const result=await response.json();
@@ -855,9 +879,6 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   let result;
   for(let remaining=3;;remaining--){
     const canRead=remaining>0 && [...included.keys()].some(id=>!readIds.has(id));
-    const plugin=sources.find(source=>source.plugin);
-    if(plugin)setAssistantProgress(request,'Using plugin reference · '+plugin.name);
-    else if(sources.length)setAssistantProgress(request,sources.length===1?'Working with '+sources[0].name:'Working with '+sources.length+' files');
     result=await query(canRead);
     if(!result.readFiles)break;
     if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
@@ -870,8 +891,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
         if(!parent || !fileTree(parent).some(f=>f.id===id))throw Error('A requested file moved outside the selected folder.');
       }
       if(!readIds.has(id)){
-        setAssistantProgress(request,'Reading '+file.name);
-        const source=(await assistantSources('',null,[{name:file.name,file,text:assistantFileText(file)}]))[0];
+        const source=(await assistantSources('',null,[{name:file.name,file}],request))[0];
         sources.push(source);
         readIds.add(id);
       }
@@ -964,7 +984,7 @@ async function runAssistantMessage(value) {
     /^(?:(?:please|(?:can|could|would) (?:you|u)|help me)\s+)*(?:build|create|make|generate)(?: me)? (?:an? )?(?:(?:entire|full|complete) )?(?:mock|sample|demo) (?:financial|finance) dash?b(?:oa|ao)rd\b/i.test(prompt.replace(/\s+/g,' '));
   if(sampleFinancialDashboard)artifactType='Chart';
   const model = resolvedAssistantModel();
-  if(assistantGuestMode && model!=='local' && (useSelection || attached.length)){
+  if(assistantGuestMode && model!=='local' && (useSelection || attached.some(source=>!source.plugin))){
     $('assistant-status').textContent='Sign in to use attachments or edit existing files with Scout.';
     return;
   }
@@ -1018,7 +1038,7 @@ async function runAssistantMessage(value) {
       return;
     }
     if(!useSelection && /\b(?:build|create|make|refresh|update|rebuild)\s+(?:(?!from\b|into\b|in\b|for\b|with\b)[\w-]+\s+){0,5}project\b/i.test(prompt)){
-      const sources=(await assistantSources(prompt,scope,attached)).filter(s=>s.matrix || s.file?.type==='Sheet');
+      const sources=(await assistantSources(prompt,scope,attached,request)).filter(s=>s.matrix || s.file?.type==='Sheet');
       if(sources.length>1)throw Error('Choose one source worksheet or CSV for the project.');
       if(sources.length){
         setAssistantProgress(request,'Building the project from '+sources[0].name);
@@ -1150,9 +1170,7 @@ async function runAssistantMessage(value) {
     let sources=attached;
     if(chartSource)sources=[chartSource];
     else if(!sampleFinancialDashboard && (artifactType || model!=='local')){
-      if(attached.length===1)setAssistantProgress(request,attached[0].plugin?'Using plugin reference · '+attached[0].name:'Reading '+attached[0].name);
-      else if(attached.length)setAssistantProgress(request,'Reading '+attached.length+' files');
-      sources=await assistantSources(prompt,scope,attached);
+      sources=await assistantSources(prompt,scope,attached,request);
     }
     request.signal.throwIfAborted();
     let reply, draft, artifact, actions=localActions;
@@ -1597,7 +1615,7 @@ function initializeAssistantAttachments() {
     ['assistant-add-plugin','plug',()=>{
       const installed = pluginApps.filter(app=>addedPlugins.has(app.name)).map(app=>
         button(app.name,()=>{
-          addAssistantAttachment(app.name,app.name+' · '+app.description,{plugin:true});
+          attachScoutPlugin(app);
           finish();
         },'record-row'));
       const browse = button('Browse plugins',()=>{dialog.close();navigate('Plugins');},'record-row');

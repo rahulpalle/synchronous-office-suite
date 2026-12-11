@@ -116,12 +116,18 @@ async function runScoutBoard({scope,attached,prompt,request,id,grant}){
   }
   if(!tables.length && /\b(import|apply|load|post|replace)\b.*\bactuals\b|\b(new|latest|monthly|attached) actuals\b/i.test(prompt))throw Error('Attach the monthly actuals table before running the update.');
   const table=tables[0];let matrix=table?.matrix;
-  if(table?.file){const book=await chartWorkbook(table.file);matrix=book.read(book.names.includes('Actuals')?'Actuals':book.names[0]);}
+  if(table?.file){
+    setAssistantProgress(request,'Reading '+table.file.name);
+    const book=await chartWorkbook(table.file);
+    matrix=book.read(book.names.includes('Actuals')?'Actuals':book.names[0]);
+  }
   if(matrix && monthsNamed.length){
     const included=new Set(matrix.slice(1).map(row=>String(row[0]).trim().slice(0,3).toLowerCase()));
     if(included.size!==monthsNamed.length || monthsNamed.some(m=>!included.has(m.toLowerCase())))throw Error('The months in the attachment differ from the requested period.');
   }
+  setAssistantProgress(request,'Reading '+model.name);
   const before=await chartWorkbook(model),changes=boardActualUpdates(matrix,before.read('Actuals'));
+  setAssistantProgress(request,'Preparing the board update');
   const staged=await boardSourceAfter(model,changes,before,request.signal);
   const read=staged.book.read,checks=boardReconciliations(read);
   const deck=planningDeck(read),base=chartDataset(read('ReportData')),report=dashboard.content;
@@ -135,9 +141,11 @@ async function runScoutBoard({scope,attached,prompt,request,id,grant}){
   const baseCase=book=>book.read('Cases').find(row=>row[0]==='Base');
   const original=baseCase(before),predicted=baseCase(staged.book),fmt=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:1});
   const metrics=[[1,'Base revenue'],[3,'Base EBITDA']].map(([col,label])=>label+' ($000): '+fmt(original[col])+' → '+fmt(predicted[col]));
+  setAssistantProgress(request,'');
   const approved=await boardPreview(project,model,dashboard,changes,checks,deck.length,source,metrics,grant,request.signal);
   request.signal.throwIfAborted();
   if(!approved){writeAssistantMessage(assistantConversation(id),'assistant','Board-pack update canceled.');return;}
+  setAssistantProgress(request,'Saving the board update');
   const snapshot={...create('Slide','Board snapshot · '+new Date().toLocaleString(),deck),parent:project.id,planningSnapshotOf:model.id};
   let wroteBlob=false,committed=false;
   try{

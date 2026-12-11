@@ -65,9 +65,13 @@ async function main() {
     await page.evaluate(()=>loadAssistantModels());
     await page.getByRole('button',{name:'New Scout conversation'}).click();
     const thinking=page.locator('#assistant-thread .assistant-progress').filter({hasText:/^Thinking$/});
-    const pending=async prompt=>{
+    const nextModelCall=async ()=>{
       const incoming=Promise.withResolvers();
       await page.route(/(?:action=scout|\/api\/assistant)$/,route=>incoming.resolve(route),{times:1});
+      return incoming;
+    };
+    const pending=async prompt=>{
+      const incoming=await nextModelCall();
       await ask(prompt);
       const route=await incoming.promise;
       await thinking.waitFor();
@@ -121,6 +125,72 @@ async function main() {
     await stopped.abort();
     assert.equal(await thinking.count(),0);
     console.log('PASS transient Thinking status, chat switching, reply text, file links, failure and Stop');
+
+    const progress=page.locator('#assistant-thread [role="status"]');
+    async function expectActivity(label) {
+      await page.waitForFunction(label=>{
+        const line=document.querySelector('#assistant-thread .assistant-progress');
+        return line?.textContent===label && line.getAnimations().some(animation=>
+          animation.animationName==='scout-thinking-shimmer' && animation.currentTime>320);
+      },label);
+      assert.equal(await progress.count(),1);
+    }
+    async function finishActivity(route,text) {
+      await route.fulfill({json:{text}});
+      await page.getByText(text,{exact:true}).waitFor();
+      assert.equal(await progress.count(),0);
+    }
+
+    await page.getByRole('button',{name:'New Scout conversation'}).click();
+    const inspect=await pending('Look up the task in my checklist.');
+    const file=JSON.parse(inspect.request().postDataJSON().context).files.find(file=>file.name==='Close checklist');
+    assert.ok(file,'Checklist should be available in the selected workspace');
+    const reading=await nextModelCall();
+    await inspect.fulfill({json:{readFiles:[file.id]}});
+    const followup=await reading.promise;
+    await expectActivity('Reading Close checklist');
+    assert.match(JSON.parse(followup.request().postDataJSON().context).attachments[0].text,/Reconcile balances/);
+    await finishActivity(followup,'The checklist says to reconcile balances.');
+
+    await page.getByRole('button',{name:'New Scout conversation'}).click();
+    await page.locator('#assistant-file').setInputFiles({
+      name:'agenda.txt',mimeType:'text/plain',buffer:Buffer.from('Review the launch schedule.')
+    });
+    await page.getByRole('button',{name:'Remove attachment agenda.txt'}).waitFor();
+    await page.evaluate(()=>setPluginAdded(pluginApps.find(app=>app.name==='Gmail'),true));
+    await page.locator('#assistant-add-icon').click();
+    await page.locator('#assistant-add-plugin').click();
+    await page.locator('#assistant-attach-dialog').getByRole('button',{name:'Gmail',exact:true}).click();
+    const mixed=await nextModelCall();
+    await ask('Draft a reply using these notes.');
+    const composing=await mixed.promise;
+    await expectActivity('Using Gmail reference with agenda.txt');
+    const input=JSON.parse(composing.request().postDataJSON().context);
+    assert.ok(input.attachments.some(item=>item.name==='agenda.txt' && item.text.includes('launch schedule')));
+    await page.getByRole('button',{name:'Stop response'}).click();
+    await page.getByText('Stopped.',{exact:true}).waitFor();
+    await composing.abort();
+    assert.equal(await progress.count(),0);
+
+    // Use the plugin detail entry point, including the public workflow available to guests.
+    await page.route(/(?:action=scout-models|\/api\/assistant\/models)$/,route=>
+      route.fulfill({json:{models:['fixture-model'],guest:true}}));
+    await page.evaluate(async ()=>{
+      await loadAssistantModels();
+      toggleAssistant(false);
+      openPluginDetail(pluginApps.find(app=>app.name==='Gmail'));
+    });
+    await page.locator('.plugin-example').first().click();
+    await page.getByRole('button',{name:'Remove attachment Gmail',exact:true}).waitFor();
+    const plugin=await nextModelCall();
+    await page.locator('#assistant-send').click();
+    const drafting=await plugin.promise;
+    await expectActivity('Using Gmail reference');
+    const guestRequest=drafting.request().postDataJSON();
+    assert.equal(guestRequest.context,'');
+    assert.match(guestRequest.messages.at(-1).content,/Plugin reference: Gmail/);
+    await finishActivity(drafting,'Paste the thread you want summarized.');
+    console.log('PASS named file read and guest plugin workflow shimmer in chat until the reply arrives');
   } finally {
     await browser?.close();
     if (server) await new Promise(resolve => server.close(resolve));
