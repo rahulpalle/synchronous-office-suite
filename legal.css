@@ -1,0 +1,14 @@
+@font-face{font-family:"Instrument Sans";font-style:normal;font-weight:400 700;font-display:swap;src:url("vendor/fonts/instrument-sans.ttf") format("truetype")}
+*{box-sizing:border-box}
+html{color-scheme:dark;background:#000}
+body{margin:0;background:#000;color:#f4f4f4;font:16px/1.6 "Instrument Sans",system-ui,sans-serif}
+main{width:min(100% - 48px,680px);margin:64px auto 80px}
+a{color:#fff}
+.brand{color:inherit;font-weight:650;letter-spacing:-.03em;text-decoration:none}
+h1{margin:28px 0 8px;font-size:36px;font-weight:600;letter-spacing:-.045em;line-height:1.1}
+.updated{margin:0 0 28px;color:#aaa}
+h2{margin:32px 0 8px;font-size:18px;font-weight:600}
+p,li{color:#d7d7d7}
+ul{padding-left:1.2em}
+nav{display:flex;gap:16px;margin-top:40px;font-size:14px}
+@media(max-width:760px){main{margin-top:32px}h1{font-size:30px}}

@@ -56,6 +56,7 @@ await writeFile(join(files,'preview-mode.js'),'window.synchronousStaticPreview =
 const storageScript='<script src="account-storage.js" defer>';
 if(!html.includes(storageScript))throw Error('The workspace storage script is missing.');
 await writeFile(join(files,'index.html'),html.replace(storageScript,'<script src="preview-mode.js" defer></script>\n'+storageScript));
+for (const name of ['privacy.html','terms.html','legal.css']) await cp(join(root,name),join(files,name));
 await writeFile(join(output,'config.json'),JSON.stringify({
   version:3,crons:[{path:'/api/sheet-refresh',schedule:'0 7 * * *'}],routes:[
     {src:'/(.*)',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},continue:true},
