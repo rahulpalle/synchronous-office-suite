@@ -185,8 +185,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 24px}
 .plugin-row{display:flex;align-items:center;min-width:0;gap:4px;border-radius:8px}
 .plugin-row:hover{background:var(--chrome-hover)}
-.plugin-entry,.plugin-detail-identity{display:flex;align-items:center;gap:11px}
-.plugin-entry{flex:1;min-width:0;text-align:left;border:0;padding:8px 4px;background:transparent}
+.plugin-entry{display:flex;align-items:center;gap:11px;flex:1;min-width:0;text-align:left;border:0;padding:8px 4px;background:transparent}
 .plugin-row-action{flex:none;margin-inline-end:4px}
 @media(max-width:640px){.plugin-grid{grid-template-columns:minmax(0,1fr)}}
 .plugin-icon{width:40px;height:40px;flex:none;display:grid;place-items:center;color:#eee;font-size:18px;font-weight:700}
@@ -199,12 +198,12 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-detail-back{padding:3px 0;margin-bottom:18px;color:var(--muted);border:0;background:transparent;font-size:13px}
 .plugin-detail-back:hover{color:var(--text);background:transparent}
 .plugin-detail-intro{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin-bottom:24px}
-.plugin-detail-identity{min-width:0;gap:12px}
-.plugin-detail-identity>div{min-width:0;overflow-wrap:anywhere}
+.plugin-detail-identity,.plugin-detail-app{display:flex;align-items:flex-start;min-width:0;gap:12px}
+#plugin-detail .plugin-identity{gap:2px;overflow-wrap:anywhere}
 .plugin-detail-identity>.plugin-icon,.plugin-detail-app>.plugin-icon{border:1px solid var(--line);border-radius:9px;width:38px;height:38px}
 .plugin-detail-identity>.plugin-icon img,.plugin-detail-app>.plugin-icon img{width:24px;height:24px}
-.plugin-detail-identity h1,.plugin-detail-app .plugin-identity strong{font-size:16px;font-weight:500;line-height:1.35;letter-spacing:normal}
-.plugin-detail-identity p{color:#bbb;font-size:13px;line-height:1.4;margin:3px 0 0}
+#plugin-detail .plugin-identity :is(h1,strong){font-size:16px;font-weight:500;line-height:20px;letter-spacing:normal;margin:0}
+#plugin-detail .plugin-identity :is(p,span){font-size:13px;line-height:16px;color:#bbb;margin:0}
 .plugin-detail-actions{display:flex;align-items:center;gap:8px;flex:none}
 .plugin-detail-actions>.library-button,.plugin-primary-action{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:0}
 .plugin-detail-actions>.library-button,.plugin-detail-actions>.library-button:is(:hover,:focus-visible){background:transparent;color:var(--text)}
@@ -230,12 +229,9 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-example-mention .plugin-icon img{width:100%;height:100%}
 .plugin-example-arrow{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;color:#eee;background:#ffffff18;font:20px/1 system-ui,sans-serif}
 .plugin-detail-section{margin-top:30px}
-.plugin-detail-section h2{font-size:18px;font-weight:550;line-height:1.4;padding-bottom:12px;border-bottom:1px solid var(--line);margin:0 0 16px}
+.plugin-detail-section h2{font-size:18px;font-weight:550;line-height:1.4;margin:0 0 16px}
 .plugin-app-count{margin-inline-start:6px;color:var(--muted);font-weight:400}
-.plugin-detail-app{display:flex;align-items:center;gap:12px;min-width:0;padding-block:5px}
-.plugin-detail-app .plugin-identity{gap:3px;overflow-wrap:anywhere}
-.plugin-detail-app .plugin-identity span{font-size:14px;color:#b9b9bd}
-.plugin-detail-app .plugin-launch{gap:5px;white-space:nowrap;font-size:13px;text-decoration:none;padding:7px 0 7px 6px}
+.plugin-detail-app .plugin-launch{align-self:center;gap:5px;white-space:nowrap;font-size:13px;text-decoration:none;padding:7px 0 7px 6px}
 .plugin-detail-app .plugin-launch:hover{text-decoration:underline}
 .plugin-launch .outline-icon,.plugin-info-link .outline-icon{width:15px;height:15px}
 .plugin-detail-info dl{display:grid;grid-template-columns:minmax(115px,130px) minmax(0,1fr);align-items:center;gap:8px 16px;margin:0;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
@@ -251,8 +247,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 }
 @container(max-width:420px){
   .plugin-detail-intro{gap:8px}
-  .plugin-detail-identity{gap:8px}
-  .plugin-detail-identity p{font-size:12px}
+  .plugin-detail-identity,.plugin-detail-app{gap:8px}
   .plugin-detail-actions{gap:4px}
   .plugin-example-list{width:calc(100% - 24px);gap:10px}
   .plugin-example-prompt{font-size:14px}

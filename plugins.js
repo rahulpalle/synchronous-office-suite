@@ -409,7 +409,7 @@ function renderPluginDetail(app) {
   }, 'plugin-detail-back');
   const intro = element('div', '', 'plugin-detail-intro');
   const identity = element('div', '', 'plugin-detail-identity');
-  const titleBlock = element('div');
+  const titleBlock = element('div', '', 'plugin-identity');
   const title = element('h1', app.name);
   title.id = 'plugin-detail-title';
   title.tabIndex = -1;
