@@ -129,12 +129,12 @@ async function verify(browser,base,width){
       const footer=card.querySelector('.library-card-footer'), time=footer.querySelector('time');
       const expectedDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'}).format(new Date(time.dateTime));
       return {positions:[centerX(icon)-centerX(avatar),centerY(icon)-centerY(dots),centerY(icon)-centerY(name),
-        centerY(avatar)-centerY(person),name.x-person.x],text:footer.innerText.replace(/\s+/g,''),expectedDate,
+        centerY(avatar)-centerY(person),name.x-person.x,time.getBoundingClientRect().right-centerX(dots)],text:footer.innerText.replace(/\s+/g,''),expectedDate,
         clipped:footer.querySelector('.library-card-person').scrollWidth>person.width+1};
     }));
     for (const card of layout) {
       assert.ok(card.positions.every(offset=>Math.abs(offset)<1),JSON.stringify(card.positions));
-      assert.equal(card.text,'You·'+card.expectedDate.replace(/\s+/g,''));
+      assert.equal(card.text,'You'+card.expectedDate.replace(/\s+/g,''));
       assert.ok(!card.clipped,'The guest name must fit alongside the date');
     }
     await page.evaluate(()=>{

@@ -915,7 +915,7 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .library-card-footer{min-width:0;min-height:33px;padding-inline:var(--card-row-inset);color:var(--muted);font-size:12px}
 .library-card-byline{display:flex;align-items:center;gap:4px;min-width:0}
 .library-card-person{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.library-card-footer time{white-space:nowrap}
+.library-card-footer time{flex:none;margin-inline:auto calc(var(--card-icon-column) / 2);white-space:nowrap}
 .library-card-footer .sidebar-profile-avatar{justify-self:center;width:18px;height:18px;font-size:9px}
 .library-card-footer .outline-icon{width:12px;height:12px}
 .note-card.library-card .grid-note-board{display:block;padding:12px;overflow:auto;font-size:12px}

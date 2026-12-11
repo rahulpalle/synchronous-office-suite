@@ -39,7 +39,7 @@ const libraryPreviews = (() => {
       const time = element('time',formatted);
       time.dateTime = stamp.toISOString();
       time.title = date.format(stamp);
-      byline.append(element('span','·'),time);
+      byline.append(time);
     }
     refreshPeople([row]);
     return row;
