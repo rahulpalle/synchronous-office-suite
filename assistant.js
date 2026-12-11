@@ -395,6 +395,7 @@ function setAssistantProgress(request,text) {
 }
 
 function openAssistantThread(id, focusTab = false, container = null) {
+  workspaceNavigation.remember();
   if (id && !assistantNewTabs.has(id) && !assistantConversation(id)) return;
   if (!id) {
     id = crypto.randomUUID();
@@ -1304,6 +1305,7 @@ function toggleAssistant(open) {
     assistantRecognition?.stop();
     $('assistant').focus();
   }
+  workspaceNavigation.changed();
 }
 
 function startAssistantDictation() {

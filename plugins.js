@@ -404,8 +404,8 @@ function renderPluginDetail(app) {
   const infoHeading = element('h2', 'Information');
   infoHeading.tabIndex = -1;
   const back = button('‹ All plugins', () => {
-    navigate('Plugins');
-    $('plugin-search').focus();
+    if (!workspaceNavigation.backToList('Plugins')) navigate('Plugins');
+    $('plugin-search').focus({preventScroll:true});
   }, 'plugin-detail-back');
   const intro = element('div', '', 'plugin-detail-intro');
   const identity = element('div', '', 'plugin-detail-identity');

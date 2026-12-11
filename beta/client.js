@@ -364,7 +364,6 @@ function mountHostedOffice(file,isNew,options) {
     closed=true;widthObserver.disconnect();clearTimeout(connectTimer);clearInterval(accessCheck);window.removeEventListener('message',message);
     saveWaiter?.finish(false);
     scoutWaiter?.finish(Error('The collaborative editor closed.'));
-    const address=new URL(location.href);if(address.searchParams.get('edit')===docId){address.searchParams.delete('edit');history.replaceState(null,'',address);}
     actions.remove();frame.remove();betaRefresh().catch(e=>betaStatus(e.message));
   }};
 }
@@ -404,14 +403,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
     }
     if(!activeEditor || !officeDefaults[activeEditor.type] || closeEditor(change))change();
   };
-  const open=new URLSearchParams(location.search).get('edit');
   try{
     await betaFlush();
-    if(open && /^[a-f0-9-]{36}$/.test(open)){
-      const item=await (await betaRequest('/beta/office/'+open+'/info')).json();
-      navigate(types[item.type][1]);betaOpenShared(item);
-    }
     await betaRefresh();
-  }catch(e){betaStatus(e.message);if(open)workspaceAlert(e.message);}
+  }catch(e){betaStatus(e.message);}
   setInterval(()=>{if(!document.hidden)betaRefresh().catch(e=>betaStatus(e.message));},4000);
 });

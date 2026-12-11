@@ -116,13 +116,19 @@ function sharedWorkingRecord(item,old){
   validateArchive({id:crypto.randomUUID(),created:new Date().toISOString(),files:[draft],records:[],apps:[],blobs:[]});
   return draft;
 }
-async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
+async function showFileAccess(local=null,linkId=null,openFromLibrary=false,fromUrl=false){
   linkId ||= existingSharedId(local);
   const box=element('dialog','','office-file-dialog access-dialog'),title=element('h2','Share file');
   const area=element('div','','access-controls'),status=element('p'),cancel=new AbortController();
   status.setAttribute('role','status');
   box.append(title,area,status,button('Close',()=>box.close()));document.body.append(box);
   box.addEventListener('close',()=>{cancel.abort();box.remove();},{once:true});box.showModal();
+  if ((openFromLibrary || fromUrl) && linkId) {
+    box.dataset.routeShared=linkId;
+    box.dataset.routeMode=openFromLibrary?'shared':'sharedFile';
+    workspaceNavigation.changed();
+    box.addEventListener('close',workspaceNavigation.changed,{once:true});
+  }
   let current,user,conflict=false;
   function action(label,fn,host=area){
     const b=button(label,async()=>{
@@ -153,11 +159,13 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
         current=updated.saved;
       }
       if(sharedEqual(payload,current.file)){
+        if(!box.open)return;
         rememberWorkingLink(existing,user,current);box.close();startSharedEdit(existing,user,current);return;
       }
     }else if(existing && base?.version===current.contentVersion){box.close();startSharedEdit(existing,user,current);return;}
     if(existing && !base?.ancestor && !await workspaceConfirm('Replace this local working copy with the latest shared version?', 'Use shared version'))return;
     if(existing && (!sharedEqual(checkedLocal(),existing) || sharedEditingSessions.get(existing.id)?.running))throw Error('Your working copy changed. Reopen the latest shared version.');
+    if(!box.open)return;
     const record=sharedWorkingRecord(current.file,existing);
     if(existing)sharedEditingSessions.delete(existing.id);
     let saved;
@@ -166,7 +174,9 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
       if(!save(existing?files.map(f=>f.id===existing.id?record:f):[...files,record]))throw Error('Could not save the working copy.');
       saved=record;
     }
-    rememberWorkingLink(saved,user,current);box.close();startSharedEdit(saved,user,current);
+    rememberWorkingLink(saved,user,current);
+    if(!box.open)return;
+    box.close();startSharedEdit(saved,user,current);
   }
   function draw(){
     if(!box.open)return;
@@ -253,12 +263,13 @@ async function showFileAccess(local=null,linkId=null,openFromLibrary=false){
   async function start(account){
     try{
       user=account;
+      if(!box.open)return;
       if(!user){collabLogin(area,start,linkId && linkId[14]!=='7'?'Workspace account':'File sharing account',
         (action,query,data)=>fileAccountRequest(linkId,action,query,data));return;}
       linkId ||= workingLink(local,user)?.id;
       if(linkId){
         await reload();
-        if(openFromLibrary && current.role!=='viewer')await openWorkingCopy();
+        if(box.open && openFromLibrary && current.role!=='viewer')await openWorkingCopy();
       }else draw();
     }catch(e){area.replaceChildren();status.textContent=e.message;}
   }
@@ -268,10 +279,6 @@ function manageShare(file){
   if(hasFileRoles(file))return showFileAccess(file);
   return managePublishedShare(file);
 }
-window.addEventListener('DOMContentLoaded',()=>{
-  const id=new URL(location.href).searchParams.get('sharedFile');
-  if(id && /^[a-f0-9-]{36}$/.test(id))showFileAccess(null,id);
-});
 
 const sharedEditingSessions=new Map();
 function sharedEditStatus(id,message){
