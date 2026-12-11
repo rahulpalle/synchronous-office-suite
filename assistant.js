@@ -320,7 +320,22 @@ function syncAssistantConversation() {
       const entry = element('article','','assistant-message assistant-'+role);
       if (role === 'user') entry.setAttribute('aria-label','You');
       else entry.append(element('strong','Scout'));
-      entry.append(element('p',message.text));
+      const paragraph=element('p','');
+      const body=typeof message.text==='string'?message.text:'';
+      let offset=0;
+      for(const [index,cite] of (Array.isArray(message.webCitations)?message.webCitations:[]).entries()){
+        if(!cite || typeof cite.url!=='string' || !/^https?:\/\//i.test(cite.url))continue;
+        const end=Number.isInteger(cite.after)?Math.min(body.length,Math.max(offset,cite.after)):body.length;
+        const before=Number.isInteger(cite.before) && cite.before>=offset && cite.before<=end?cite.before:end;
+        paragraph.append(body.slice(offset,before));
+        const link=element('a','['+(index+1)+']','scout-web-citation');
+        link.href=cite.url;link.target='_blank';link.rel='noopener noreferrer';
+        link.title=cite.title || cite.url;link.setAttribute('aria-label','Source '+(index+1)+': '+link.title);
+        paragraph.append(link);
+        offset=end;
+      }
+      paragraph.append(body.slice(offset));
+      entry.append(paragraph);
       if(/^[0-9a-f-]{36}$/.test(message.sharedFileId)){
         const url=new URL(location.pathname,location.origin);url.searchParams.set('sharedFile',message.sharedFileId);
         const link=element('a','Open restricted link','assistant-file-link');link.href=url.href;entry.append(link);
@@ -472,6 +487,24 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
     if (content.trim()) sections.push(label + '\n' + content.trim().slice(0, 650));
   }
   return sections.join('\n\n') || 'There is no content in the selected context yet.';
+}
+
+function scoutClockReply(prompt,now=new Date()) {
+  const question=prompt.trim().replace(/[?!.,]+$/,'').replace(/^(?:(?:hey\s+)?scout[, ]+|please\s+|(?:can|could) (?:you|u)\s+)+/i,'');
+  const match=/^(?:what time is it|what(?:['’]?s| is) (?:the |my )?(?:current |local )?time|(?:check|tell me|show me) (?:the |my )?(?:current |local )?time|time)(?: right now| now)?(?: (?:in|at|for) (.+?))?(?: right now| now| please)?$/i.exec(question);
+  if(!match)return '';
+  const place=match[1]?.trim();
+  let zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const namedPlace=place && !/^(?:here|my (?:location|time ?zone))$/i.test(place);
+  if(namedPlace){
+    const city=place.toLowerCase().replaceAll(' ','_');
+    const matches=Intl.supportedValuesOf?.('timeZone').filter(id=>id.split('/').at(-1).toLowerCase()===city) || [];
+    zone=matches.length===1 ? matches[0] : place;
+  }
+  try{
+    const time=new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(now);
+    return 'It’s '+time+(namedPlace && zone!==place?' in '+place:'')+'.';
+  }catch{return '';}
 }
 
 function scoutPivotPlan(prompt, sources) {
@@ -832,7 +865,10 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   const savedInstructions = savedAssistantInstructions();
   const manualEffort = currentAssistantEffort();
   const reasoningEffort = workspacePreference('assistantEffortAuto')==='true' ? undefined : manualEffort;
-  async function query(allowRead){
+  const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let clockZones;
+  let webResearch='';
+  async function query(allowRead,webQuery){
     const usedSources=[];
     const context={page:scope && {name:scope.label.slice(0,300),text:scope.text.slice(0,14000)},files:[...included.values()],
       ...(selection ? {selection:selection.kind==='text'?{text:selection.text}:{rows:selection.rows}} : {}),
@@ -850,10 +886,10 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
     }
     // Guests can use public catalog references. File contents stay out of guest requests.
     const guestPlugins=assistantGuestMode ? sources.filter(source=>source.plugin && pluginApps.some(app=>app.name===source.name)) : [];
-    const activity=assistantSourceActivity(assistantGuestMode ? guestPlugins : usedSources) ||
+    const activity=(webQuery?'Searching the web':clockZones?'Checking the time':'') || assistantSourceActivity(assistantGuestMode ? guestPlugins : usedSources) ||
       (selection ? 'Reviewing the selection' : '');
     setAssistantProgress(request,activity);
-    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),!assistantGuestMode && reasoningEffort ? 95000 : 45000);
+    const timeout=setTimeout(()=>request.abort(new DOMException('The model request timed out.','TimeoutError')),webQuery ? 55000 : !assistantGuestMode && reasoningEffort ? 95000 : 45000);
     const thinking=activity ? null : setTimeout(()=>setAssistantProgress(request,'Thinking'),220);
     try {
       let messages=history;
@@ -862,8 +898,10 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
         messages=[...history.slice(0,-1),{...last,content:'Plugin reference: '+guestPlugins.map(app=>app.name).join(', ')+'\n'+last.content}];
       }
       const response=await fetch(scoutEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(assistantGuestMode ? {model,messages,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
-          images:sources.filter(source=>source.image).map(source=>source.image)}),
+        body:JSON.stringify({timeZone,clockZones,webQuery,webResearch:webResearch || undefined,...(webQuery ?
+          {model,messages:[{role:'user',content:webQuery}],context:''} : assistantGuestMode ?
+          {model,messages,context:'',artifactType,allowActions} : {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:history,context:JSON.stringify(context),
+          images:sources.filter(source=>source.image).map(source=>source.image)})}),
         signal:request.signal});
       const result=await response.json();
       if(!response.ok)throw Object.assign(Error(result.error || 'The model request failed.'),{status:response.status});
@@ -877,11 +915,24 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
   }
   const readIds=new Set(sources.filter(source=>source.file).map(source=>source.file.id));
   let result;
-  for(let remaining=3;;remaining--){
+  for(let remaining=3;;){
     const canRead=remaining>0 && [...included.keys()].some(id=>!readIds.has(id));
     result=await query(canRead);
+    if(result.clockZones && !clockZones){
+      clockZones=result.clockZones;
+      continue;
+    }
+    if(result.webQuery && !webResearch){
+      const answer=await query(false,result.webQuery);
+      request.signal.throwIfAborted();
+      if(!result.continueTask && !artifactType && !selection)return answer;
+      webResearch=answer.text+'\n'+answer.webCitations.map(cite=>cite.title+' '+cite.url).join('\n');
+      request.webCitations=answer.webCitations.map(({url,title})=>({url,title}));
+      continue;
+    }
     if(!result.readFiles)break;
     if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
+    remaining--;
     for(const id of new Set(result.readFiles)){
       if(!included.has(id))throw Error('That file is outside the selected context.');
       const file=files.find(f=>f.id===id && !f.trash);
@@ -1017,6 +1068,11 @@ async function runAssistantMessage(value) {
   $('assistant-status').textContent = '';
   let committed=false;
   try {
+    const clock=!useSelection && !attached.length && scoutClockReply(prompt);
+    if(clock){
+      if(!writeAssistantMessage(assistantConversation(id),'assistant',clock))throw Error('Could not save the reply.');
+      return;
+    }
     const actionsEnabled=assistantActionsEnabled();
     if(priorReport){
       if(!actionsEnabled)throw Error('Enable workspace actions in Settings to create a spreadsheet.');
@@ -1141,7 +1197,7 @@ async function runAssistantMessage(value) {
         committed=true;
         reply='Updated and saved the selection in “'+scope.label+'”.';
       }
-      if(!writeAssistantMessage(assistantConversation(id) || latest,'assistant',reply))throw Error('Could not save the reply.');
+      if(!writeAssistantMessage(assistantConversation(id) || latest,'assistant',reply,request.webCitations?{webCitations:request.webCitations}:{}))throw Error('Could not save the reply.');
       if(assistantThreadId===id)$('assistant-status').textContent='';
       return;
     }
@@ -1176,6 +1232,7 @@ async function runAssistantMessage(value) {
     let reply, draft, artifact, actions=localActions;
     if (model !== 'local' && !localActions && !sampleFinancialDashboard) {
       const result=await assistantModelReply({model,artifactType,history,scope,sources,request});
+      if(result.webCitations)request.webCitations=result.webCitations;
       reply=result.text;draft=result.draft;actions=result.actions;artifactType=draft?(result.artifactType || artifactType):null;
     }
     request.signal.throwIfAborted();
@@ -1203,7 +1260,7 @@ async function runAssistantMessage(value) {
         if(files!==beforeFiles || workspaceRecords!==beforeRecords)throw Error('The workspace changed while preparing the meeting. Try again.');
       }
       request.committing=true;
-      commitAssistantActions(plan,assistantConversation(id));
+      commitAssistantActions(plan,assistantConversation(id),request.webCitations);
       committed=true;
       if(window.betaAccount)await betaFlush();
       if(assistantThreadId===id){
@@ -1223,7 +1280,7 @@ async function runAssistantMessage(value) {
       reply='Created '+artifact.name+(sampleFinancialDashboard ? ' with 12 months of sample financial data and editable charts.' : '.');
     } else if(model==='local') reply=localAssistantReply(prompt,scope,attachments,conversation);
     const latest = assistantConversation(id);
-    if (latest && !writeAssistantMessage(latest,'assistant',reply,{links:artifact?[{id:artifact.id,name:artifact.name}]:[]})) throw Error('Could not save the reply.');
+    if (latest && !writeAssistantMessage(latest,'assistant',reply,{links:artifact?[{id:artifact.id,name:artifact.name}]:[],...(request.webCitations?{webCitations:request.webCitations}:{})})) throw Error('Could not save the reply.');
     if (assistantThreadId === id) $('assistant-status').textContent = '';
   } catch (error) {
     delete request.nextPrompt;

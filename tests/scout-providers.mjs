@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
+import {EventEmitter} from 'node:events';
 import {test} from 'node:test';
 import {createWorkspaceHandler} from '../server.mjs';
+import {createScoutHandler} from '../scout-server.mjs';
 
 test('Scout routes OpenAI and Claude through the same selected-file and artifact tools',async()=>{
   const context=JSON.stringify({files:[{id:'budget',name:'Budget'}]});
@@ -53,4 +55,36 @@ test('Scout routes OpenAI and Claude through the same selected-file and artifact
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));
   }
+});
+
+test('Scout supplies real zoned clocks and isolates cited searches from conversation data',async()=>{
+  let sent,answer;
+  const handler=createScoutHandler({apiKey:'fixture',anthropicKey:'fixture',models:['gpt-6.2-sol','claude-opus-5-5'],
+    queryModel:async(url,req)=>{sent=JSON.parse(req.body);return Response.json(answer);}});
+  const call=(model,extra={},guest=false)=>handler({method:'POST',headers:{'content-type':'application/json'},scoutGuest:guest,
+    body:{model,context:'private workspace',messages:[{role:'user',content:'private conversation'}],timeZone:'America/New_York',...extra}},
+    new EventEmitter(),'/api/assistant',(status,value)=>({status,value}));
+  answer={content:[{type:'tool_use',name:'get_current_time',input:{zones:['Asia/Kathmandu','Europe/London']}}]};
+  const clock=await call('claude-opus-5-5',{},true);
+  assert.deepEqual(clock.value.clockZones,['Asia/Kathmandu','Europe/London']);
+  answer={content:[{type:'text',text:'Clock result.'}]};
+  await call('claude-opus-5-5',clock.value,true);
+  assert.match(sent.system,/Asia\/Kathmandu = .+Europe\/London = /);
+  assert.match(sent.system,/America\/New_York = /);
+  assert.ok(!sent.tools.some(tool=>tool.name==='get_current_time'));
+
+  const text='IANA publishes the database.',url='https://www.iana.org/time-zones',title='Time Zone Database';
+  answer={output:[{type:'message',content:[{type:'output_text',text,annotations:[
+    {type:'url_citation',url,title,start_index:0,end_index:text.length},
+    {type:'url_citation',url:'javascript:void(0)',title:'Invalid'}
+  ]}]}]};
+  const web=await call('gpt-6.2-sol',{webQuery:'Find the public IANA page.'});
+  assert.equal(sent.input,'Find the public IANA page.');
+  assert.deepEqual(sent.tool_choice,{type:'web_search'});
+  assert.deepEqual(web.value,{text,webCitations:[{url,title,after:text.length}]});
+  answer={content:[{type:'text',text:'Unsupported guess.'}]};
+  const uncited=await call('claude-opus-5-5',{webQuery:'Look it up'},true);
+  assert.equal(uncited.status,502);
+  assert.ok(!JSON.stringify(sent).includes('private'));
+  assert.equal(sent.tools[0].max_uses,2);
 });
