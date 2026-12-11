@@ -36,9 +36,9 @@ async function verifyOpening(browser,url) {
     // Its unsaved model is handed to a fresh file identity only on click.
     const add=button('New doc');
     await add.focus();
-    await page.waitForFunction(()=>idleOfficeEngine?.snapshot?.blank===true,null,{timeout:90000});
+    await page.waitForFunction(()=>preparedOfficeEngine({type:'Doc',blank:true})?.snapshot?.blank===true,null,{timeout:90000});
     const count=await page.evaluate(()=>files.length);
-    await page.evaluate(()=>{idleOfficeEngine.frame.contentWindow.blankMarker=true;});
+    await page.evaluate(()=>{preparedOfficeEngine({type:'Doc',blank:true}).frame.contentWindow.blankMarker=true;});
     await add.evaluate(el=>el.addEventListener('click',()=>{
       const start=performance.now();
       document.addEventListener('click',()=>{

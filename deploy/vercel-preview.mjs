@@ -62,7 +62,9 @@ await writeFile(join(files,'office','frame.html'),frameHtml.replace(frameScript,
 await writeFile(join(files,'preview-mode.js'),'window.synchronousStaticPreview = true;\n');
 const storageScript='<script src="account-storage.js" defer>';
 if(!html.includes(storageScript))throw Error('The workspace storage script is missing.');
-await writeFile(join(files,'index.html'),html.replace(storageScript,'<script src="preview-mode.js" defer></script>\n'+storageScript));
+const openingScript='<script src="office-opening.js"';
+const workspaceHtml=html.replace(openingScript,'<script data-wasm="office/runtime/'+binaries.find(b=>b.key==='wasm').url+'" src="office-opening.js"');
+await writeFile(join(files,'index.html'),workspaceHtml.replace(storageScript,'<script src="preview-mode.js" defer></script>\n'+storageScript));
 await writeFile(join(output,'config.json'),JSON.stringify({
   version:3,crons:[{path:'/api/sheet-refresh',schedule:'0 7 * * *'}],routes:[
     {src:'/(.*)',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},continue:true},

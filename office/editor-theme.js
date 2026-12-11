@@ -57,7 +57,6 @@ function hideDesktopControls(frame,css,bridge,moduleName,onTextToolbar) {
       layout.hideElement(menu);
     } finally {layout.unlock();}
   }
-  hide();
   return show=>{
     desktop=show;
     if(!show) {hide();return;}

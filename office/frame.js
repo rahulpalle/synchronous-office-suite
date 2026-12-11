@@ -10,10 +10,12 @@ let host;
 let officeThread;
 const startupDownloads=new AbortController();
 let editorReleased=false;
+let runtimeLease;
 function releaseOfficeEngine(){
   if(editorReleased) return;
   editorReleased=true;
   startupDownloads.abort();
+  runtimeLease?.release();
   officeThread?.close?.();
   window.PThread?.terminateAllThreads?.();
 }
@@ -421,7 +423,11 @@ async function boot() {
   }
   // Fetch the data package ourselves so leaving a file cancels startup cleanly.
   // The runtime's built-in XHR throws a network error on WebKit when its frame is removed.
-  for (const [as,href] of [['script',asset(runtimeScript)],['fetch',Module.locateFile('soffice.wasm')]]) {
+  const wasmUrl=Module.locateFile('soffice.wasm');
+  if (parent!==window && host) runtimeLease=parent.acquireOfficeRuntime?.(wasmUrl);
+  const preloads=[['script',asset(runtimeScript)]];
+  if (!runtimeLease) preloads.push(['fetch',wasmUrl]);
+  for (const [as,href] of preloads) {
     const link=document.createElement('link');
     link.rel='preload';link.as=as;link.href=href;
     if (as==='fetch') link.crossOrigin='anonymous';
@@ -432,12 +438,22 @@ async function boot() {
     if (!response.ok) throw Error('Could not download the Office data package.');
     return response.arrayBuffer();
   });
-  let packageBytes;
-  [interfaceFont, interfaceIcons, packageBytes] = await Promise.all([
+  let packageBytes,compiledModule;
+  [interfaceFont, interfaceIcons, packageBytes, compiledModule] = await Promise.all([
     readThemeAsset('../vendor/fonts/instrument-sans.ttf'),
-    readThemeAsset('vendor/images_sifr_dark.zip'),dataDownload
+    readThemeAsset('vendor/images_sifr_dark.zip'),dataDownload,runtimeLease?.module
   ]);
   if (editorReleased) return;
+  if (compiledModule) {
+    // Emscripten's pthread startup checks instanceof in this iframe's realm.
+    const localModule=structuredClone(compiledModule);
+    Module.instantiateWasm=(imports,receive)=>{
+      WebAssembly.instantiate(localModule,imports).then(instance=>{
+        if (!editorReleased) receive(instance,localModule);
+      }).catch(()=>notify({kind:'error',message:'The Office runtime could not start. Retry opening the file.'}));
+      return {};
+    };
+  }
   Module.getPreloadedPackage=url=>{
     if (url!==dataUrl) return;
     const bytes=packageBytes;packageBytes=undefined;return bytes;

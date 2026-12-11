@@ -1078,7 +1078,6 @@ Module.zetajs.then(bridge => {
         connectFileMenu(frame);
         try { choiceDialogs=connectChoiceDialogs(css,bridge,model,port); }
         catch(error){console.warn('Office dialog theme',error.Message || error.message);}
-        try {styleEditorWindows(frame);} catch(error) {console.warn('Workspace colors',error?.Message || error?.message || String(error));}
         try {desktopControls=hideDesktopControls(frame,css,bridge,factory,()=>port.postMessage({kind:'text-format-context'}));} catch(error) {console.warn('Desktop controls',error?.Message || error?.message || String(error));}
 
         try {setCompactView();} catch(error) {console.warn('Editor view',error?.Message || error?.message || String(error));}
