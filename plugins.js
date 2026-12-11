@@ -153,8 +153,7 @@ async function refreshPluginAccounts() {
       accounts[key]?.connected !== pluginAccounts[key]?.connected ||
       accounts[key]?.configured !== pluginAccounts[key]?.configured);
     pluginAccounts = accounts;
-    if(changed && selectedPlugin)renderPluginDetail(selectedPlugin);
-    else if(changed && !$('plugin-catalog').hidden)renderPluginCatalog();
+    if(changed && !$('plugin-catalog').hidden)renderPluginCatalog();
   } catch {
     // Shortcut management is still available if account status cannot load.
   }
@@ -200,31 +199,84 @@ function setPluginAdded(app, add) {
 
 const pluginScoutExamples = {
   Gmail: [
-    ['Summarize a thread','Summarize the Gmail thread I paste below. List decisions, open questions, and the next follow-up.'],
-    ['Draft an email reply','Draft a concise reply to the Gmail message I paste below. Acknowledge the request and give a clear next step.'],
-    ['Track follow-ups','Turn the email thread I paste below into a table with action, owner, due date, and source message.']
+    'Read the last five messages in this thread and tell me what we decided, what is still open, and who I owe a reply.',
+    'Draft a reply to this audit request. Confirm which documents we can share and ask when the rest are due.',
+    'Turn this customer escalation into an action tracker. Include the owner, deadline, and source message for each item.'
+  ],
+  Krayin: [
+    'Review this sales pipeline. Flag deals that have stalled and suggest one next action for each account owner.',
+    'Turn these discovery call notes into a personal follow-up email with the buyer’s priorities and an agreed next step.',
+    'Use this deal history to brief the new account owner on contacts, commitments, and risks before their first call.'
   ],
   'Google Meet': [
-    ['Write a meeting recap','Turn the Google Meet notes I paste below into a short recap with decisions, owners, and due dates.'],
-    ['Plan the next meeting','Draft an agenda from the open questions in the meeting notes I paste below. Allocate time and list who should prepare each item.'],
-    ['Draft a follow-up','Draft a follow-up email from the meeting notes I paste below. Include confirmed next steps and questions that need an answer.']
+    'Turn the Google Meet notes I paste below into a short recap with decisions, owners, and due dates.',
+    'Draft an agenda from the open questions in the meeting notes I paste below. Allocate time and list who should prepare each item.',
+    'Draft a follow-up email from the meeting notes I paste below. Include confirmed next steps and questions that need an answer.'
   ],
-  'Google Drive': [['Compare documents','Compare the documents I attach from Google Drive. List agreements, conflicting details, and open questions.']],
-  'Google Calendar': [['Plan the week','Use the events I paste below to flag conflicts, group meetings by project, and find two focus blocks.']],
-  Slack: [['Write a handoff','Turn the Slack notes I paste below into a handoff with decisions, owners, and follow-ups.']],
-  GitHub: [['Prepare release notes','Turn the pull request summaries I paste below into release notes grouped by features, fixes, and breaking changes.']],
-  Figma: [['Write a design handoff','Turn the Figma review notes I paste below into an implementation checklist with states and acceptance criteria.']],
-  Notion: [['Summarize project notes','Turn the Notion project notes I paste below into a brief with decisions, owners, and next steps.']]
+  'Google Drive': ['Compare the documents I attach from Google Drive. List agreements, conflicting details, and open questions.'],
+  'Google Calendar': ['Use the events I paste below to flag conflicts, group meetings by project, and find two focus blocks.'],
+  Slack: ['Turn the Slack notes I paste below into a handoff with decisions, owners, and follow-ups.'],
+  GitHub: ['Turn the pull request summaries I paste below into release notes grouped by features, fixes, and breaking changes.'],
+  Figma: ['Turn the Figma review notes I paste below into an implementation checklist with states and acceptance criteria.'],
+  Notion: ['Turn the Notion project notes I paste below into a brief with decisions, owners, and next steps.']
+};
+
+const pluginCategoryPrompts = {
+  Analytics: ['Explain the biggest change in this report and show which figures support it.', 'Check these metric definitions for inconsistent dates, units, or denominators.', 'Turn these results into a weekly brief with the three questions we should investigate next.'],
+  Automation: ['Map this process into a trigger, steps, and expected output.', 'Look through this run log and identify which step needs a retry.', 'Write a test plan for this workflow, including missing inputs and duplicate events.'],
+  Business: ['Group these account notes by customer need and next action.', 'Review these records and list what is missing before we can close each item.', 'Turn these updates into a handoff for the next account owner.'],
+  Commerce: ['Compare these orders and identify the products driving repeat purchases.', 'Draft a customer reply about this delayed order using the timeline I share.', 'Turn these sales and return figures into a weekly store summary.'],
+  Communication: ['Summarize this conversation and list the decisions that still need an owner.', 'Draft a reply that answers the customer’s questions in the order they asked them.', 'Extract the commitments from these messages and organize them by due date.'],
+  Design: ['Turn this design feedback into a revision plan grouped by screen.', 'Compare these two concepts against the brief and explain the trade-offs.', 'Write acceptance criteria for the empty, loading, and error states in this design.'],
+  Development: ['Turn these changes into release notes grouped by user-facing impact.', 'Use this error log to outline a debugging checklist for the maintainer.', 'Review this implementation plan and suggest test cases for its edge conditions.'],
+  Files: ['Compare these two documents and summarize where their instructions differ.', 'Use this file list to propose a folder structure and consistent names.', 'Build an index of these documents with a one-line summary and owner for each.'],
+  Forms: ['Turn this research brief into a survey with a mix of rating and free-text questions.', 'Review these questions for leading language and suggest clearer alternatives.', 'Group these responses by theme and include a representative answer for each.'],
+  Learning: ['Turn this lesson into a practice exercise with a worked example.', 'Write five questions that check understanding of this material and include an answer key.', 'Build a study plan from this syllabus with milestones before the exam.'],
+  Meetings: ['Summarize these meeting notes and list the decisions the group reached.', 'Build the next agenda around the open questions and suggest a time for each item.', 'Write a follow-up assigning each action to the owner named in the notes.'],
+  Productivity: ['Turn these notes into a one-page brief with the decision we need to make.', 'Compare these drafts and flag conflicting commitments or missing details.', 'Create a checklist from this plan with an owner and due date for each step.'],
+  Projects: ['Turn this project brief into milestones with dependencies and owners.', 'Review these tasks and flag blockers that could move the delivery date.', 'Write a status update from these notes with completed work and decisions needed.'],
+  Publishing: ['Turn this outline into a first draft for the audience in the brief.', 'Edit this article for clarity and show which claims still need a source.', 'Build a publishing checklist from these editorial notes and target dates.'],
+  Scheduling: ['Compare these proposed times and find a slot that works across time zones.', 'Group these calendar events by project and find two uninterrupted focus blocks.', 'Draft a rescheduling message that offers two alternatives from the availability I share.']
 };
 
 function pluginExamples(app) {
-  const defaults=[
-    ['Prepare a handoff','Turn the '+app.name+' notes I paste below into a handoff with decisions, owners, and next steps.'],
-    ['Make a checklist','Turn the '+app.name+' material I share into a checklist. Separate confirmed tasks from items that need clarification.'],
-    ['Draft an update','Use the '+app.name+' material I share to draft a short team update with progress, blockers, and next steps.']
-  ];
-  const examples=pluginScoutExamples[app.name] || [];
-  return [...examples,...defaults.slice(examples.length)];
+  const examples = pluginScoutExamples[app.name] || [];
+  const defaults = pluginCategoryPrompts[app.group] || pluginCategoryPrompts.Productivity;
+  return examples.concat(defaults.slice(examples.length));
+}
+
+// Version of the Synchronous shortcut and Scout workflow integration.
+const pluginIntegrationVersion = '1.0';
+const pluginPolicyLinks = {
+  Google: ['https://policies.google.com/privacy','https://policies.google.com/terms'],
+  Microsoft: ['https://www.microsoft.com/privacy/privacystatement','https://www.microsoft.com/servicesagreement'],
+  Krayin: ['https://webkul.com/privacy-policy/','https://webkul.com/terms/'],
+  Notion: ['https://www.notion.com/help/privacy','https://app.notion.com/terms'],
+  Slack: ['https://slack.com/trust/privacy/privacy-policy','https://slack.com/terms-of-service/user'],
+  GitHub: ['https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement','https://docs.github.com/en/site-policy/github-terms/github-terms-of-service'],
+  Figma: ['https://www.figma.com/legal/privacy/','https://www.figma.com/legal/tos/'],
+  Zoom: ['https://www.zoom.com/en/trust/privacy/privacy-statement/','https://www.zoom.com/en/trust/terms/'],
+  Dropbox: ['https://www.dropbox.com/privacy','https://www.dropbox.com/terms'],
+  Canva: ['https://www.canva.com/policies/privacy-policy/','https://www.canva.com/policies/terms-of-use/'],
+  Airtable: ['https://www.airtable.com/company/privacy','https://www.airtable.com/company/terms-of-service'],
+  Miro: ['https://miro.com/legal/privacy-policy/','https://miro.com/legal/terms-of-service/']
+};
+
+function pluginProfile(app) {
+  const google = app.name === 'Gmail' || app.name.startsWith('Google ');
+  const provider = google ? 'Google' : app.name.startsWith('Microsoft ') ? 'Microsoft' : app.name;
+  const [privacy, terms] = pluginPolicyLinks[provider] || [];
+  const gmail = app.name === 'Gmail';
+  const krayin = app.name === 'Krayin';
+  return {
+    website: gmail ? 'https://workspace.google.com/products/gmail/' : app.url,
+    privacy, terms,
+    tagline: gmail ? 'Email summaries and reply drafts' : app.description,
+    appDescription: gmail ? 'Read, organize, and reply to email in your inbox.' : app.description,
+    overview: gmail ? 'Use Scout to summarize email threads, draft replies, and track follow-ups from the Gmail messages you share.'
+      : krayin ? 'Use Scout to review sales opportunities, draft follow-ups, and hand accounts over using the Krayin records you share.'
+      : 'Bring material from ' + app.name + ' into Scout and use one of the workflows above to start a draft.'
+  };
 }
 
 function managePluginAccount(app) {
@@ -251,73 +303,136 @@ function startPluginScout(prompt) {
   composer.focus();
 }
 
-function renderPluginDetail(app) {
-  const detail=$('plugin-detail');
-  const added=addedPlugins.has(app.name);
-  const accountKey=pluginAccountKeys.get(app.name);
-  const account=pluginAccounts[accountKey];
-  const hasAccountTools=Boolean(workspaceHasServer && accountKey);
-  const identity=element('div','','plugin-detail-identity');
-  const description=element('div');
-  const title=element('h1',app.name);
-  title.id='plugin-detail-title';
-  title.tabIndex=-1;
-  description.append(title,element('p',app.description));
-  identity.append(pluginIcon(app),description);
-  const actions=element('div','','plugin-detail-actions');
-  actions.append(button('Try in Scout',()=>startPluginScout('Help me with '+app.name+'. '),'primary'),
-    button(added?'Remove shortcut':'Add to workspace',()=>setPluginAdded(app,!added)));
-  if(hasAccountTools)actions.append(button('Account settings',()=>managePluginAccount(app)));
+function pluginLink(label, url, className) {
+  const link = element('a', label, className);
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
 
-  const examples=element('section','','plugin-use-cases');
-  examples.append(element('h2','Try an example'));
-  const rows=element('div','','plugin-example-list');
-  for(const [title,prompt] of pluginExamples(app)){
-    const option=button('',()=>startPluginScout(prompt),'plugin-example');
-    option.setAttribute('aria-label',title+' in Scout');
-    const copy=element('span',prompt,'plugin-example-prompt');
-    const arrow=element('span','→','plugin-example-arrow');
-    arrow.setAttribute('aria-hidden','true');
-    option.append(pluginIcon(app),copy,arrow);
-    rows.append(option);
+function pluginDetailActions(app, added, infoHeading) {
+  const actions = element('div', '', 'plugin-detail-actions');
+  const options = [
+    ['View app information', () => infoHeading.focus()]
+  ];
+  if (workspaceHasServer && pluginAccountKeys.has(app.name)) {
+    options.push(['Account settings', () => managePluginAccount(app)]);
   }
-  examples.append(rows,element('p','Choose a prompt to edit it in Scout.'));
-
-  const appSection=element('section','','plugin-detail-section');
-  const info=element('section','','plugin-detail-section plugin-detail-info');
-  const launch=element('a','Open app ↗','plugin-launch');
-  launch.href=app.url;
-  launch.target='_blank';
-  launch.rel='noopener noreferrer';
-  const appRow=element('div','','plugin-detail-app');
-  appRow.append(pluginIcon(app),pluginIdentity(app),launch);
-  const information=element('dl');
-  for(const [label,value] of [
-    ['Category',app.group],
-    ['Workspace shortcut',added?'Added':'Available'],
-    ['Account',account?.connected?'Connected':hasAccountTools?'Account setup available':'Opens on the provider’s site']
-  ])information.append(element('dt',label),element('dd',value));
-  if(app.name==='Gmail'){
-    information.append(element('dt','Provider'),element('dd','Google'));
-    for(const [label,url] of [['Privacy','https://policies.google.com/privacy'],['Terms','https://policies.google.com/terms']]){
-      const link=element('a',label+' ↗');
-      link.href=url;
-      link.target='_blank';
-      link.rel='noopener noreferrer';
-      const value=element('dd');
-      value.append(link);
-      information.append(element('dt',label),value);
+  if (added) options.push(['Remove from workspace', () => {
+    setPluginAdded(app, false);
+    $('plugin-primary-action')?.focus();
+  }]);
+  const {trigger, panel} = libraryPopup(app.name + ' options', 'menuLines');
+  for (const [label, run] of options) {
+    panel.append(button(label, () => {
+      panel.hidePopover();
+      run();
+    }));
+  }
+  const primary = button(added ? 'Try' : '', () => {
+    if (added) startPluginScout('Help me with ' + app.name + '. ');
+    else {
+      setPluginAdded(app, true);
+      $('plugin-primary-action')?.focus();
     }
+  }, added ? 'plugin-primary-action plugin-try' : 'plugin-primary-action');
+  primary.id = 'plugin-primary-action';
+  primary.title = added ? 'Try ' + app.name + ' in Scout' : 'Add ' + app.name + ' to workspace';
+  primary.setAttribute('aria-label', primary.title);
+  primary.prepend(outlineIcon(added ? 'chat' : 'plus'));
+  actions.append(trigger, panel, primary);
+  return actions;
+}
+
+function pluginWorkflowPreview(app) {
+  const preview = element('section', '', 'plugin-use-cases');
+  preview.setAttribute('aria-label', app.name + ' workflow examples');
+  const list = element('div', '', 'plugin-example-list');
+  for (const prompt of pluginExamples(app)) {
+    const option = button('', () => startPluginScout(app.name + ' — ' + prompt), 'plugin-example');
+    const copy = element('span', '', 'plugin-example-prompt');
+    const mention = element('span', '', 'plugin-example-mention');
+    mention.append(pluginIcon(app), app.name);
+    copy.append(mention, ' ' + prompt);
+    const arrow = element('span', '→', 'plugin-example-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    option.append(copy, arrow);
+    list.append(option);
   }
-  appSection.append(element('h2','Apps'),appRow);
-  info.append(element('h2','Information'),information);
-  const intro=element('div','','plugin-detail-intro');
-  intro.append(identity,actions);
-  const back=button('‹ All plugins',()=>{
+  preview.append(list);
+  return preview;
+}
+
+function pluginInformation(app, profile, heading) {
+  const section = element('section', '', 'plugin-detail-section plugin-detail-info');
+  const fields = element('dl');
+  function field(label, value) {
+    const entry = element('dd');
+    entry.append(value);
+    fields.append(element('dt', label), entry);
+  }
+  field('Capabilities', 'Open app, draft in Scout');
+  field('Developer', 'Synchronous');
+  field('Category', app.group);
+  field('Version', pluginIntegrationVersion);
+  for (const [label, url] of [
+    ['Website', profile.website], ['Privacy Policy', profile.privacy], ['Terms of Service', profile.terms]
+  ]) {
+    if (!url) {
+      const provider = pluginLink('See provider website', profile.website, 'plugin-policy-fallback');
+      field(label, provider);
+      continue;
+    }
+    const link = pluginLink('', url, 'plugin-info-link');
+    link.setAttribute('aria-label', app.name + ' ' + label);
+    link.title = label;
+    link.append(outlineIcon('externalLink'));
+    field(label, link);
+  }
+  const note = element('p', '', 'plugin-data-note');
+  note.append('Adding ' + app.name + ' saves a shortcut in your workspace. Workflow examples open as editable drafts in Scout. You choose what to share before sending a message.');
+  if (profile.terms && profile.privacy) {
+    note.append(' For details about using ' + app.name + ', see the provider’s ',
+      pluginLink('terms of service', profile.terms), ' and ', pluginLink('privacy policy', profile.privacy), '.');
+  } else {
+    note.append(' You can find details about the service on the ', pluginLink('provider’s website', profile.website), '.');
+  }
+  section.append(heading, fields, note);
+  return section;
+}
+
+function renderPluginDetail(app) {
+  const detail = $('plugin-detail');
+  const profile = pluginProfile(app);
+  const infoHeading = element('h2', 'Information');
+  infoHeading.tabIndex = -1;
+  const back = button('‹ All plugins', () => {
     navigate('Plugins');
     $('plugin-search').focus();
-  },'plugin-detail-back');
-  detail.replaceChildren(back,intro,examples,appSection,info);
+  }, 'plugin-detail-back');
+  const intro = element('div', '', 'plugin-detail-intro');
+  const identity = element('div', '', 'plugin-detail-identity');
+  const titleBlock = element('div');
+  const title = element('h1', app.name);
+  title.id = 'plugin-detail-title';
+  title.tabIndex = -1;
+  titleBlock.append(title, element('p', 'By Synchronous · ' + profile.tagline));
+  identity.append(pluginIcon(app), titleBlock);
+  intro.append(identity, pluginDetailActions(app, addedPlugins.has(app.name), infoHeading));
+
+  const apps = element('section', '', 'plugin-detail-section');
+  const appsHeading = element('h2', 'Apps');
+  appsHeading.append(element('span', '1', 'plugin-app-count'));
+  const row = element('div', '', 'plugin-detail-app');
+  const description = element('div', '', 'plugin-identity');
+  description.append(element('strong', app.name), element('span', profile.appDescription));
+  const launch = pluginLink('Open app', app.url, 'plugin-launch');
+  launch.append(outlineIcon('externalLink'));
+  row.append(pluginIcon(app), description, launch);
+  apps.append(appsHeading, row);
+  detail.replaceChildren(back, intro, pluginWorkflowPreview(app), element('p', profile.overview, 'plugin-overview'),
+    apps, pluginInformation(app, profile, infoHeading));
 }
 
 function catalogOptions(target, menuId, options, selected, update) {

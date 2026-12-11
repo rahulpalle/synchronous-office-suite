@@ -1,5 +1,8 @@
 Synchronous plugin catalog marks
 
+Krayin uses the favicon from the official krayin/laravel-crm repository:
+https://github.com/krayin/laravel-crm/blob/master/packages/Webkul/Admin/src/Resources/assets/images/favicon.ico
+
 Product names and marks identify their respective owners. Iconify data packages used:
 @iconify-json/logos 1.2.21, CC0 1.0, https://github.com/gilbarbara/logos
 @iconify-json/simple-icons 1.2.105, CC0 1.0, https://github.com/simple-icons/simple-icons
