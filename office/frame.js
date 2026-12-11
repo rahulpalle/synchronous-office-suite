@@ -305,6 +305,12 @@ function chooseReviewFile(moduleName, id, generation) {
   picker.click();
 }
 const notify = message => host?.postMessage(message);
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target === canvas || event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"],#slide-player') || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  notify({kind:'workspace-search'});
+});
 var Module = {
   canvas,
   preRun: [() => {

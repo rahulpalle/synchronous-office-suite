@@ -29,7 +29,6 @@ if (!workspaceStorage.getItem('synchronous.files')) {
 }
 let view = 'Home';
 let folder = null;
-let newest = true;
 const librarySorts = [
   ['newest', 'Newest first'], ['oldest', 'Oldest first'],
   ['az', 'Name A–Z'], ['za', 'Name Z–A']
@@ -340,9 +339,6 @@ function navigate(next, parent = null, plugin = null) {
   view = next;
   selectedPlugin = plugin;
   folder = parent;
-  $('search').value = '';
-  $('search-box').hidden = true;
-  $('search-toggle').setAttribute('aria-expanded','false');
   render();
   workspaceNavigation.changed();
   if(changed || plugin) window.scrollTo(0,0);
@@ -1011,7 +1007,7 @@ function fileMatchesQuery(file, query) {
   const terms = [file.officeExcerpt, ...(file.note?.labels || [])];
   if (file.type === 'Note') terms.push(noteText(file));
   if (file.type === 'Doc' && !file.officeBlob) terms.push(documentContent(file).textContent);
-  if (file.type === 'Form') terms.push(file.content.description,...(file.content.questions || []));
+  if (file.type === 'Form') terms.push(file.content.description,...(file.content.fields || file.content.questions || []).map(q=>typeof q==='string' ? q : q.label));
   if (file.type === 'Chat') terms.push(...file.content.slice(-500).map(messageText));
   if (file.type === 'Chart') terms.push(file.content.source.name,...file.content.columns,...file.content.pages.flatMap(p=>[p.name,...p.visuals.map(v=>v.title)]));
   if (file.type === 'Project') for(const task of file.tasks || []) terms.push(task.title,task.assignee,task.description);
@@ -1071,13 +1067,12 @@ function render() {
   const messages = view === 'Messages';
   const activity = view === 'Activity';
   const shared = workspaceStaticPreview && view === 'Shared';
-  const notes = view === 'Notes' && !$('search').value.trim();
+  const notes = view === 'Notes';
   disposeCalendar();
   disposeMessages();
   $('local-workspace').replaceChildren();
   const plugins = view === 'Plugins';
-  const query = $('search').value.trim().toLowerCase();
-  const home = view === 'Home' && !folder && !query;
+  const home = view === 'Home' && !folder;
   $('home-grid').hidden = !home;
   $('workspace-content').classList.toggle('calendar-content', view === 'Calendar');
   $('plugin-detail').hidden = !plugins || !selectedPlugin;
@@ -1108,11 +1103,9 @@ function render() {
     return;
   }
   const kind = sidebarTypes.find(type => types[type][1] === view);
-  const globalSearch = view === 'Home' && !!query;
   const matches = files.filter(file => {
     if (view === 'Trash') return file.trash?.root === file.id;
     if (file.trash) return false;
-    if (globalSearch) return fileMatchesQuery(file, query);
     if (view === 'Starred') return file.starred;
     if (view === 'Recent') return file.type !== 'Folder';
     if (view === 'Home') return file.parent === folder;
@@ -1127,8 +1120,8 @@ function render() {
   const table = section.querySelector('.table-wrap');
   const grid = $('file-grid');
   function draw() {
-    const layout = globalSearch ? 'list' : libraryView();
-    const shown = globalSearch ? matches : filterLibraryFiles(matches);
+    const layout = libraryView();
+    const shown = filterLibraryFiles(matches);
     table.hidden = layout !== 'list';
     grid.hidden = layout !== 'grid';
     grid.replaceChildren();
@@ -1136,16 +1129,12 @@ function render() {
     if (layout === 'grid') grid.append(...shown.map(file => libraryFileEntry(file, true)));
     else $('files').append(...shown.map(file => libraryFileEntry(file, false)));
     const dateLabel = view === 'Trash' ? 'Deleted' : 'Last updated';
-    const sort = globalSearch ? (newest ? 'newest' : 'oldest') : library.sort;
+    const sort = library.sort;
     $('sort').textContent = dateLabel + ({newest: ' ↓', oldest: ' ↑'}[sort] || '');
     const headers = table.querySelectorAll('th');
     headers.forEach(header => header.removeAttribute('aria-sort'));
     const byName = sort === 'az' || sort === 'za';
     headers[byName ? 0 : 2].setAttribute('aria-sort', sort === 'az' || sort === 'oldest' ? 'ascending' : 'descending');
-    if (globalSearch) {
-      appendWorkspaceSearchRecords(query, shown.length);
-      return;
-    }
     const restricted = library.search.trim() || library.starred || library.days || library.type;
     const starters = section.querySelector('.report-library');
     if (starters) starters.hidden = Boolean(restricted);
@@ -1153,86 +1142,84 @@ function render() {
     $('empty').hidden = shown.length > 0;
     $('count').textContent = shown.length + (shown.length === 1 ? ' file' : ' files');
   }
-  if (!globalSearch) {
-    const actions = [], extraActions = [];
-    if (kind === 'Chat') {
-      const menu = libraryPopup('New chat', creationIcon('scout'));
-      menu.trigger.classList.add('page-create');
-      menu.panel.append(button('Workspace chat', () => {
-        menu.panel.hidePopover();
-        openWorkspaceFile(create('Chat'), true, {blank: true});
-      }), button('New Scout chat', () => {
-        menu.panel.hidePopover();
-        openAssistantThread(null);
-      }));
-      actions.push(menu.trigger, menu.panel);
-    } else if (kind) {
-      actions.push(pageCreate('New ' + kind.toLowerCase(), types[kind][0], () => openWorkspaceFile(create(kind), true, {blank: true})));
-    }
-    if (canRunOffice && officeDefaults[kind]) extraActions.push(ribbonTool('Import ' + officeDefaults[kind].toUpperCase(), 'import', () => importOfficeFile(kind), true));
-    if (canRunOffice && kind === 'Drawing') extraActions.push(ribbonTool('Import diagram', 'import', importDiagram, true));
-    if (workspaceHasServer && (officeDefaults[kind] || kind === 'Folder' || current)) {
-      extraActions.push(ribbonTool('Cloud files', 'folder', () => browseCloudFiles(), true));
-    }
-    const moreActions = [];
-    const pick = (label, run, allowed = () => true) => moreActions.push([label, () =>
-      chooseLibraryItem(label, filterLibraryFiles(matches).filter(file => !file.sharedDocument && allowed(file)), run)]);
-    if (kind === 'Project') {
-      actions.push(ribbonTool('Build workflow','layout',()=>projectWorkflowDialog()));
-      moreActions.push(['Financial planning pack',()=>openFinancialPlan()]);
-      moreActions.push(['Import from CSV',()=>importProjectsCsv()]);
-      actions.push(ribbonTool('Add project task',creationIcon('form'),()=>
-        chooseLibraryItem('Choose a project',filterLibraryFiles(matches),project=>projectTaskDialog(project))));
-      moreActions.push(['Export list',()=>{
-        const rows=filterLibraryFiles(matches).map(project=>[project.name,(project.tasks || []).length,
-          (project.tasks || []).filter(task=>task.status==='Done').length]);
-        chartExportCsv('Projects',[['Project','Tasks','Completed tasks'],...rows]);
-      }]);
-    }
-    if (view === 'Trash') {
-      pick('Restore', restoreFile);
-      pick('Delete permanently', file => manageFile(file,'Delete permanently'));
-    } else {
-      if (view === 'Starred') pick('Unstar', file =>
-        save(files.map(item => item.id === file.id ? {...item,starred:false} : item)));
-      if (view === 'Recent') pick('Add to Starred', file =>
-        save(files.map(item => item.id === file.id ? {...item,starred:true} : item)), file => !file.starred);
-      if (kind === 'Doc') pick('Version history', showOfficeHistory, file => file.officeBlob);
-      if (kind === 'Slide' && canRunOffice) pick('Object click animation',slideTriggerDialog,f=>!f.officeExtension || f.officeExtension==='pptx');
-      if (kind === 'Slide' && canRunOffice) pick('Animation timeline',slideTimelineDialog,f=>!f.officeExtension || f.officeExtension==='pptx');
-      if (kind === 'Slide' && canRunOffice) pick('Slide narration',slideNarration,f=>!f.officeExtension || f.officeExtension==='pptx');
-      if (kind === 'Drawing') pick('Export as SVG', file => exportFile(file,true), file => !file.officeBlob && file.content);
-      if (kind === 'Folder') pick('Rename', file => manageFile(file,'Rename'));
-      if (kind === 'Form') pick('Export responses', async file => {
-        try { chartExportCsv(file.name+' responses', await linkedFormRows({responseSourceForm:file.id})); }
-        catch (error) { workspaceAlert(error.message); }
-      });
-      if (['Doc','Sheet','Slide'].includes(kind)) pick('Save as template', file =>
-        save(files.map(item => item.id === file.id ? {...item,officeTemplate:true} : item)), file => supportsOfficeTemplate(file) && !isWorkspaceTemplate(file));
-      if (kind === 'Chat') pick('Export transcript', file =>
-        downloadFile(file.name+'.txt','text/plain',file.content.map(messageText).join('\n\n')));
-      if (kind === 'Sheet') {
-        if(canRunOffice){moreActions.push(['Connect a data feed',()=>sheetQueryDialog()],['Power Query M editor',()=>sheetQueryDialog(undefined,true)]);pick('Refresh data query',sheetQueryDialog,file=>Boolean(file.sheetQuery));}
-        if(canRunOffice && workspaceStaticPreview)moreActions.push(['Cloud refresh schedules',cloudScheduleDialog]);
-        if(canRunOffice)moreActions.push(['Import JSON',importJsonWorksheet],['Combine CSV files',combineCsvWorksheets]);
-        pick('Export worksheet as CSV',exportWorksheetCsv);
-      }
-      if (kind === 'Chart') pick('Export data', file => chartExportCsv(file.name,[file.content.columns,...file.content.rows]), file => Array.isArray(file.content?.rows));
-      pick('Move to folder', file => manageFile(file,'Move'));
-      pick('Download', file => exportFile(file));
-    }
-    if (kind === 'Drawing' && workspaceStaticPreview) actions.push(ribbonTool('Shared whiteboards','drawing',sharedWhiteboards));
-    if (kind === 'Chart') extraActions.push(ribbonTool('Import report', 'import', importChartReport, true));
-    if (['Slide','Doc','Sheet'].includes(kind)) actions.push(ribbonTool('Templates','layout',()=>chooseOfficeTemplate(kind)),
-      ribbonTool('Brand kits','paint',()=>manageSlideBrands()));
-    if (kind === 'Chart' || kind === 'Form') moreActions.unshift(['Brand kits',()=>manageSlideBrands()]);
-    if (kind === 'Sheet') extraActions.push(ribbonTool('Import CSV', 'sheet', () => $('csv').click(), true));
-    const name = current ? current.name : view === 'Project' ? 'projects' : view.toLowerCase();
-    const toolbar = libraryToolbar(name, actions, draw, { mixed: !kind, extraActions, moreActions });
-    section.prepend(toolbar);
-    if (kind === 'Chart') toolbar.after(chartLibrarySources());
-    if (current?.type === 'Project') toolbar.after(renderProjectBoard(current));
+  const actions = [], extraActions = [];
+  if (kind === 'Chat') {
+    const menu = libraryPopup('New chat', creationIcon('scout'));
+    menu.trigger.classList.add('page-create');
+    menu.panel.append(button('Workspace chat', () => {
+      menu.panel.hidePopover();
+      openWorkspaceFile(create('Chat'), true, {blank: true});
+    }), button('New Scout chat', () => {
+      menu.panel.hidePopover();
+      openAssistantThread(null);
+    }));
+    actions.push(menu.trigger, menu.panel);
+  } else if (kind) {
+    actions.push(pageCreate('New ' + kind.toLowerCase(), types[kind][0], () => openWorkspaceFile(create(kind), true, {blank: true})));
   }
+  if (canRunOffice && officeDefaults[kind]) extraActions.push(ribbonTool('Import ' + officeDefaults[kind].toUpperCase(), 'import', () => importOfficeFile(kind), true));
+  if (canRunOffice && kind === 'Drawing') extraActions.push(ribbonTool('Import diagram', 'import', importDiagram, true));
+  if (workspaceHasServer && (officeDefaults[kind] || kind === 'Folder' || current)) {
+    extraActions.push(ribbonTool('Cloud files', 'folder', () => browseCloudFiles(), true));
+  }
+  const moreActions = [];
+  const pick = (label, run, allowed = () => true) => moreActions.push([label, () =>
+    chooseLibraryItem(label, filterLibraryFiles(matches).filter(file => !file.sharedDocument && allowed(file)), run)]);
+  if (kind === 'Project') {
+    actions.push(ribbonTool('Build workflow','layout',()=>projectWorkflowDialog()));
+    moreActions.push(['Financial planning pack',()=>openFinancialPlan()]);
+    moreActions.push(['Import from CSV',()=>importProjectsCsv()]);
+    actions.push(ribbonTool('Add project task',creationIcon('form'),()=>
+      chooseLibraryItem('Choose a project',filterLibraryFiles(matches),project=>projectTaskDialog(project))));
+    moreActions.push(['Export list',()=>{
+      const rows=filterLibraryFiles(matches).map(project=>[project.name,(project.tasks || []).length,
+        (project.tasks || []).filter(task=>task.status==='Done').length]);
+      chartExportCsv('Projects',[['Project','Tasks','Completed tasks'],...rows]);
+    }]);
+  }
+  if (view === 'Trash') {
+    pick('Restore', restoreFile);
+    pick('Delete permanently', file => manageFile(file,'Delete permanently'));
+  } else {
+    if (view === 'Starred') pick('Unstar', file =>
+      save(files.map(item => item.id === file.id ? {...item,starred:false} : item)));
+    if (view === 'Recent') pick('Add to Starred', file =>
+      save(files.map(item => item.id === file.id ? {...item,starred:true} : item)), file => !file.starred);
+    if (kind === 'Doc') pick('Version history', showOfficeHistory, file => file.officeBlob);
+    if (kind === 'Slide' && canRunOffice) pick('Object click animation',slideTriggerDialog,f=>!f.officeExtension || f.officeExtension==='pptx');
+    if (kind === 'Slide' && canRunOffice) pick('Animation timeline',slideTimelineDialog,f=>!f.officeExtension || f.officeExtension==='pptx');
+    if (kind === 'Slide' && canRunOffice) pick('Slide narration',slideNarration,f=>!f.officeExtension || f.officeExtension==='pptx');
+    if (kind === 'Drawing') pick('Export as SVG', file => exportFile(file,true), file => !file.officeBlob && file.content);
+    if (kind === 'Folder') pick('Rename', file => manageFile(file,'Rename'));
+    if (kind === 'Form') pick('Export responses', async file => {
+      try { chartExportCsv(file.name+' responses', await linkedFormRows({responseSourceForm:file.id})); }
+      catch (error) { workspaceAlert(error.message); }
+    });
+    if (['Doc','Sheet','Slide'].includes(kind)) pick('Save as template', file =>
+      save(files.map(item => item.id === file.id ? {...item,officeTemplate:true} : item)), file => supportsOfficeTemplate(file) && !isWorkspaceTemplate(file));
+    if (kind === 'Chat') pick('Export transcript', file =>
+      downloadFile(file.name+'.txt','text/plain',file.content.map(messageText).join('\n\n')));
+    if (kind === 'Sheet') {
+      if(canRunOffice){moreActions.push(['Connect a data feed',()=>sheetQueryDialog()],['Power Query M editor',()=>sheetQueryDialog(undefined,true)]);pick('Refresh data query',sheetQueryDialog,file=>Boolean(file.sheetQuery));}
+      if(canRunOffice && workspaceStaticPreview)moreActions.push(['Cloud refresh schedules',cloudScheduleDialog]);
+      if(canRunOffice)moreActions.push(['Import JSON',importJsonWorksheet],['Combine CSV files',combineCsvWorksheets]);
+      pick('Export worksheet as CSV',exportWorksheetCsv);
+    }
+    if (kind === 'Chart') pick('Export data', file => chartExportCsv(file.name,[file.content.columns,...file.content.rows]), file => Array.isArray(file.content?.rows));
+    pick('Move to folder', file => manageFile(file,'Move'));
+    pick('Download', file => exportFile(file));
+  }
+  if (kind === 'Drawing' && workspaceStaticPreview) actions.push(ribbonTool('Shared whiteboards','drawing',sharedWhiteboards));
+  if (kind === 'Chart') extraActions.push(ribbonTool('Import report', 'import', importChartReport, true));
+  if (['Slide','Doc','Sheet'].includes(kind)) actions.push(ribbonTool('Templates','layout',()=>chooseOfficeTemplate(kind)),
+    ribbonTool('Brand kits','paint',()=>manageSlideBrands()));
+  if (kind === 'Chart' || kind === 'Form') moreActions.unshift(['Brand kits',()=>manageSlideBrands()]);
+  if (kind === 'Sheet') extraActions.push(ribbonTool('Import CSV', 'sheet', () => $('csv').click(), true));
+  const name = current ? current.name : view === 'Project' ? 'projects' : view.toLowerCase();
+  const toolbar = libraryToolbar(name, actions, draw, { mixed: !kind, extraActions, moreActions });
+  section.prepend(toolbar);
+  if (kind === 'Chart') toolbar.after(chartLibrarySources());
+  if (current?.type === 'Project') toolbar.after(renderProjectBoard(current));
   draw();
 }
 
@@ -1260,7 +1247,6 @@ function filterLibraryFiles(source) {
 function libraryFileEntry(file, useGrid) {
   const entry = element(useGrid ? 'article' : 'tr', '', useGrid ? 'library-card' : '');
   const stamp = libraryFileTime(file);
-  entry.dataset.sortTime = String(stamp);
   const type = file.sharedDocument ? file.type + ' · Shared with you' : (file.assistantChat ? 'Assistant' : file.type);
   const when = stamp ? date.format(stamp) : '';
   const actions = file.sharedDocument ? null : actionTrigger(file);
@@ -1434,22 +1420,6 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   bar.append(controls);
   syncControls();
   return bar;
-}
-
-function appendWorkspaceSearchRecords(query, fileCount) {
-  const found = workspaceRecords.filter(r=>[r.title,r.body,r.recipient,r.location,...(r.guests || [])].some(v=>v?.toLowerCase().includes(query)));
-  for (const record of found) {
-    const row=element('tr'), title=element('td'), type={draft:'Email draft',event:'Calendar event',meeting:'Meeting'}[record.type];
-    row.dataset.sortTime=String(record.updated || (record.when ? calendarDate(record.when).getTime() : 0));
-    const open=button('',()=>editRecord(record),'flat file-name');
-    open.append(outlineIcon({draft:'mail',event:'calendar',meeting:'video'}[record.type]),document.createTextNode(record.title));
-    title.append(open);row.append(title,element('td',type),element('td',record.when?calendarDate(record.when).toLocaleDateString():''),element('td'));$('files').append(row);
-  }
-  $('sort').textContent='Date'+(newest?' ↓':' ↑');
-  $('files').append(...[...$('files').children].sort((a,b)=>(newest?-1:1)*(a.dataset.sortTime-b.dataset.sortTime)));
-  const count=fileCount+found.length;
-  $('empty').textContent='No matching workspace items.';$('empty').hidden=count>0;
-  $('count').textContent=count+(count===1?' result':' results');
 }
 
 function create(type, name = 'Untitled ' + type.toLowerCase(), content) {
@@ -1780,8 +1750,6 @@ function showFileEditor(focusTarget,file) {
   workspaceNavigation.changed();
   $('editor').closest('main').classList.toggle('full-height-editor',Boolean($('editor-body').querySelector('.office-surface,.report-editor')));
   syncSidebarSelection();
-  $('search-box').hidden = true;
-  $('search-toggle').setAttribute('aria-expanded', 'false');
   $('workspace-content').hidden = true;
   $('editor').hidden = false;
   if (narrowSidebar.matches) mobileSidebarCollapsed = true;
@@ -1966,39 +1934,14 @@ document.addEventListener('keydown', event => {
       return;
     }
     toggleMenu(false);
-    if (event.target === $('search')) {
-      toggleSearch(false);
-      $('search-toggle').focus();
-    }
-  }
-  if (event.key === '/' && !document.querySelector('dialog[open]') && !event.target.isContentEditable && !event.target.closest('input, textarea, select')) {
-    event.preventDefault();
-    toggleSearch(true);
   }
 });
 $('sort').onclick = () => {
-  if (view === 'Home' && $('search').value.trim()) newest = !newest;
-  else library.sort = library.sort === 'newest' ? 'oldest' : 'newest';
+  library.sort = library.sort === 'newest' ? 'oldest' : 'newest';
   render();
   $('sort').focus();
 };
-function toggleSearch(visible) {
-  if (visible && !closeEditor(()=>toggleSearch(visible))) return;
-  if (visible && view === 'Plugins') {
-    $('plugin-search').focus();
-    return;
-  }
-  if (visible && (view !== 'Home' || folder)) navigate('Home');
-  $('search-box').hidden = !visible;
-  $('search-toggle').setAttribute('aria-expanded', String(visible));
-  if (visible) {
-    $('search').focus();
-  } else {
-    $('search').value = '';
-    render();
-  }
-}
-$('search-toggle').onclick = () => toggleSearch($('search-box').hidden);
+const workspaceSearch = initializeWorkspaceSearch();
 $('workspace-notifications').addEventListener('beforetoggle',event=>{
   if(event.newState!=='open')return;
   event.currentTarget.querySelector('p').textContent=homeNotificationText() || 'No notifications yet.';
@@ -2007,7 +1950,6 @@ $('workspace-notifications').addEventListener('beforetoggle',event=>{
   event.currentTarget.style.top=bounds.bottom+4+'px';
   event.currentTarget.style.left=Math.max(8,bounds.right-width)+'px';
 });
-$('search').addEventListener('input', render);
 $('file-menu').addEventListener('toggle', event => {
   if (event.newState === 'closed' && !$('file-menu').matches(':popover-open')) closeFileMenu();
 });

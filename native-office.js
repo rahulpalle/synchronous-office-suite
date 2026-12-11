@@ -743,6 +743,9 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     if(disposed || sourcePort!==port)return;
     try {
       switch (data.kind) {
+        case 'workspace-search':
+          workspaceSearch.open(frame.contentDocument.activeElement);
+          break;
         case 'presentation-audio': {
           if(file.type!=='Slide')break;
           const tracks=await presentationAudioTracks(data.package).catch(()=>[]);

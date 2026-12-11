@@ -57,6 +57,7 @@
 <script src="financial-planning.js" defer></script>
 <script src="scout-finance.js" defer></script>
 <script src="scout-board.js" defer></script>
+<script src="workspace-search.js" defer></script>
 <script src="workspace-navigation.js" defer></script>
 <script src="app.js" defer></script>
 </head>
@@ -81,9 +82,8 @@
   <header class="topbar">
     <div id="file-path" aria-label="File path" hidden></div>
     <span class="breadcrumb" id="workspace-path"><strong id="crumb">Home</strong></span>
-    <label class="search" id="search-box" hidden><input id="search" type="search" placeholder="Search workspace…" aria-label="Search workspace"></label>
     <div class="top-actions" role="group" aria-label="Workspace tools">
-      <button class="icon-button" id="search-toggle" aria-label="Search workspace" aria-controls="search-box" aria-expanded="false" title="Search workspace (/)">
+      <button class="icon-button" id="search-toggle" aria-label="Search workspace" aria-haspopup="dialog" aria-controls="search-box" aria-expanded="false" title="Search workspace (/)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
       </button>
       <button class="icon-button" id="notifications-toggle" popovertarget="workspace-notifications" aria-label="Notifications" title="Notifications">
@@ -249,6 +249,15 @@
   </div>
   <section id="editor" class="editor-workspace" aria-label="File editor" hidden><div id="editor-body"></div></section>
 </main>
+<dialog id="search-box" aria-label="Search workspace">
+  <div class="workspace-search-field">
+    <label for="search" class="sr-only">Search workspace</label>
+    <input id="search" type="search" placeholder="Search workspace…" autocomplete="off" autofocus>
+    <button id="search-close" type="button" class="icon-button" aria-label="Close search" title="Close search (Esc)"></button>
+  </div>
+  <div class="workspace-search-meta"><p id="search-summary" role="status"></p><button id="search-sort" type="button" hidden></button></div>
+  <ul id="search-results" aria-label="Workspace results"></ul>
+</dialog>
 <dialog id="presentation"><div id="presentation-slide"></div><div id="presentation-controls" class="actions"></div></dialog>
 <div class="assistant-slot">
 <aside id="assistant-panel" class="assistant-panel" aria-label="Scout" inert>
@@ -261,6 +270,7 @@
       </div>
       <div id="assistant-library" hidden>
         <input type="search" id="assistant-history-search" aria-label="Search conversations" placeholder="Search chats, projects, and folders" hidden>
+        <button type="button" id="assistant-workspace-search" class="scout-library-new" aria-haspopup="dialog" aria-controls="search-box">Search workspace</button>
         <button type="button" id="assistant-library-new" class="scout-library-new">New chat</button>
         <div id="assistant-history-list" class="assistant-history"></div>
       </div>

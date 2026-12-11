@@ -52,7 +52,6 @@ const workspaceNavigation = (() => {
 
   function snapshot() {
     return {base:baseParams().toString(),library:{...library},scroll:window.scrollY,
-      search:$('search').value,searchOpen:!$('search-box').hidden,
       draftChat:assistantNewTabs.has(assistantThreadId) ? assistantThreadId : null,
       catalog:view==='Plugins' ? {query:$('plugin-search').value,category:pluginCategory,
         sort:pluginSort,limit:pluginPageLimit,resultsKey:pluginResultsKey} : null};
@@ -117,6 +116,7 @@ const workspaceNavigation = (() => {
     const params = routeParams(url);
     const legacyView = linkedLibraries.get(url.hash);
     if (url.hash && !legacyView && !url.hash.startsWith('#workspace?')) return;
+    workspaceSearch.close();
     const previous = entry;
     restoring = true;
     const fileId=params.get('file'), chat=params.get('chat'), shared=params.get('shared') || params.get('sharedFile'), edit=params.get('edit');
@@ -150,9 +150,6 @@ const workspaceNavigation = (() => {
       if (restoreCalendarLink()) fallback='Calendar';
       let missing = baseView(base,legacyView || fallback);
       library = {...libraryDefaults(),...state?.library};
-      $('search').value=state?.search || '';
-      $('search-box').hidden=!state?.searchOpen;
-      $('search-toggle').setAttribute('aria-expanded',String(!state?.searchOpen));
       if (state?.catalog) {
         $('plugin-search').value=state.catalog.query;
         pluginCategory=state.catalog.category;pluginSort=state.catalog.sort;

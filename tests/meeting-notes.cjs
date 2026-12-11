@@ -164,7 +164,7 @@ const {join} = require('node:path');
     await noteDialog.getByLabel('End (exclusive for all-day events)').fill('2027-08-05T11:00');
     await btn(noteDialog,'Save').click();
     await btn(page,'Search workspace').click();await page.getByRole('searchbox',{name:'Search workspace'}).fill('Launch tasks');
-    await btn(page.locator('#files tr').filter({hasText:'Calendar event'}),'Launch tasks').click();
+    await page.getByRole('dialog',{name:'Search workspace'}).getByRole('button',{name:'Launch tasks Calendar event'}).click();
     await btn(noteDialog,'Open linked note').click();await btn(editor,'Open Workflow map').waitFor();
     await btn(page,'Back to files').click();await nav('Notes');
     const imports = page.getByRole('group',{name:'Import',exact:true});
