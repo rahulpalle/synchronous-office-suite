@@ -334,6 +334,7 @@ function icon(type) {
 function navigate(next, parent = null, plugin = null) {
   workspaceNavigation.remember();
   if (!closeEditor(()=>navigate(next,parent,plugin))) return;
+  if (parent) libraryPreviews.recordOpen(parent);
   const changed = view !== next || folder !== parent;
   library = libraryDefaults();
   view = next;
@@ -371,7 +372,8 @@ function showFileMenu(file, trigger) {
 
   const menu = $('file-menu');
   const original=file.cloudOriginal && providerLink(file.cloudOriginal,'Open cloud original');
-  if (file.trash) menu.replaceChildren(
+  if (file.sharedDocument) menu.replaceChildren(button('Open file', () => { closeFileMenu(); betaOpenShared(file); }));
+  else if (file.trash) menu.replaceChildren(
     button('Restore', () => { closeFileMenu(); restoreFile(file); }),
     ...(workspaceStorage.getItem(shareKey(file)) ? [button('Manage share link', () => { closeFileMenu(); managePublishedShare(file); })] : []),
     button('Delete permanently', () => { closeFileMenu(); manageFile(file, 'Delete permanently'); }, 'delete-action')
@@ -1034,6 +1036,7 @@ function syncSidebarSelection() {
   }
 }
 function render() {
+  libraryPreviews.reset();
   updateActivityTime=undefined;
   homeActivityObserver?.disconnect();
   closeFileMenu();
@@ -1124,6 +1127,7 @@ function render() {
     const shown = filterLibraryFiles(matches);
     table.hidden = layout !== 'list';
     grid.hidden = layout !== 'grid';
+    libraryPreviews.reset();
     grid.replaceChildren();
     $('files').replaceChildren();
     if (layout === 'grid') grid.append(...shown.map(file => libraryFileEntry(file, true)));
@@ -1244,26 +1248,26 @@ function filterLibraryFiles(source) {
   });
 }
 
-function libraryFileEntry(file, useGrid) {
+function libraryFileEntry(file, useGrid, customPreview) {
   const entry = element(useGrid ? 'article' : 'tr', '', useGrid ? 'library-card' : '');
   const stamp = libraryFileTime(file);
   const type = file.sharedDocument ? file.type + ' · Shared with you' : (file.assistantChat ? 'Assistant' : file.type);
   const when = stamp ? date.format(stamp) : '';
-  const actions = file.sharedDocument ? null : actionTrigger(file);
+  const actions = useGrid || !file.sharedDocument ? actionTrigger(file) : null;
   const open = button('', () => {
     if (file.trash) showFileMenu(file, actions);
     else if (file.sharedDocument) betaOpenShared(file);
     else openWorkspaceFile(file);
   }, useGrid ? 'library-card-open' : 'flat file-name');
   open.setAttribute('aria-label', file.name);
-  open.append(icon(file.type), element('span', file.name, 'library-filename'));
+  const nameLabel = element('span', file.name, 'library-filename');
   const preview = view === 'Chats' && file.assistantChat && file.content.at(-1);
   if (useGrid) {
-    open.append(element('small', [type, when].filter(Boolean).join(' · '), 'library-card-meta'));
-    if (preview) open.append(element('small', messageText(preview), 'chat-preview'));
-    entry.append(open);
-    if (actions) entry.append(actions);
+    open.title = file.name;
+    open.append(icon(file.type), nameLabel);
+    entry.append(open, customPreview || libraryPreviews.card(file), libraryPreviews.footer(file), actions);
   } else {
+    open.append(icon(file.type),nameLabel);
     const name = element('td'), tools = element('td', '', 'actions-cell');
     name.append(open);
     if (preview) name.append(element('small', messageText(preview).replace(/\s+/g,' ').slice(0,120), 'chat-preview'));
@@ -1397,6 +1401,7 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
       library.layout = layout;
       try { workspaceStorage.setItem('synchronous.libraryView.' + view, layout); } catch { /* Keep this layout for the current visit. */ }
       update();
+      workspaceNavigation.remember();
     });
     views.append(control);
     return control;
@@ -1547,6 +1552,7 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   }
   if (isContainer(file) && !isNew) return navigate('Home', file.id);
   if (!closeEditor(()=>openWorkspaceFile(file,isNew,options))) return;
+  libraryPreviews.recordOpen(file.id);
   const trigger = document.activeElement;
   const body = $('editor-body');
   const form = element('form', '', 'editor-form');

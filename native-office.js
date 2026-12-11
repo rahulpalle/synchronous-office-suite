@@ -306,7 +306,8 @@ function officePreviewPdf(blob,extension,signal){
 async function convertWorkspaceOffice(blob, extension, format, signal) {
   signal.throwIfAborted();
   if(window.betaAccount){
-    return (await betaRequest((format==='xlsx'?'/beta/recalculate/xlsx':'/beta/preview/'+extension),{method:'POST',body:blob,signal})).blob();
+    const url=format==='xlsx'?'/beta/recalculate/xlsx':'/beta/preview/'+extension+'?format='+encodeURIComponent(format);
+    return (await betaRequest(url,{method:'POST',body:blob,signal})).blob();
   }
   if(!canRunOffice)throw Error('Open the local workspace server to preview this Office file.');
   const bytes=await blob.arrayBuffer();
@@ -335,7 +336,10 @@ async function convertWorkspaceOffice(blob, extension, format, signal) {
     channel.port1.onmessage=({data})=>{
       if(data.kind==='started')channel.port1.postMessage({kind:'open',extension,bytes},[bytes]);
       if(data.kind==='ready')channel.port1.postMessage({kind:'convert',format,recalculate:format==='xlsx'});
-      if(data.kind==='converted')finish(null,new Blob([data.bytes],{type:format==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+      if(data.kind==='converted'){
+        const mime={pdf:'application/pdf',png:'image/png'}[format] || officeMime+nativeExport[officeExtensions[format]][2];
+        finish(null,new Blob([data.bytes],{type:mime}));
+      }
       if(data.kind==='error')finish(Error(data.message || 'The Office preview could not be rendered.'));
     };
     signal.addEventListener('abort',cancel,{once:true});

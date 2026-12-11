@@ -224,15 +224,19 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
       if((/^\/beta\/preview\/(docx?|xlsx?|pptx?|odt|ods|odp|odg|rtf)$/.test(path) || path==='/beta/recalculate/xlsx') && method==='POST'){
         const excel=path==='/beta/recalculate/xlsx';
         const ext=path.split('/').at(-1),content=await body(req,8*1024*1024),form=new FormData();
+        const format=excel?'xlsx':uri.searchParams.get('format') || 'pdf';
+        requireValue(excel || format==='pdf' || ({doc:'docx',rtf:'docx',ppt:'pptx',odg:'png'})[ext]===format,400,'Unsupported preview format.');
         form.set('data',new Blob([content]),'preview.'+ext);
-        const converted=await fetcher(new URL('/cool/convert-to/'+(excel?'xlsx':'pdf'),discoveryOrigin || editorOrigin),{
+        const converted=await fetcher(new URL('/cool/convert-to/'+format,discoveryOrigin || editorOrigin),{
           method:'POST',body:form,signal:AbortSignal.timeout(60000),redirect:'error'
         });
         requireValue(converted.ok,422,'The editor could not render this attachment.');
         requireValue(converted.body,422,'The editor returned an empty preview.');
-        const pdf=await body(converted.body,48*1024*1024);
-        requireValue(excel?pdf.subarray(0,2).toString()==='PK':pdf.subarray(0,5).toString()==='%PDF-',422,'The editor returned an invalid document.');
-        res.setHeader('Content-Type',excel?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/pdf');return res.end(pdf);
+        const bytes=await body(converted.body,48*1024*1024);
+        const signature={pdf:Buffer.from('%PDF-'),png:Buffer.from([137,80,78,71,13,10,26,10])}[format] || Buffer.from('PK');
+        requireValue(bytes.subarray(0,signature.length).equals(signature),422,'The editor returned an invalid document.');
+        const mime={pdf:'application/pdf',png:'image/png',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
+        res.setHeader('Content-Type',mime[format]);return res.end(bytes);
       }
       if(path.startsWith('/beta/office/'))return await office.api(req,res,path,person);
       if(method==='GET' && (path==='/' || path==='/index.html')){

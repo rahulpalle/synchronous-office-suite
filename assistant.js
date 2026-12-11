@@ -397,6 +397,7 @@ function setAssistantProgress(request,text) {
 function openAssistantThread(id, focusTab = false, container = null) {
   workspaceNavigation.remember();
   if (id && !assistantNewTabs.has(id) && !assistantConversation(id)) return;
+  if (id && assistantConversation(id)) libraryPreviews.recordOpen(id);
   if (!id) {
     id = crypto.randomUUID();
     assistantNewTabs.add(id);
