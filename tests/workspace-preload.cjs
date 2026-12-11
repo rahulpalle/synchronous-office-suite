@@ -13,6 +13,9 @@ async function verify(browser,url) {
     await page.goto(url);
     await page.waitForFunction(()=>window.echarts && window.XLSX);
     await page.waitForFunction(()=>idleOfficeEngine?.started,null,{timeout:90000});
+    const dataLoads=await page.evaluate(()=>idleOfficeEngine.frame.contentWindow.performance.getEntriesByType('resource')
+      .filter(r=>/\/soffice(?:\.[a-f0-9]+)?\.data$/.test(r.name)).map(r=>r.initiatorType));
+    assert.deepEqual(dataLoads,['fetch'],'The engine reuses the cancellable data download');
     await page.evaluate(()=>{idleOfficeEngine.frame.contentWindow.preloadTestMarker=true;});
     assert.equal(await page.locator('#editor').isVisible(),false);
     await nav('Docs');

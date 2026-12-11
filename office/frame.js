@@ -8,10 +8,12 @@ const runtimeAssets={
 };
 let host;
 let officeThread;
+const startupDownloads=new AbortController();
 let editorReleased=false;
 function releaseOfficeEngine(){
   if(editorReleased) return;
   editorReleased=true;
+  startupDownloads.abort();
   officeThread?.close?.();
   window.PThread?.terminateAllThreads?.();
 }
@@ -413,15 +415,33 @@ async function boot() {
   identifyOfficeCopies();
   async function readThemeAsset(path) {
     try {
-      const response = await fetch(asset(path));
+      const response = await fetch(asset(path),{signal:startupDownloads.signal});
       if (response.ok) return new Uint8Array(await response.arrayBuffer());
     } catch { /* The installed editor also includes fallback fonts and icons. */ }
   }
-  [interfaceFont, interfaceIcons] = await Promise.all([
+  // Fetch the data package ourselves so leaving a file cancels startup cleanly.
+  // The runtime's built-in XHR throws a network error on WebKit when its frame is removed.
+  for (const [as,href] of [['script',asset(runtimeScript)],['fetch',Module.locateFile('soffice.wasm')]]) {
+    const link=document.createElement('link');
+    link.rel='preload';link.as=as;link.href=href;
+    if (as==='fetch') link.crossOrigin='anonymous';
+    document.head.append(link);
+  }
+  const dataUrl=Module.locateFile('soffice.data');
+  const dataDownload=fetch(dataUrl,{signal:startupDownloads.signal}).then(response=>{
+    if (!response.ok) throw Error('Could not download the Office data package.');
+    return response.arrayBuffer();
+  });
+  let packageBytes;
+  [interfaceFont, interfaceIcons, packageBytes] = await Promise.all([
     readThemeAsset('../vendor/fonts/instrument-sans.ttf'),
-    readThemeAsset('vendor/images_sifr_dark.zip')
+    readThemeAsset('vendor/images_sifr_dark.zip'),dataDownload
   ]);
   if (editorReleased) return;
+  Module.getPreloadedPackage=url=>{
+    if (url!==dataUrl) return;
+    const bytes=packageBytes;packageBytes=undefined;return bytes;
+  };
   const script = document.createElement('script');
   script.src = asset(runtimeScript);
   script.onerror = () => notify({ kind: 'error', message: 'Office engine unavailable. Run node office/install.mjs and reopen this file.' });
@@ -533,7 +553,7 @@ window.addEventListener('message', function connect(event) {
       notify({ kind: 'error', message: 'The browser could not read the Office file.' });
     }
   };
-  boot();
+  boot().catch(()=>{if (!editorReleased) notify({kind:'error',message:'The office engine could not be downloaded. Retry opening the file.'});});
 });
 if(window.parent===window)location.replace('../index.html');
 else parent.postMessage('office-frame-listening',location.origin);
