@@ -985,6 +985,7 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .assistant-history :is(.scout-show-all,.scout-group-new){color:var(--muted);font-size:12px;padding:5px 8px}
 #assistant-prompt{display:block;width:100%;resize:none;outline:none;box-shadow:none}
 .assistant-composer:focus-within{border-color:#38383c}
+.scout-drop-active .assistant-composer{outline:2px dashed var(--muted);outline-offset:-2px;background:var(--chrome-selected)}
 .assistant-composer-actions [data-scoped="true"]{background:#303034;color:#e2e2e5}
 .assistant-composer-actions details[open]>summary.icon-button{background:#303034;color:#e2e2e5}
 #assistant-document-context .outline-icon{pointer-events:none}

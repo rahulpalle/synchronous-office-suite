@@ -929,6 +929,7 @@ function renderHome() {
       const row = element('li');
       const item = button('', open, 'home-item');
       warmOfficeOnIntent(item,file);
+      enableScoutFileDrag(item,file);
       item.append(outlineIcon(rowIcon || icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
@@ -1267,6 +1268,7 @@ function libraryFileEntry(file, useGrid, customPreview) {
   }, useGrid ? 'library-card-open' : 'flat file-name');
   open.setAttribute('aria-label', file.name);
   warmOfficeOnIntent(entry,file);
+  enableScoutFileDrag(entry,file);
   const nameLabel = element('span', file.name, 'library-filename');
   const preview = view === 'Chats' && file.assistantChat && file.content.at(-1);
   if (useGrid) {
