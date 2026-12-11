@@ -408,6 +408,7 @@ function supportClipboardPermissionQueries() {
   };
 }
 async function boot() {
+  loadOfficeCommandCatalog().catch(()=>{});
   supportClipboardPermissionQueries();
   identifyOfficeCopies();
   async function readThemeAsset(path) {
@@ -420,12 +421,14 @@ async function boot() {
     readThemeAsset('../vendor/fonts/instrument-sans.ttf'),
     readThemeAsset('vendor/images_sifr_dark.zip')
   ]);
+  if (editorReleased) return;
   const script = document.createElement('script');
   script.src = asset(runtimeScript);
   script.onerror = () => notify({ kind: 'error', message: 'Office engine unavailable. Run node office/install.mjs and reopen this file.' });
   script.onload = async () => {
     try {
       officeThread = await Module.uno_main;
+      if (editorReleased) {officeThread?.close?.();return;}
       updateChoiceDialog = mountChoiceDialog(officeThread);
       let started=false;
       officeThread.onmessage = ({ data }) => {

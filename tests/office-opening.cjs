@@ -105,18 +105,15 @@ async function verifyOpening(browser,url) {
     await button('Open full editor').click();
     await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
     assert.match(await page.evaluate(async()=>{await activeEditor.requestContext();return activeEditor.readFile().officeExcerpt;}),/Edited through handoff/);
-    const supportsWarm=await page.evaluate(()=>Boolean(document.body.moveBefore));
-    if (supportsWarm) {
-      await page.locator('.office-frame').evaluate(frame=>{frame.contentWindow.sessionMarker='same editable session';});
-      await button('Back to files').click();
-      await button('Imported Slide').click();
-      assert.equal(await page.locator('.office-frame:not([data-opening])').evaluate(frame=>frame.contentWindow.sessionMarker),'same editable session');
-      await button('Back to files').click();
-      await page.locator('#nav').getByRole('button',{name:'Docs',exact:true}).click();
-      await saved.click();
-      assert.match(await doc.innerText(),/and after reopening/);
-      assert.equal(await page.locator('.office-frame').evaluate(frame=>frame.contentWindow.sessionMarker),undefined);
-    }
+    await page.locator('.office-frame').evaluate(frame=>{frame.contentWindow.sessionMarker='same editable session';});
+    await button('Back to files').click();
+    await button('Imported Slide').click();
+    assert.equal(await page.locator('.office-frame:not([data-opening])').evaluate(frame=>frame.contentWindow.sessionMarker),'same editable session');
+    await button('Back to files').click();
+    await page.locator('#nav').getByRole('button',{name:'Docs',exact:true}).click();
+    await saved.click();
+    assert.match(await doc.innerText(),/and after reopening/);
+    assert.equal(await page.locator('.office-frame').evaluate(frame=>frame.contentWindow.sessionMarker),undefined);
     assert.deepEqual(errors,[]);
     console.log('Early typing, save, reload, package edits and full-editor handoff passed.',{newMs,reopenMs});
   } finally {release();await page.close();}

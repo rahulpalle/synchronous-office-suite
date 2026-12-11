@@ -395,8 +395,8 @@ h1{font-weight:600;letter-spacing:-.055em}
   .document-outline{display:flex;overflow:auto;margin-top:4px}
   .document-outline button{flex:none}
 }
-main:has(#editor:not([hidden]) .sheet-surface){height:100dvh;display:flex;flex-direction:column;overflow:hidden}
-main:has(#editor:not([hidden]) .sheet-surface) .topbar{flex:none}
+main:not(.full-height-editor):has(#editor:not([hidden]) .sheet-surface){height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+main:not(.full-height-editor):has(#editor:not([hidden]) .sheet-surface) .topbar{flex:none}
 #editor:has(.sheet-surface),#editor:has(.sheet-surface) #editor-body,#editor:has(.sheet-surface) .editor-form,
 .sheet-surface,.worksheet-area{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 .sheet-surface{margin:0;padding:0}
@@ -613,6 +613,10 @@ main.full-height-editor:has(> #workspace-sync-error:not([hidden])){grid-template
 .office-idle-engine{position:fixed;left:-110vw;top:0;width:100vw;height:100vh;border:0;opacity:0;pointer-events:none}
 .office-status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .office-frame{position:absolute;inset:0;border:0;width:100%;height:100%;background:#000}
+/* The live native frame and editor surface share the last grid row, including when a sync notice is visible. */
+main.full-height-editor:has(> .office-frame){grid-template-columns:minmax(0,1fr)}
+main.full-height-editor:has(> .office-frame) > #editor,main.full-height-editor > .office-frame{grid-row:-2 / -1;grid-column:1}
+main.full-height-editor > .office-frame{position:relative;min-width:0;min-height:0}
 .office-frame[data-opening]{opacity:0;pointer-events:none}
 .office-notice:not([hidden]){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;padding:24px;background:#000;color:#ddd}
 .office-surface[aria-busy=true] .office-notice{font-size:14px;color:var(--muted)}

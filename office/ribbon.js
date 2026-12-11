@@ -1,8 +1,14 @@
 // The catalog comes from this engine's own notebookbars, command descriptions and icon theme.
+let officeCommandCatalog;
+function loadOfficeCommandCatalog() {
+  if (!officeCommandCatalog) officeCommandCatalog=fetch('runtime/ribbon.json').then(response=>{
+    if (!response.ok) throw Error('Office command catalog unavailable.');
+    return response.json();
+  }).catch(error=>{officeCommandCatalog=undefined;throw error;});
+  return officeCommandCatalog;
+}
 async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[],onFirstReady,floatingForms=true) {
-  const response = await fetch('runtime/ribbon.json');
-  if (!response.ok) throw Error('Office command catalog unavailable.');
-  const { modules, commands, palettes } = await response.json();
+  const { modules, commands, palettes } = await loadOfficeCommandCatalog();
   const commandGroups = palettes[moduleName];
   // Window font enumeration is optional in the browser runtime. Keep the packaged
   // families available even when the window returns no font descriptors.

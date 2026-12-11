@@ -1529,6 +1529,7 @@ function closeEditor(resume, onStay) {
   restoreSidebar();
   if (trigger?.isConnected) trigger.focus({preventScroll:true});
   workspaceNavigation.changed();
+  scheduleWorkspacePreload();
   return true;
 }
 
@@ -1555,6 +1556,7 @@ function openWorkspaceFile(file, isNew = false, options = {}) {
   if (isContainer(file) && !isNew) return navigate('Home', file.id);
   if (!closeEditor(()=>openWorkspaceFile(file,isNew,options))) return;
   libraryPreviews.recordOpen(file.id);
+  rememberLocalOfficeFile(file);
   const trigger = document.activeElement;
   const body = $('editor-body');
   const form = element('form', '', 'editor-form');
@@ -2023,3 +2025,6 @@ if (connectedKey && driveService(connectedKey)) browseCloudFiles(connectedKey);
 if (location.protocol !== 'file:') {
   openTransferredOfficeFile();
 }
+
+window.addEventListener('pageshow',scheduleWorkspacePreload);
+document.addEventListener('visibilitychange',scheduleWorkspacePreload);

@@ -125,7 +125,7 @@ async function checkLayers(page,frame,file){
 async function checkPreview(page, section, file) {
   await page.locator('#nav').getByRole('button',{name:section,exact:true}).click();
   if(section==='Docs'){
-    await page.route('**/office/runtime/ribbon.json',route=>route.fulfill({status:503,body:''}),{times:1});
+    await page.route('**/office/runtime/ribbon.json',route=>route.fulfill({status:503,body:''}));
   }else if(section==='Drawings'){
     // Stall the first engine after the workspace sends its file. Leave the
     // host and the replacement engine unchanged to exercise real recovery.
@@ -140,10 +140,12 @@ async function checkPreview(page, section, file) {
   await page.getByRole('button',{name:file,exact:true}).click();
   const frame = page.frameLocator('.office-frame');
   if(section==='Docs'){
-    await page.locator('.office-notice').getByText('The editor toolbar could not load. Retry opening the file.').waitFor({timeout:90000});
-    assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),false);
+    await page.locator('.office-status').filter({hasText:'The editor toolbar could not load. Retry opening the file.'}).waitFor({state:'attached',timeout:90000});
+    assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
+    await page.unroute('**/office/runtime/ribbon.json');
     await page.getByRole('textbox',{name:'File name',exact:true}).fill('Rename while opening');
-    await page.getByRole('button',{name:'Retry opening',exact:true}).click();
+    await page.getByRole('button',{name:'Open full editor',exact:true}).click();
+    await page.locator('.office-frame:not([data-opening])').waitFor({timeout:90000});
     assert.equal(await page.getByRole('textbox',{name:'File name',exact:true}).inputValue(),'Rename while opening');
     await page.getByRole('textbox',{name:'File name',exact:true}).fill(file);
   }else if(section==='Drawings'){
@@ -207,6 +209,8 @@ async function checkPreview(page, section, file) {
   try{
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
     const page=await browser.newPage({viewport:{width:1440,height:900}});
+    // Fault injection exercises on-demand startup. The separate preload suite covers warm startup.
+    await page.addInitScript(()=>Object.defineProperty(navigator,'connection',{configurable:true,value:{saveData:true}}));
     await page.goto(origin);
     for(const [section,file] of Object.entries({Docs:'Operating plan',Sheets:'Weekly metrics',Slides:'Weekly review',Drawings:'Workflow map'})){
       if(process.argv[2] && process.argv[2]!==section) continue;

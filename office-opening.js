@@ -1,29 +1,102 @@
+function canPreloadWorkspace() {
+  const network=navigator.connection;
+  return !document.hidden && location.protocol!=='file:' && !network?.saveData &&
+    !['slow-2g','2g'].includes(network?.effectiveType);
+}
+
+let preloadScheduled=false;
+function scheduleWorkspacePreload() {
+  if (preloadScheduled || activeEditor || !canPreloadWorkspace()) return;
+  preloadScheduled=true;
+  requestAnimationFrame(()=>{
+    const run=()=>{
+      preloadScheduled=false;
+      if (activeEditor || !canPreloadWorkspace()) return;
+      prepareOfficeEngine();
+      // Warm shared tools once, without opening a file, contacting a provider, or changing focus.
+      chartLibrary('plot','low').catch(()=>{});
+      chartLibrary('workbook','low').catch(()=>{});
+      prepareRecentOfficeFile();
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(run,{timeout:1200});
+    else setTimeout(run,50);
+  });
+}
+
 function warmOfficeOnIntent(control,file) {
   if (!officeDefaults[file?.type]) return;
-  const prepare=()=>{prepareOfficeEngine();prepareFileOpening(file);};
-  control.addEventListener('pointerenter',prepare,{once:true});
+  let timer;
+  const prepare=()=>{
+    clearTimeout(timer);
+    if (activeEditor || !canPreloadWorkspace()) return;
+    prepareOfficeEngine(file);
+    prepareLocalOfficeSession(file,prepareFileOpening(file));
+  };
+  control.addEventListener('pointerenter',()=>{timer=setTimeout(prepare,120);});
+  control.addEventListener('pointerleave',()=>clearTimeout(timer));
   control.addEventListener('focusin',prepare);
 }
 
-// Prepare at most one local revision when the user points to a tile or focuses its name.
-// This only reads the local file. It never starts a collaborative session.
+const recentOfficeKey='synchronous.lastLocalOfficeFile';
+function rememberLocalOfficeFile(file) {
+  if (window.betaAccount || !officeDefaults[file.type] || file.sharedDocument || file.responseSourceForm ||
+      sharedEditingSessions.has(file.id) || existingSharedId(file)) return;
+  try {sessionStorage.setItem(recentOfficeKey,file.id);} catch {}
+}
+
+async function prepareRecentOfficeFile() {
+  if (window.betaAccount || !canRunOffice) return;
+  try {
+    const id=sessionStorage.getItem(recentOfficeKey);
+    const file=id && files.find(item=>item.id===id);
+    if (!file?.officeBlob || file.trash || file.sharedDocument || file.responseSourceForm || existingSharedId(file)) return;
+    if (pendingOpeningFile) {
+      if (pendingOpeningFile.id===id && pendingOpeningFile.key===file.officeBlob) prepareLocalOfficeSession(file,pendingOpeningFile);
+      return;
+    }
+    // Large imports remain on demand. A file the user points to takes precedence over recent history.
+    const size=await officeStore('readonly',store=>store.get('size:'+file.officeBlob));
+    if (!pendingOpeningFile && size && size.bytes<=2*1024*1024) {
+      prepareLocalOfficeSession(file,prepareFileOpening(file));
+    }
+  } catch { /* First-time and storage-restricted sessions can open files normally. */ }
+}
+
+async function prepareOpeningSurface(file,blob) {
+  const host=element('div');
+  const writePackage=await openingPackageContent(file,blob,host);
+  if (writePackage) return {host,writePackage};
+}
+
+// One local immutable revision can be handed off, including an in-flight package read.
+// Detached controls only become interactive after the normal open and permission checks.
 let pendingOpeningFile;
 function prepareFileOpening(file) {
-  if (!file.officeBlob || window.betaAccount || file.sharedDocument || file.trash || file.responseSourceForm ||
-      activeEditor || existingSharedId(file) || sharedEditingSessions.has(file.id) || document.hidden) return;
-  if (pendingOpeningFile?.key===file.officeBlob && pendingOpeningFile.id===file.id) return;
+  if (!file.officeBlob || !canRunOffice || window.betaAccount || file.sharedDocument || file.trash || file.responseSourceForm ||
+      activeEditor || existingSharedId(file) || sharedEditingSessions.has(file.id) || !canPreloadWorkspace()) return;
+  if (pendingOpeningFile?.key===file.officeBlob && pendingOpeningFile.id===file.id) return pendingOpeningFile;
   if (pendingOpeningFile) clearTimeout(pendingOpeningFile.timer);
   const entry={id:file.id,key:file.officeBlob,source:savedOfficeBlob(file)};
   pendingOpeningFile=entry;
+  if (file.openingContentRevision!==file.officeBlob && ['docx','xlsx','pptx'].includes(file.officeExtension)) {
+    entry.surface=entry.source.then(blob=>{
+      if (entry.claimed || (pendingOpeningFile===entry && canPreloadWorkspace())) return prepareOpeningSurface(file,blob);
+      entry.surface=undefined;
+    }).catch(()=>{entry.surface=undefined;});
+  }
   entry.source.catch(()=>{if (pendingOpeningFile===entry) pendingOpeningFile=undefined;});
-  entry.timer=setTimeout(()=>{if (pendingOpeningFile===entry) pendingOpeningFile=undefined;},30000);
+  entry.timer=setTimeout(()=>{if (pendingOpeningFile===entry) pendingOpeningFile=undefined;},120000);
+  return entry;
 }
 function takeOpeningFile(file) {
   const entry=pendingOpeningFile;
   if (!entry) return;
   clearTimeout(entry.timer);
   pendingOpeningFile=undefined;
-  if (entry.id===file.id && entry.key===file.officeBlob) return entry.source;
+  if (entry.id===file.id && entry.key===file.officeBlob && !file.sharedDocument && !sharedEditingSessions.has(file.id) && !existingSharedId(file)) {
+    entry.claimed=true;
+    return entry;
+  }
 }
 
 // The opening surface edits workspace content or specific text/value fields in the original
