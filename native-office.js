@@ -13,6 +13,63 @@ function copiedOfficeDrawing(token) {
   return token && token===lastOfficeDrawing?.token ? lastOfficeDrawing.bytes : undefined;
 }
 const canRunOffice = Boolean(window.betaAccount) || window.crossOriginIsolated && typeof SharedArrayBuffer === 'function' && typeof WebAssembly === 'object';
+// Keep at most one empty engine ready. Moving the connected iframe preserves its workers and filesystem.
+let idleOfficeEngine;
+function prepareOfficeEngine() {
+  if (window.betaAccount) {
+    const origin=window.betaAccount.editorOrigin;
+    if (origin && !document.getElementById('office-preconnect')) {
+      const link=element('link');link.id='office-preconnect';link.rel='preconnect';link.href=origin;document.head.append(link);
+    }
+    return;
+  }
+  if (idleOfficeEngine || !canRunOffice || !document.body.moveBefore ||
+      document.hidden || navigator.connection?.saveData || activeEditor) return;
+  const frame = element('iframe','','office-idle-engine');
+  frame.inert = true;
+  frame.title = 'Office engine';
+  frame.setAttribute('aria-hidden','true');
+  configureOfficeFrame(frame);
+  const channel = new MessageChannel();
+  const idle = {frame,channel,connected:false};
+  function listening(event) {
+    if (event.source!==frame.contentWindow || event.origin!==location.origin || event.data!=='office-frame-listening') return;
+    idle.connected=true;
+    frame.contentWindow.postMessage('office-connect',location.origin,[channel.port2]);
+    window.removeEventListener('message',listening);
+  }
+  retainOfficeEngine(idle,()=>window.removeEventListener('message',listening));
+  channel.port1.onmessage=({data})=>{
+    if (data.kind==='error') idle.discard();
+    else if (data.kind==='started') idle.started=true;
+  };
+  window.addEventListener('message',listening);
+  frame.src='office/frame.html';
+  document.body.append(frame);
+}
+// Retain one verified, clean local session so reopening restores the actual editor and cursor.
+function retainOfficeEngine(idle,cleanup) {
+  idleOfficeEngine?.discard();
+  const timer=setTimeout(()=>idle.discard(),120000);
+  idle.release=()=>{
+    clearTimeout(timer);
+    window.removeEventListener('pagehide',idle.discard);
+    cleanup?.();
+    idleOfficeEngine=undefined;
+  };
+  idle.discard=()=>{
+    if (idleOfficeEngine!==idle) return;
+    idle.release();
+    idle.channel.port1.close();idle.channel.port2.close();
+    try {idle.frame.contentWindow?.releaseOfficeEngine?.();} finally {idle.frame.remove();}
+  };
+  idleOfficeEngine=idle;
+  window.addEventListener('pagehide',idle.discard);
+}
+function configureOfficeFrame(frame) {
+  frame.setAttribute('allow','cross-origin-isolated; fullscreen; clipboard-read; clipboard-write');
+  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-presentation');
+}
 let officeDatabase;
 function officeStore(mode, operation) {
   if (!officeDatabase) officeDatabase = new Promise((resolve, reject) => {
@@ -116,6 +173,8 @@ async function commitOfficeBlob(record, previous, blob, options={}) {
     if (JSON.stringify(existing) !== JSON.stringify(previous)) throw Error('This file changed in another tab. Export your edits before reopening it.');
     const now = Date.now();
     const next = { ...record, officeBlob: key, officeOriginal: previous?.officeBlob ? firstOfficeVersion(previous) : { key, at: now }, officeVersions: previousOfficeVersions(previous, key), officeSavedAt: now, updated: now };
+    if (options.openingContent) next.openingContentRevision=key;
+    else delete next.openingContentRevision;
     if(options.queryResult)next.sheetQuery={...record.sheetQuery,dataRevision:key};
     committed = save(previous ? files.map(item => item.id === next.id ? next : item) : [...files, next],options);
     if (!committed) throw Error('Workspace save failed. Your editor is still open.');
@@ -370,7 +429,24 @@ function offerOfficeWindow(file) {
 
 function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, download, insertChart, trigger, status, blank, csv, drawingSource }) {
   const extension = file.officeExtension || officeDefaults[file.type];
-  let ready = false;
+  let opening, openingWrite, openingTimer, openingRevision=0, writtenRevision=0;
+  let nativeVersion, openingSerial=0, firstFocus, fullRequested=false, switching=false;
+  const openingPanel=element('section','','office-opening');
+  openingPanel.hidden=true;
+  const openingBody=element('div','','office-opening-body');
+  const full=button('Open full editor',()=>void useFullEditor(),'opening-full');
+  openingPanel.append(openingBody,full);
+  const readSource=()=>drawingSource || csv || (file.officeBlob ? savedOfficeBlob(file) : null);
+  // Read the immutable revision while the engine starts; both paths use the very same bytes.
+  let sourceRead=drawingSource || csv ? undefined : takeOpeningFile(file);
+  function sourceBlob() {
+    if (!sourceRead) {
+      sourceRead=Promise.resolve().then(readSource);
+      sourceRead.catch(()=>{sourceRead=undefined;});
+    }
+    return sourceRead;
+  }
+  let ready = false, startupFailed=false;
   let disposed = false;
   let pending;
   let queuedFileAction;
@@ -388,7 +464,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   let closeCheck = 0;
   let refreshView;
   async function prepareQueryRefresh(base,shared=false){
-    if(!base || !shared && !base.sheetQuery || !ready || disposed || leaving || frame.inert || form.inert || dirty() || previous?.officeBlob!==base.officeBlob ||
+    if(!base || !shared && !base.sheetQuery || !ready || disposed || leaving || frame.inert || form.inert || dirty() || opening || previous?.officeBlob!==base.officeBlob ||
       document.querySelector('dialog[open]') || frame.contentDocument?.querySelector('dialog[open]'))return;
     const source=frame,sourcePort=port,id=crypto.randomUUID();
     const focused=document.activeElement===source;
@@ -404,7 +480,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       if(disposed || source!==frame)return;
       source.inert=false;
       if(!next)return;
-      file=previous=next;name.value=next.name;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;
+      file=previous=next;sourceRead=undefined;name.value=next.name;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;
       cellEditing=formulaEditing=false;refreshView=view.tab?{...view,focused}:undefined;startFrame();
     };
     if(!view || !shared && !view.tab || view.modified || view.revision!==savedRevision || dirty() || disposed || leaving || source!==frame){release();return;}
@@ -430,11 +506,11 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       const discard = await workspaceConfirm('Discard unsaved changes?', 'Discard');
       if (!discard) { frame.inert=false; name.readOnly=false; }
       leaving.resolve(discard);
-    } else leaving.resolve(true);
+    } else {closedClean=true;leaving.resolve(true);}
     leaving=undefined;
   }
   async function readChartWorksheet(signal,worksheet) {
-    if (!ready || disposed) throw Error('Wait for the worksheet to finish opening.');
+    if (!ready || opening || disposed) throw Error('Wait for the worksheet to finish opening.');
     const readSignal = AbortSignal.any([signal,chartReads.signal,AbortSignal.timeout(15000)]);
     readSignal.throwIfAborted();
     const id=crypto.randomUUID(), sourcePort=port;
@@ -456,6 +532,15 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     });
   }
   function requestContext() {
+    if (opening?.engaged && !disposed) {
+      const current=opening, version=openingRevision;
+      const blob=current.read ? nativeExport[file.type][3]({...file,content:current.read()}) : current.package();
+      return officeContext(blob,file.type).then(context=>{
+        if (current===opening && version===openingRevision) {
+          excerpt=context.officeExcerpt;sheetPreview=context.officeSheetPreview;
+        }
+      });
+    }
     if (!ready || disposed) return Promise.resolve();
     if (contextWaiter) return contextWaiter.promise;
     let resolve;
@@ -484,18 +569,122 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   formatPicker.title = 'Format for the Export button';
   actions.insertBefore(formatPicker, status);
   document.querySelector('.top-actions').before(actions);
+  let closedClean=false;
   let previous = isNew ? undefined : file;
   const readFile = () => ({ ...file, name: name.value.trim(), officeExtension: extension, officeExcerpt: excerpt, officeSheetPreview: sheetPreview });
-  const dirty = () => cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
+  const dirty = () => openingDirty() || Boolean(openingWrite) || cellEditing || formulaEditing || formulaRevision !== savedFormulaRevision ||
     revision !== savedRevision || name.value.trim() !== file.name || Boolean(pending);
   function display(message) { status.textContent = message; submit.title = 'Save · ' + message; }
   function setBusy() {
     const busy=!ready || Boolean(pending);
-    submit.disabled=download.disabled=busy;
-    if(insertChart)insertChart.disabled=busy;
+    submit.disabled=opening ? Boolean(openingWrite) : busy;
+    download.disabled=busy || Boolean(opening);
+    if(insertChart)insertChart.disabled=busy || Boolean(opening);
   }
+  function openingDirty() {
+    return Boolean(opening?.engaged && (openingRevision!==writtenRevision ||
+      opening.read && JSON.stringify(opening.read())!==opening.baseline));
+  }
+  async function saveOpening() {
+    if (openingWrite) {await openingWrite;if (dirtyAfterWrite()) return saveOpening();return file;}
+    if (!opening || !name.reportValidity()) throw Error('Enter a file name to save.');
+    if (!openingDirty() && !isNew && name.value.trim()===file.name) return file;
+    const current=opening, seq=openingRevision, record={...file,name:name.value.trim(),officeExtension:extension};
+    if (current.read) record.content=structuredClone(current.read());
+    const baseline=current.read ? JSON.stringify(record.content) : undefined;
+    const blob=current.read ? nativeExport[file.type][3](record) : current.package();
+    display('Saving…');
+    openingWrite=(async()=>{
+      Object.assign(record,await officeContext(blob,file.type));
+      return commitOfficeBlob(record,previous,blob,{openingContent:Boolean(current.read)});
+    })();
+    setBusy();
+    try {
+      file=previous=await openingWrite;
+      isNew=false;sourceRead=Promise.resolve(blob);writtenRevision=seq;current.baseline=baseline;
+      excerpt=file.officeExcerpt;sheetPreview=file.officeSheetPreview;
+      display(dirtyAfterWrite()?'Unsaved changes':'Saved');
+      return file;
+    } catch(error) { display(error.message);throw error; }
+    finally {openingWrite=undefined;setBusy();}
+  }
+  function dirtyAfterWrite() { return openingDirty() || name.value.trim()!==file.name; }
+  function scheduleOpeningSave() {
+    clearTimeout(openingTimer);
+    if (autosaveEnabled() && opening && (opening.engaged || name.value.trim()!==file.name))
+      openingTimer=setTimeout(()=>{if(dirtyAfterWrite())saveOpening().catch(error=>display(error.message));},autosaveDelay);
+  }
+  function discardOpening() {
+    openingSerial++;clearTimeout(openingTimer);
+    opening=undefined;openingPanel.remove();openingBody.replaceChildren();
+  }
+  async function useFullEditor() {
+    if (!opening || switching || openingPanel.inert) return;
+    switching=true;full.disabled=true;
+    const revision=openingRevision, title=name.value.trim();
+    try {
+      if (openingWrite || dirtyAfterWrite()) await saveOpening();
+      if (disposed || !opening || revision!==openingRevision || name.value.trim()!==title || dirtyAfterWrite()) return;
+      // Keep the visible surface editable until this exact revision is ready in the full editor.
+      fullRequested=true;
+      if (startupFailed || nativeVersion!==file.officeBlob) {ready=false;startFrame();}
+      else if (ready) showNative();
+    } catch(error) { workspaceAlert(error.message); }
+    finally {switching=false;full.disabled=fullRequested;}
+  }
+  function showNative() {
+    const focus=openingPanel.contains(document.activeElement) || document.activeElement===firstFocus;
+    discardOpening();
+    frame.inert=false;delete frame.dataset.opening;
+    surface.removeAttribute('aria-busy');notice.hidden=true;
+    if (focus) frame.contentDocument?.querySelector('#qtcanvas')?.focus({preventScroll:true});
+    setBusy();
+  }
+  function revealOpening(read,writePackage) {
+    if (disposed || ready || (!read && !writePackage)) return;
+    opening={read,package:writePackage,engaged:false,baseline:read?JSON.stringify(read()):undefined};
+    openingPanel.hidden=false;notice.hidden=true;
+    surface.removeAttribute('aria-busy');
+    setBusy();
+    focusOpening();
+  }
+  function focusOpening() {
+    if (!opening || (document.activeElement!==name && document.activeElement!==$('file-path')?.querySelector('button'))) return;
+    firstFocus=openingBody.querySelector('.document-page, .sheet-grid input, [aria-label="Slide title"], [aria-label="Drawing canvas"], [contenteditable], .opening-cells input:not([readonly])');
+    firstFocus?.focus({preventScroll:true});
+  }
+  async function beginOpening() {
+    const ticket=++openingSerial;
+    if (ready || file.sharedDocument || sharedEditingSessions.has(file.id) || drawingSource || csv) return;
+    try {
+      if (!file.officeBlob || file.openingContentRevision===file.officeBlob) {
+        if (extension===officeDefaults[file.type]) revealOpening(openingWorkspaceContent(file,openingBody));
+      }
+      else {
+        const host=element('div');
+        const writePackage=await openingPackageContent(file,await sourceBlob(),host);
+        if (disposed || ready || ticket!==openingSerial || !writePackage) return;
+        openingBody.replaceChildren(...host.childNodes);revealOpening(null,writePackage);
+      }
+    } catch { /* Unsupported or protected content opens in its original full editor. */ }
+  }
+  function engageOpening() {
+    if (!opening) return;
+    opening.engaged=true;fullRequested=false;full.disabled=switching;
+  }
+  openingBody.addEventListener('pointerdown',engageOpening,true);
+  openingBody.addEventListener('keydown',engageOpening,true);
+  openingBody.addEventListener('beforeinput',engageOpening,true);
+  openingBody.addEventListener('compositionstart',engageOpening,true);
+  function earlyChange() {
+    if (!opening) return;
+    engageOpening();openingRevision++;display('Unsaved changes');scheduleOpeningSave();
+  }
+  openingBody.addEventListener('input',earlyChange);
+  openingBody.addEventListener('change',earlyChange);
   function scheduleSave() {
     clearTimeout(autosaveTimer);
+    if (opening) { scheduleOpeningSave();return; }
     if (!ready || disposed || pending || leaving || cellEditing || formulaEditing || !autosaveEnabled() || !dirty() || !name.validity.valid) return;
     autosaveTimer = setTimeout(() => request('save', name.value.trim(), extension, false), 5000);
   }
@@ -507,6 +696,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     });
   }
   async function saveForInsertion(){
+    if (opening) return saveOpening();
     if(!ready || disposed || insertionWaiter)throw Error('Wait for the editor to finish opening or saving.');
     if(!name.reportValidity())throw Error('Give this file a name first.');
     if(pending)await waitForOfficeSave();
@@ -514,7 +704,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     return previous;
   }
   function scoutSelectionRequest(kind,id,replacement,signal){
-    if(!ready || disposed || leaving || !name.checkValidity())throw Error('Wait for the Office editor to finish opening.');
+    if(!ready || opening || disposed || leaving || !name.checkValidity())throw Error('Wait for the Office editor to finish opening.');
     signal?.throwIfAborted();
     const source=port;
     return new Promise((resolve,reject)=>{
@@ -558,16 +748,18 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     setBusy();
     display(message);
     if (!ready) {
+      startupFailed=true;fullRequested=false;full.disabled=false;
       surface.removeAttribute('aria-busy');
       notice.replaceChildren(element('p', message));
       notice.append(button('Retry opening',startFrame));
       if (drawingSource) notice.append(button('Choose another diagram',importDiagram));
       else if (file.officeBlob) notice.append(button('Download saved file', () => downloadSavedOfficeFile(file)));
-      notice.hidden = false;
+      notice.hidden = Boolean(opening);
     }
   }
   function request(kind, outputName = name.value.trim(), outputFormat = formatPicker.value, commit = true) {
-    if (!name.reportValidity() || !ready || pending) return;
+    if (opening && kind==='save') {engageOpening();void saveOpening().catch(error=>workspaceAlert(error.message));return;}
+    if (!name.reportValidity() || !ready || pending || opening) return;
     if(kind==='download' && outputFormat==='sync'){
       saveForInsertion().then(saved=>exportSynchronousFile({...saved,name:outputName})).catch(e=>workspaceAlert(e.message));
       return;
@@ -619,6 +811,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
     } else {
       const next = await commitOfficeBlob({ ...readFile(), name: operation.name }, previous, blob);
       file = previous = next;
+      nativeVersion=next.officeBlob;sourceRead=Promise.resolve(blob);
       isNew = false;
       savedRevision = data.revision;
       savedFormulaRevision = operation.formulaRevision;
@@ -655,7 +848,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       const dialog=$('file-action-dialog');
       if(dialog.open)afterWorkspaceDialogClose(dialog,()=>{
         const saved=files.find(f=>f.id===current.id);
-        if(!disposed && frame===sourceFrame && saved && saved.officeBlob!==current.officeBlob){file=previous=saved;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;cellEditing=formulaEditing=false;startFrame();}
+        if(!disposed && frame===sourceFrame && saved && saved.officeBlob!==current.officeBlob){file=previous=saved;sourceRead=undefined;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;cellEditing=formulaEditing=false;startFrame();}
       });
     }catch(error){workspaceAlert(error.message);}finally{if(!disposed && frame===sourceFrame)sourceFrame.inert=false;}
   }
@@ -720,22 +913,42 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   }
   function startFrame() {
     if(disposed || ready)return;
-    stopFrame();
-    connected=false;
-    channel=new MessageChannel();
+    stopFrame();startupFailed=false;
+    let warm=idleOfficeEngine;
+    const cached=warm?.snapshot;
+    if (cached && (cached.id!==file.id || cached.key!==file.officeBlob || cached.updated!==file.updated ||
+        file.sharedDocument || sharedEditingSessions.has(file.id) || drawingSource || csv || isNew)) {
+      warm.discard();warm=undefined;
+    }
+    warm?.release();
+    connected=warm?.connected || false;
+    channel=warm?.channel || new MessageChannel();
     port=channel.port1;
     port.onmessage=receiveOfficeMessage;
-    frame=element('iframe','','office-frame');
+    frame=warm?.frame || element('iframe');
+    frame.className='office-frame';
+    frame.removeAttribute('aria-hidden');
     frame.title=officeNames[file.type]+' editor';
-    frame.setAttribute('allow','cross-origin-isolated; fullscreen; clipboard-read; clipboard-write');
-    frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-presentation');
+    if (!warm) configureOfficeFrame(frame);
     frame.dataset.opening='';
     frame.inert=true;
-    frame.src='office/frame.html';
-    notice.textContent='Loading...';
-    notice.hidden=false;
-    surface.setAttribute('aria-busy','true');
-    notice.before(frame);
+    if (!warm) frame.src='office/frame.html';
+    nativeVersion=file.officeBlob;
+    if (!warm?.snapshot) sourceBlob();
+    notice.textContent='Opening '+file.type.toLowerCase()+'…';
+    notice.hidden=Boolean(opening);
+    if (!opening) surface.setAttribute('aria-busy','true');
+    if (warm) surface.moveBefore(frame,notice);
+    else notice.before(frame);
+    if (warm?.snapshot) {
+      ready=true;
+      revision=savedRevision=cached.revision;
+      importedStructureLock=cached.structureLock;
+      showNative();display('Saved');
+      return;
+    }
+    const sourcePort=port;
+    if (warm?.started) queueMicrotask(()=>receiveOfficeMessage({data:{kind:'started'},currentTarget:sourcePort}));
     status.textContent='';
     submit.title='Save';
     setBusy();
@@ -758,10 +971,8 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
         }
         case 'started': {
           let source;
-          if (drawingSource) source = drawingSource;
-          else if (csv) source = csv;
-          else if (file.officeBlob) source = await savedOfficeBlob(file);
-          else if (!blank && nativeExport[file.type]) source = nativeExport[file.type][3](file);
+          source=await sourceBlob();
+          if (!source && !blank && nativeExport[file.type]) source=nativeExport[file.type][3](file);
           let compiledArrays=false;
           if(extension==='xlsx' && source && !csv){
             const prepared=await rewriteExcelLookups(source,true).catch(()=>source);
@@ -791,10 +1002,8 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           if(!data.preserveStructureLock)importedStructureLock=undefined;
           clearTimeout(startTimer);
           ready = true;
-          frame.inert=false;
-          delete frame.dataset.opening;
-          surface.removeAttribute('aria-busy');
-          notice.hidden = true;
+          if (!opening?.engaged || (fullRequested && !dirtyAfterWrite() && nativeVersion===file.officeBlob)) showNative();
+          else {fullRequested=false;full.disabled=false;}
           display(isNew || dirty() ? 'Unsaved' : 'Saved');
           setBusy();
           scheduleSave();
@@ -818,6 +1027,7 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
           scheduleSave();
           break;
         case 'context':
+          if (opening?.engaged) {contextWaiter?.finish();break;}
           excerpt = data.text;
           sheetPreview = data.sheetPreview;
           contextWaiter?.finish();
@@ -837,19 +1047,26 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
   }
   // Transfer the port only after this particular iframe has installed its listener.
   // A load event can also belong to the iframe's initial empty document.
-  surface.append(notice);
+  surface.append(notice,openingPanel);
   startFrame();
+  void beginOpening();
+  queueMicrotask(()=>{
+    if (disposed) return;
+    if (ready && !opening && document.activeElement===$('file-path')?.querySelector('button'))
+      frame.contentDocument?.querySelector('#qtcanvas')?.focus({preventScroll:true});
+    else focusOpening();
+  });
   return {
     type:file.type, trigger, form, readFile, dirty, prepareQueryRefresh, isNew: () => isNew,
     assistantBase(current) {
-      if(isNew || pending || leaving || name.value.trim()!==file.name)throw Error('Finish saving the file before changing its details.');
+      if(isNew || openingDirty() || openingWrite || pending || leaving || name.value.trim()!==file.name)throw Error('Finish saving the file before changing its details.');
       if(JSON.stringify(previous)!==JSON.stringify(current))throw Error('Reopen the latest version of this file before changing it.');
       return current;
     },
     acceptAssistantFile(updated) {
       file=previous=updated;name.value=updated.name;
     },
-    busy: () => Boolean(pending),
+    busy: () => Boolean(pending || openingWrite),
     requestContext, readChartWorksheet, scheduleSave, saveForInsertion,
     readScoutSelection, applyScoutSelection,
     async buildScoutPivot(plan){
@@ -864,7 +1081,14 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       return {file:saved,result};
     },
     saveBeforeLeave() {
-      if (!ready) return;
+      if (opening && (openingWrite || dirtyAfterWrite())) {
+        if (!autosaveEnabled()) return openingWrite ? openingWrite.then(()=>!dirtyAfterWrite() || workspaceConfirm('Discard unsaved changes?', 'Discard')) : undefined;
+        openingPanel.inert=true;name.readOnly=true;
+        return saveOpening().then(()=>true,error=>{
+          openingPanel.inert=false;name.readOnly=false;workspaceAlert(error.message);throw error;
+        });
+      }
+      if (opening || !ready) return;
       if (!name.validity.valid) return;
       clearTimeout(autosaveTimer);
       frame.inert = true;
@@ -875,14 +1099,26 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       });
     },
     dispose() {
-      actions.remove();
+      discardOpening();actions.remove();
       disposed = true;insertionWaiter?.(Error('The editor closed before saving.'));
       chartReads.abort(Error('The worksheet closed before the chart data was read.'));
       window.removeEventListener('message',frameListening);
       contextWaiter?.finish();
       clearTimeout(startTimer);
       clearTimeout(autosaveTimer);
-      stopFrame();
+      if (closedClean && !startupFailed && ready && !isNew && file.officeBlob && frame.isConnected && document.body.moveBefore &&
+          !file.sharedDocument && !existingSharedId(file) && !sharedEditingSessions.has(file.id)) {
+        frame.inert=true;
+        frame.className='office-idle-engine';
+        frame.setAttribute('aria-hidden','true');
+        document.body.moveBefore(frame,null);
+        const idle={frame,channel,connected:true,snapshot:{id:file.id,key:file.officeBlob,updated:file.updated,
+          revision:savedRevision,structureLock:importedStructureLock}};
+        channel.port1.onmessage=({data})=>{
+          if (['changed','error','formula-edit','cell-edit'].includes(data.kind)) idle.discard();
+        };
+        retainOfficeEngine(idle);
+      } else stopFrame();
     }
   };
 }

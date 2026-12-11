@@ -80,7 +80,8 @@ async function verify(browser,url) {
     const title='Native '+type;
     await openNew(type,title);
     const frame=page.frameLocator('.office-frame');
-    await frame.getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:120000});
+    await page.locator('.office-frame:not([data-opening])').waitFor({timeout:120000});
+    await frame.getByRole('tab',{name:'Home',exact:true}).waitFor();
     await page.waitForFunction(()=>!document.querySelector('.native-file-actions [aria-label="Save"]').disabled);
     await toggle.click();
     await page.getByLabel('File name').fill(title+' edited');

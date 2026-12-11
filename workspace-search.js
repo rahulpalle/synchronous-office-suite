@@ -18,7 +18,7 @@ function initializeWorkspaceSearch() {
     for (const file of available) {
       if (query && !(file.sharedDocument ? file.name.toLowerCase().includes(query) : fileMatchesQuery(file, query))) continue;
       results.push({
-        name:file.name, type:file.assistantChat ? 'Scout chat' : file.type,
+        file, name:file.name, type:file.assistantChat ? 'Scout chat' : file.type,
         glyph:types[file.type][0], time:libraryFileTime(file),
         open:() => file.sharedDocument ? betaOpenShared(file) : openWorkspaceFile(file)
       });
@@ -49,6 +49,7 @@ function initializeWorkspaceSearch() {
       const row = element('li');
       const action = button('', () => { close(); item.open(); }, 'workspace-search-result');
       action.append(outlineIcon(item.glyph),element('span',item.name),element('small',item.type));
+      warmOfficeOnIntent(action,item.file);
       row.append(action);
       return row;
     }));

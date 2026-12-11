@@ -2,6 +2,10 @@
 const canvas = document.getElementById('qtcanvas');
 const asset = name => new URL(name, location.href).href;
 const runtimeScript = document.currentScript.dataset.runtime || 'runtime/soffice.js';
+const runtimeAssets={
+  'soffice.wasm':document.currentScript.dataset.wasm || 'soffice.dark.wasm?v=cac5e88c6d01',
+  'soffice.data':document.currentScript.dataset.data || 'soffice.data'
+};
 let host;
 let officeThread;
 let editorReleased=false;
@@ -328,7 +332,7 @@ var Module = {
     }
   }],
   uno_scripts: [asset('vendor/zeta.js'), asset('editor-theme.js'), asset('choice-dialog.js'), asset('../office-package.js'), asset('thread.js')],
-  locateFile: path => asset('runtime/' + (path === 'soffice.wasm' ? 'soffice.dark.wasm?v=cac5e88c6d01' : path)),
+  locateFile: path => asset('runtime/' + (runtimeAssets[path] || path)),
   onAbort: () => notify({ kind: 'error', message: 'The office engine stopped. Reopen the file to try again.' })
 };
 canvas.addEventListener('contextmenu', event => event.preventDefault());

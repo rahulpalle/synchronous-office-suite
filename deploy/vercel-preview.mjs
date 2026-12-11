@@ -48,10 +48,17 @@ const runtime=await readFile(join(office,'runtime','soffice.js'));
 const runtimeHash=createHash('sha256').update(runtime).digest('hex').slice(0,16);
 const runtimeName='soffice.'+runtimeHash+'.js';
 await writeFile(join(files,'office','runtime',runtimeName),runtime);
+// Stable, content-addressed URLs let repeat visits use the local 58 MB runtime cache.
+const binaries=await Promise.all([['wasm','soffice.dark.wasm','application/wasm'],['data','soffice.data','application/octet-stream']].map(async ([key,name,mime])=>{
+  const bytes=await readFile(join(office,'runtime',name));
+  const hash=createHash('sha256').update(bytes).digest('hex').slice(0,16);
+  return {key,name,mime,url:'soffice.'+hash+'.'+key};
+}));
+const binaryAttributes=binaries.map(b=>'data-'+b.key+'="'+b.url+'"').join(' ');
 const frameHtml=await readFile(join(office,'frame.html'),'utf8');
 const frameScript='<script src="frame.js"';
 if(!frameHtml.includes(frameScript))throw Error('The editor bootstrap script is missing.');
-await writeFile(join(files,'office','frame.html'),frameHtml.replace(frameScript,'<script data-runtime="runtime/'+runtimeName+'" src="frame.js"'));
+await writeFile(join(files,'office','frame.html'),frameHtml.replace(frameScript,'<script data-runtime="runtime/'+runtimeName+'" '+binaryAttributes+' src="frame.js"'));
 await writeFile(join(files,'preview-mode.js'),'window.synchronousStaticPreview = true;\n');
 const storageScript='<script src="account-storage.js" defer>';
 if(!html.includes(storageScript))throw Error('The workspace storage script is missing.');
@@ -60,6 +67,8 @@ await writeFile(join(output,'config.json'),JSON.stringify({
   version:3,crons:[{path:'/api/sheet-refresh',schedule:'0 7 * * *'}],routes:[
     {src:'/(.*)',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},continue:true},
     {src:'^/office/runtime/soffice\\.'+runtimeHash+'\\.js$',headers:{'Cache-Control':'public, max-age=31536000, immutable','Cross-Origin-Resource-Policy':'same-origin'},continue:true},
+    ...binaries.map(({name,mime,url})=>({src:'^/office/runtime/'+url.replaceAll('.','\\.')+'$',dest:'/office/runtime/'+name,
+      headers:{'Cache-Control':'public, max-age=31536000, immutable','Content-Encoding':'br','Content-Type':mime,'Cross-Origin-Resource-Policy':'same-origin'}})),
     {src:'/office/transfer\\.html$',headers:{'Cross-Origin-Opener-Policy':'unsafe-none'},continue:true},
     {src:'/office/runtime/soffice\\.dark\\.wasm$',headers:{'Content-Encoding':'br','Content-Type':'application/wasm'},continue:true},
     {src:'/office/runtime/soffice\\.data$',headers:{'Content-Encoding':'br','Content-Type':'application/octet-stream'},continue:true},

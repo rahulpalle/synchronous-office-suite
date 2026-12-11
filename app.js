@@ -901,7 +901,7 @@ function renderHome() {
   const eventDate = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
   const homePreviewLimit = 3;
   const fileRows = items => items.slice(0, homePreviewLimit).map(file => ({
-    title:file.name, icon:types[file.type]?.[0], detail:file.updated ? date.format(file.updated) : '',
+    file, title:file.name, icon:types[file.type]?.[0], detail:file.updated ? date.format(file.updated) : '',
     open:() => openWorkspaceFile(file)
   }));
   const recordRows = items => items.slice(0, homePreviewLimit).map(record => ({
@@ -925,9 +925,10 @@ function renderHome() {
       return panel;
     }
     const list = element('ul');
-    for (const {title, icon:rowIcon, detail, open} of rows.slice(0, homePreviewLimit)) {
+    for (const {title, icon:rowIcon, detail, open, file} of rows.slice(0, homePreviewLimit)) {
       const row = element('li');
       const item = button('', open, 'home-item');
+      warmOfficeOnIntent(item,file);
       item.append(outlineIcon(rowIcon || icon));
       item.append(element('span', title, 'home-item-title'));
       if (detail) item.append(element('time', detail));
@@ -1105,6 +1106,8 @@ function render() {
     return;
   }
   const kind = sidebarTypes.find(type => types[type][1] === view);
+  if (officeDefaults[kind]) prepareOfficeEngine();
+  if (kind==='Chart') chartLibrary('plot').catch(()=>{});
   const matches = files.filter(file => {
     if (view === 'Trash') return file.trash?.root === file.id;
     if (file.trash) return false;
@@ -1256,6 +1259,7 @@ function libraryFileEntry(file, useGrid, customPreview) {
     else openWorkspaceFile(file);
   }, useGrid ? 'library-card-open' : 'flat file-name');
   open.setAttribute('aria-label', file.name);
+  warmOfficeOnIntent(entry,file);
   const nameLabel = element('span', file.name, 'library-filename');
   const preview = view === 'Chats' && file.assistantChat && file.content.at(-1);
   if (useGrid) {
