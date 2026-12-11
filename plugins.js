@@ -129,6 +129,7 @@ try {
   addedPlugins = new Set();
 }
 let pluginCategory = 'All apps';
+let selectedPlugin;
 let pluginSort = 'By category';
 const pluginPageSize = 96;
 let pluginPageLimit = pluginPageSize;
@@ -152,7 +153,8 @@ async function refreshPluginAccounts() {
       accounts[key]?.connected !== pluginAccounts[key]?.connected ||
       accounts[key]?.configured !== pluginAccounts[key]?.configured);
     pluginAccounts = accounts;
-    if (changed && !$('plugin-catalog').hidden) renderPluginCatalog();
+    if(changed && selectedPlugin)renderPluginDetail(selectedPlugin);
+    else if(changed && !$('plugin-catalog').hidden)renderPluginCatalog();
   } catch {
     // Shortcut management is still available if account status cannot load.
   }
@@ -193,7 +195,7 @@ function setPluginAdded(app, add) {
   }
   addedPlugins = next;
   renderPluginCatalog();
-  if ($('plugin-detail').open) renderPluginDetail(app);
+  if(selectedPlugin?.name===app.name)renderPluginDetail(app);
 }
 
 const pluginScoutExamples = {
@@ -201,6 +203,11 @@ const pluginScoutExamples = {
     ['Summarize a thread','Summarize the Gmail thread I paste below. List decisions, open questions, and the next follow-up.'],
     ['Draft an email reply','Draft a concise reply to the Gmail message I paste below. Acknowledge the request and give a clear next step.'],
     ['Track follow-ups','Turn the email thread I paste below into a table with action, owner, due date, and source message.']
+  ],
+  'Google Meet': [
+    ['Write a meeting recap','Turn the Google Meet notes I paste below into a short recap with decisions, owners, and due dates.'],
+    ['Plan the next meeting','Draft an agenda from the open questions in the meeting notes I paste below. Allocate time and list who should prepare each item.'],
+    ['Draft a follow-up','Draft a follow-up email from the meeting notes I paste below. Include confirmed next steps and questions that need an answer.']
   ],
   'Google Drive': [['Compare documents','Compare the documents I attach from Google Drive. List agreements, conflicting details, and open questions.']],
   'Google Calendar': [['Plan the week','Use the events I paste below to flag conflicts, group meetings by project, and find two focus blocks.']],
@@ -219,12 +226,15 @@ function managePluginAccount(app) {
     'Microsoft OneNote': () => {navigate('Notes');oneNoteDialog();}
   };
   if (!workspaceHasServer || !routes[app.name]) return;
-  if ($('plugin-detail').open) $('plugin-detail').close();
   routes[app.name]();
 }
 
+function openPluginDetail(app) {
+  navigate('Plugins',null,app);
+  $('plugin-detail-title')?.focus();
+}
+
 function startPluginScout(prompt) {
-  $('plugin-detail').close();
   openAssistantThread(null);
   const composer=$('assistant-prompt');
   composer.value=prompt;
@@ -232,15 +242,17 @@ function startPluginScout(prompt) {
 }
 
 function renderPluginDetail(app) {
-  const detail=$('plugin-detail-body');
-  $('plugin-detail-title').textContent=app.name;
+  const detail=$('plugin-detail');
   const added=addedPlugins.has(app.name);
   const accountKey=pluginAccountKeys.get(app.name);
   const account=pluginAccounts[accountKey];
   const hasAccountTools=Boolean(workspaceHasServer && accountKey);
   const identity=element('div','','plugin-detail-identity');
   const description=element('div');
-  description.append(element('strong',app.name),element('p',app.description));
+  const title=element('h1',app.name);
+  title.id='plugin-detail-title';
+  title.tabIndex=-1;
+  description.append(title,element('p',app.description));
   identity.append(pluginIcon(app),description);
   const actions=element('div','','plugin-detail-actions');
   actions.append(button('Try in Scout',()=>startPluginScout('Help me with '+app.name+'. '),'primary'),
@@ -264,7 +276,8 @@ function renderPluginDetail(app) {
   }
   examples.append(rows,element('p','Examples open as editable prompts in Scout. Paste or attach the material you want Scout to use.'));
 
-  const info=element('aside','','plugin-detail-info');
+  const appSection=element('section','','plugin-detail-section');
+  const info=element('section','','plugin-detail-section plugin-detail-info');
   const launch=element('a','Open app ↗','plugin-launch');
   launch.href=app.url;
   launch.target='_blank';
@@ -289,12 +302,15 @@ function renderPluginDetail(app) {
       information.append(element('dt',label),value);
     }
   }
-  info.append(element('h2','App'),appRow,element('h2','Information'),information);
+  appSection.append(element('h2','Apps'),appRow);
+  info.append(element('h2','Information'),information);
   const intro=element('div','','plugin-detail-intro');
   intro.append(identity,actions);
-  const columns=element('div','','plugin-detail-columns');
-  columns.append(examples,info);
-  detail.replaceChildren(intro,columns);
+  const back=button('‹ All plugins',()=>{
+    navigate('Plugins');
+    $('plugin-search').focus();
+  },'plugin-detail-back');
+  detail.replaceChildren(back,intro,examples,appSection,info);
 }
 
 function catalogOptions(target, menuId, options, selected, update) {
@@ -366,10 +382,7 @@ function renderPluginCatalog() {
     section.append(grid);
     for (const app of previewCategories ? apps.slice(0, 6) : apps) {
       const row = element('div','','plugin-row');
-      const showDetails = () => {
-        renderPluginDetail(app);
-        $('plugin-detail').showModal();
-      };
+      const showDetails = () => openPluginDetail(app);
       const entry = button('', showDetails, 'plugin-entry');
       entry.append(pluginIcon(app), pluginIdentity(app));
       const account = pluginAccounts[pluginAccountKeys.get(app.name)];

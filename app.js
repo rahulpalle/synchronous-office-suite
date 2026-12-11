@@ -330,11 +330,12 @@ function icon(type) {
   node.setAttribute('aria-hidden', 'true');
   return node;
 }
-function navigate(next, parent = null) {
-  if (!closeEditor(()=>navigate(next,parent))) return;
+function navigate(next, parent = null, plugin = null) {
+  if (!closeEditor(()=>navigate(next,parent,plugin))) return;
   const changed = view !== next || folder !== parent;
   library = libraryDefaults();
   view = next;
+  selectedPlugin = plugin;
   folder = parent;
   $('search').value = '';
   $('search-box').hidden = true;
@@ -970,9 +971,7 @@ function renderHome() {
   const pluginRow = element('div', '', 'home-plugin-row');
   for (const app of shownPlugins) {
     const shortcut = button('', () => {
-      navigate('Plugins');
-      renderPluginDetail(app);
-      $('plugin-detail').showModal();
+      openPluginDetail(app);
     });
     shortcut.title = app.name;
     shortcut.setAttribute('aria-label', app.name + ' in Plugins');
@@ -1076,7 +1075,8 @@ function render() {
   const home = view === 'Home' && !folder && !query;
   $('home-grid').hidden = !home;
   $('workspace-content').classList.toggle('calendar-content', view === 'Calendar');
-  $('plugin-catalog').hidden = !plugins;
+  $('plugin-detail').hidden = !plugins || !selectedPlugin;
+  $('plugin-catalog').hidden = !plugins || Boolean(selectedPlugin);
   $('connector').hidden = !connector && !notes && !messages && !activity && !shared;
   $('file-section').hidden = Boolean(connector) || plugins || home || notes || messages || activity || shared;
   $('folders').replaceChildren();
@@ -1085,7 +1085,8 @@ function render() {
   $('file-section').querySelector('.library-toolbar')?.remove();
   if (plugins) {
     refreshPluginAccounts();
-    renderPluginCatalog();
+    if(selectedPlugin)renderPluginDetail(selectedPlugin);
+    else renderPluginCatalog();
     return;
   }
   if (shared) { renderSharedLibrary($('local-workspace')); return; }
