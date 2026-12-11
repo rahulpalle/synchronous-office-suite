@@ -195,6 +195,30 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-identity strong{font-size:14px}
 .plugin-identity span,.catalog-empty{font-size:12px;color:var(--muted)}
 .plugin-launch{color:var(--text);display:inline-flex;align-items:center;padding:8px}
+#plugin-detail{width:min(850px,calc(100% - 24px));border-radius:16px}
+.plugin-detail-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.plugin-detail-identity>.plugin-icon{width:48px;height:48px}
+.plugin-detail-identity>.plugin-icon img{width:36px;height:36px}
+.plugin-detail-identity strong{font-size:21px;line-height:1.15}
+.plugin-detail-identity p{margin:2px 0 0;font-size:13px}
+.plugin-detail-actions{display:flex;flex-wrap:wrap;gap:6px}
+.plugin-detail-actions button{padding:6px 10px;font-size:12px}
+.plugin-detail-columns{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px}
+.plugin-detail-columns>section,.plugin-detail-info{min-width:0;padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--chrome)}
+.plugin-detail-columns h2{font-size:14px;margin:0 0 10px}
+.plugin-example-list{display:grid;gap:6px}
+.plugin-example{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:start;padding:8px 10px;background:transparent}
+.plugin-example>span:first-child{display:grid;gap:2px}
+.plugin-example strong,.plugin-example-arrow{font-size:13px}
+.plugin-example>span:first-child>span,.plugin-use-cases p{font-size:12px;color:var(--muted)}
+.plugin-use-cases p{margin:10px 0 0}
+.plugin-detail-app{display:flex;align-items:center;gap:6px;margin-bottom:14px}
+.plugin-detail-app .plugin-launch{white-space:nowrap;font-size:12px;padding:4px}
+.plugin-detail-info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;margin:0;font-size:12px;overflow-wrap:anywhere}
+.plugin-detail-info dt{color:var(--muted)}
+.plugin-detail-info dd{margin:0}
+.plugin-detail-info dd a{color:inherit}
+@media(max-width:600px){.plugin-detail-columns{grid-template-columns:minmax(0,1fr)}}
 #sidebar-toggle{background:transparent;color:var(--nav-icon)}
 #sidebar-toggle:is(:hover,:focus-visible){background:var(--chrome-hover);color:var(--nav-icon-hover)}
 .home-grid{--home-card-height:146px;--home-card-icon-size:18px;--home-shortcut-icon-size:20px;--home-row-height:29px;--home-plugin-size:20px;display:grid;gap:12px;min-width:0}

@@ -196,18 +196,21 @@ function setPluginAdded(app, add) {
   if ($('plugin-detail').open) renderPluginDetail(app);
 }
 
-function renderPluginDetail(app) {
-  const detail = $('plugin-detail-body');
-  $('plugin-detail-title').textContent = app.name;
-  const identity = element('div', '', 'plugin-detail-identity');
-  identity.append(pluginIcon(app), pluginIdentity(app));
-  const added = addedPlugins.has(app.name);
-  const actions = element('div', '', 'actions');
-  const launch = element('a', 'Open app ↗', 'plugin-launch');
-  launch.href = app.url;
-  launch.target = '_blank';
-  launch.rel = 'noopener noreferrer';
-  actions.append(button(added ? 'Remove from Added' : 'Add to workspace', () => setPluginAdded(app, !added), added ? '' : 'primary'), launch);
+const pluginScoutExamples = {
+  Gmail: [
+    ['Summarize a thread','Summarize the Gmail thread I paste below. List decisions, open questions, and the next follow-up.'],
+    ['Draft an email reply','Draft a concise reply to the Gmail message I paste below. Acknowledge the request and give a clear next step.'],
+    ['Track follow-ups','Turn the email thread I paste below into a table with action, owner, due date, and source message.']
+  ],
+  'Google Drive': [['Compare documents','Compare the documents I attach from Google Drive. List agreements, conflicting details, and open questions.']],
+  'Google Calendar': [['Plan the week','Use the events I paste below to flag conflicts, group meetings by project, and find two focus blocks.']],
+  Slack: [['Write a handoff','Turn the Slack notes I paste below into a handoff with decisions, owners, and follow-ups.']],
+  GitHub: [['Prepare release notes','Turn the pull request summaries I paste below into release notes grouped by features, fixes, and breaking changes.']],
+  Figma: [['Write a design handoff','Turn the Figma review notes I paste below into an implementation checklist with states and acceptance criteria.']],
+  Notion: [['Summarize project notes','Turn the Notion project notes I paste below into a brief with decisions, owners, and next steps.']]
+};
+
+function managePluginAccount(app) {
   const routes = {
     'Google Drive': () => browseCloudFiles('drive'), 'Microsoft OneDrive': () => browseCloudFiles('onedrive'),
     'Gmail': () => {activeMailbox='gmail';navigate('Email');},
@@ -215,9 +218,83 @@ function renderPluginDetail(app) {
     'Google Calendar': () => {navigate('Calendar');calendarAccounts();},
     'Microsoft OneNote': () => {navigate('Notes');oneNoteDialog();}
   };
-  const integration=workspaceHasServer && routes[app.name];
-  if (integration) actions.append(button('Manage account',()=>{$('plugin-detail').close();integration();}));
-  detail.replaceChildren(identity, element('p', integration ? 'Manage this account in Synchronous.' : 'Adding this app saves a shortcut in your workspace.'), actions);
+  if (!workspaceHasServer || !routes[app.name]) return;
+  if ($('plugin-detail').open) $('plugin-detail').close();
+  routes[app.name]();
+}
+
+function startPluginScout(prompt) {
+  $('plugin-detail').close();
+  openAssistantThread(null);
+  const composer=$('assistant-prompt');
+  composer.value=prompt;
+  composer.focus();
+}
+
+function renderPluginDetail(app) {
+  const detail=$('plugin-detail-body');
+  $('plugin-detail-title').textContent=app.name;
+  const added=addedPlugins.has(app.name);
+  const accountKey=pluginAccountKeys.get(app.name);
+  const account=pluginAccounts[accountKey];
+  const hasAccountTools=Boolean(workspaceHasServer && accountKey);
+  const identity=element('div','','plugin-detail-identity');
+  const description=element('div');
+  description.append(element('strong',app.name),element('p',app.description));
+  identity.append(pluginIcon(app),description);
+  const actions=element('div','','plugin-detail-actions');
+  actions.append(button('Try in Scout',()=>startPluginScout('Help me with '+app.name+'. '),'primary'),
+    button(added?'Remove shortcut':'Add to workspace',()=>setPluginAdded(app,!added)));
+  if(hasAccountTools)actions.append(button('Account settings',()=>managePluginAccount(app)));
+
+  const examples=element('section','','plugin-use-cases');
+  examples.append(element('h2','Try an example'));
+  const prompts=pluginScoutExamples[app.name] || [
+    ['Prepare a handoff','Use the '+app.name+' notes I paste below to write a handoff with a summary, decisions, and next steps.']
+  ];
+  const rows=element('div','','plugin-example-list');
+  for(const [title,prompt] of prompts){
+    const option=button('',()=>startPluginScout(prompt),'plugin-example');
+    const copy=element('span');
+    copy.append(element('strong',title),element('span',prompt));
+    const arrow=element('span','→','plugin-example-arrow');
+    arrow.setAttribute('aria-hidden','true');
+    option.append(copy,arrow);
+    rows.append(option);
+  }
+  examples.append(rows,element('p','Examples open as editable prompts in Scout. Paste or attach the material you want Scout to use.'));
+
+  const info=element('aside','','plugin-detail-info');
+  const launch=element('a','Open app ↗','plugin-launch');
+  launch.href=app.url;
+  launch.target='_blank';
+  launch.rel='noopener noreferrer';
+  const appRow=element('div','','plugin-detail-app');
+  appRow.append(pluginIcon(app),pluginIdentity(app),launch);
+  const information=element('dl');
+  for(const [label,value] of [
+    ['Category',app.group],
+    ['Workspace shortcut',added?'Added':'Available'],
+    ['Account',account?.connected?'Connected':hasAccountTools?'Account setup available':'Opens on the provider’s site']
+  ])information.append(element('dt',label),element('dd',value));
+  if(app.name==='Gmail'){
+    information.append(element('dt','Provider'),element('dd','Google'));
+    for(const [label,url] of [['Privacy','https://policies.google.com/privacy'],['Terms','https://policies.google.com/terms']]){
+      const link=element('a',label+' ↗');
+      link.href=url;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      const value=element('dd');
+      value.append(link);
+      information.append(element('dt',label),value);
+    }
+  }
+  info.append(element('h2','App'),appRow,element('h2','Information'),information);
+  const intro=element('div','','plugin-detail-intro');
+  intro.append(identity,actions);
+  const columns=element('div','','plugin-detail-columns');
+  columns.append(examples,info);
+  detail.replaceChildren(intro,columns);
 }
 
 function catalogOptions(target, menuId, options, selected, update) {
@@ -297,7 +374,7 @@ function renderPluginCatalog() {
       entry.append(pluginIcon(app), pluginIdentity(app));
       const account = pluginAccounts[pluginAccountKeys.get(app.name)];
       const managed = account?.configured || account?.connected ? account.connected : addedPlugins.has(app.name);
-      const action = button('', managed || account?.configured ? showDetails : () => {
+      const action = button('', managed ? showDetails : account?.configured ? () => managePluginAccount(app) : () => {
         setPluginAdded(app,true);
         results.querySelectorAll('.plugin-row-action').forEach(control=>{
           if(control.getAttribute('aria-label')==='Manage '+app.name)control.focus();
