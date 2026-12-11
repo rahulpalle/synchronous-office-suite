@@ -490,24 +490,6 @@ function localAssistantReply(prompt, scope, attachments, conversation) {
   return sections.join('\n\n') || 'There is no content in the selected context yet.';
 }
 
-function scoutClockReply(prompt,now=new Date()) {
-  const question=prompt.trim().replace(/[?!.,]+$/,'').replace(/^(?:(?:hey\s+)?scout[, ]+|please\s+|(?:can|could) (?:you|u)\s+)+/i,'');
-  const match=/^(?:what time is it|what(?:['’]?s| is) (?:the |my )?(?:current |local )?time|(?:check|tell me|show me) (?:the |my )?(?:current |local )?time|time)(?: right now| now)?(?: (?:in|at|for) (.+?))?(?: right now| now| please)?$/i.exec(question);
-  if(!match)return '';
-  const place=match[1]?.trim();
-  let zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const namedPlace=place && !/^(?:here|my (?:location|time ?zone))$/i.test(place);
-  if(namedPlace){
-    const city=place.toLowerCase().replaceAll(' ','_');
-    const matches=Intl.supportedValuesOf?.('timeZone').filter(id=>id.split('/').at(-1).toLowerCase()===city) || [];
-    zone=matches.length===1 ? matches[0] : place;
-  }
-  try{
-    const time=new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(now);
-    return 'It’s '+time+(namedPlace && zone!==place?' in '+place:'')+'.';
-  }catch{return '';}
-}
-
 function scoutPivotPlan(prompt, sources) {
   if(!/^(?:(?:please|can you|could you)\s+)*(?:build|create|make|generate|insert|add)\b/i.test(prompt) ||
       !/\bpivot\s*(?:table|chart)/i.test(prompt) || !/\bcharts?\b/i.test(prompt))return;
@@ -987,23 +969,25 @@ const scoutErrorMessage=error=>internalScoutError(error)?'Something went wrong. 
 async function sendAssistantMessage(value) {
   const thread=assistantThreadId;
   try {
-    if(value.trim() && workspaceStaticPreview && workspacePreference('assistantModel')===':auto' && resolvedAssistantModel()==='local'){
+    const clock=scoutClockReply(value);
+    if(!clock && value.trim() && workspaceStaticPreview && workspacePreference('assistantModel')===':auto' && resolvedAssistantModel()==='local'){
       await loadAssistantModels();
       if(assistantThreadId!==thread || $('assistant-panel').inert) return;
     }
-    await runAssistantMessage(value);
+    await runAssistantMessage(value,clock);
   }
   catch(error){
     if(assistantThreadId===thread)$('assistant-status').textContent=scoutErrorMessage(error);
   }
 }
 
-async function runAssistantMessage(value) {
+async function runAssistantMessage(value,clock) {
   const submittedPrompt = value.trim();
   const conversation=assistantConversation();
   const priorMessages=conversation?.content || [];
   const unfinished=isScoutResumePrompt(submittedPrompt) ? unfinishedScoutMessage(priorMessages) : null;
   const prompt=unfinished?.text || submittedPrompt;
+  if(unfinished)clock=scoutClockReply(prompt);
   if (!prompt) return;
   const pending=assistantRequests.get(assistantThreadId);
   if(pending){
@@ -1017,9 +1001,9 @@ async function runAssistantMessage(value) {
   const contextEditor = activeEditor;
   const readingMode = assistantReadingMode();
   const useSelection=readingMode==='selection';
-  let scope = assistantScope();
-  const attached = [...assistantAttachments.values()].map(source=>({...source}));
-  if(unfinished?.sources?.length && !attached.length){
+  let scope = clock?null:assistantScope();
+  const attached = clock?[]:[...assistantAttachments.values()].map(source=>({...source}));
+  if(!clock && unfinished?.sources?.length && !attached.length){
     for(const source of unfinished.sources){
       const file=source.fileId && files.find(file=>file.id===source.fileId && !file.trash);
       if(source.reattach || (source.fileId && !file)){
@@ -1092,7 +1076,6 @@ async function runAssistantMessage(value) {
   $('assistant-status').textContent = '';
   let committed=false;
   try {
-    const clock=!useSelection && !attached.length && scoutClockReply(prompt);
     if(clock){
       if(!writeAssistantMessage(assistantConversation(id),'assistant',clock))throw Error('Could not save the reply.');
       return;

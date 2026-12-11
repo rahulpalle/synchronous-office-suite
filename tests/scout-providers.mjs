@@ -57,6 +57,28 @@ test('Scout routes OpenAI and Claude through the same selected-file and artifact
   }
 });
 
+test('a simple clock request gets displayable text even from a guest tab predating clock tools',async()=>{
+  let providerCalls=0;
+  const handler=createScoutHandler({anthropicKey:'fixture',models:['claude-opus-5-5'],queryModel:async()=>{
+    providerCalls++;
+    return Response.json({content:[{type:'tool_use',name:'get_current_time',input:{zones:['UTC']}}]});
+  }});
+  for(const [prompt,timeZone,expectedZone,visitorZone] of [
+    ['what time is it?',undefined,'UTC'],['what time is it?',undefined,'Europe/Paris','Europe/Paris'],
+    ['can u tell me the time rn','America/New_York','America/New_York','Europe/Paris'],
+    ['time in Tokyo please',undefined,'Asia/Tokyo']
+  ]){
+    const body={model:'claude-opus-5-5',context:'',messages:[{role:'user',content:prompt}],timeZone};
+    const start=Date.now();
+    const result=await handler({method:'POST',headers:{'content-type':'application/json','x-vercel-ip-timezone':visitorZone},scoutGuest:true,body},
+      new EventEmitter(),'/api/assistant',(status,value)=>({status,value}));
+    assert.equal(result.status,200);
+    const format=new Intl.DateTimeFormat(undefined,{timeZone:expectedZone,hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+    assert.ok([start,Date.now()].some(now=>result.value.text?.includes(format.format(now))),JSON.stringify(result.value));
+  }
+  assert.equal(providerCalls,0);
+});
+
 test('Scout supplies real zoned clocks and isolates cited searches from conversation data',async()=>{
   let sent,answer;
   const handler=createScoutHandler({apiKey:'fixture',anthropicKey:'fixture',models:['gpt-6.2-sol','claude-opus-5-5'],
@@ -67,6 +89,7 @@ test('Scout supplies real zoned clocks and isolates cited searches from conversa
   answer={content:[{type:'tool_use',name:'get_current_time',input:{zones:['Asia/Kathmandu','Europe/London']}}]};
   const clock=await call('claude-opus-5-5',{},true);
   assert.deepEqual(clock.value.clockZones,['Asia/Kathmandu','Europe/London']);
+  assert.match(clock.value.text,/Kathmandu.+\d:\d{2}[\s\S]+London.+\d:\d{2}/);
   answer={content:[{type:'text',text:'Clock result.'}]};
   await call('claude-opus-5-5',clock.value,true);
   assert.match(sent.system,/Asia\/Kathmandu = .+Europe\/London = /);

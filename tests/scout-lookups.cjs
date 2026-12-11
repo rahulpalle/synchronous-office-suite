@@ -47,18 +47,50 @@ async function main() {
       await page.locator('#assistant-send').click();
     };
     const reply = page.locator('#assistant-thread .assistant-assistant');
-    await ask('What time is it in Tokyo?');
-    await reply.first().waitFor();
-    const format = new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',hour:'numeric',minute:'2-digit'});
-    const time = await reply.first().innerText();
-    assert.ok([Date.now(),Date.now()-60000].some(value=>time.includes(format.format(value))),time);
-    assert.match(time,/Tokyo/);
-    assert.equal(posts,0);
-    console.log('PASS Tokyo clock answered from the browser without a model request');
+    async function checkClock(prompt,zone) {
+      const before=await reply.count();
+      const start=Date.now();
+      await ask(prompt);
+      await reply.nth(before).waitFor({timeout:7000});
+      const format=new Intl.DateTimeFormat('en-US',{timeZone:zone,hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+      const text=await reply.nth(before).innerText();
+      assert.ok([start,Date.now()].some(value=>text.includes(format.format(value))),text);
+      assert.equal(await page.locator('#assistant-status').textContent(),'');
+      assert.equal(await page.locator('#assistant-thread .assistant-progress').count(),0);
+      assert.equal(posts,0);
+      return text;
+    }
+    assert.match(await checkClock('What time is it in Tokyo?','Asia/Tokyo'),/Tokyo/);
+    await page.evaluate(()=>{
+      setWorkspacePreference('assistantContext','workspace');
+      const file=create('Note','Clock context example','Sample notes');
+      save([...files,file]);
+      writeAssistantMessage(assistantConversation(),'assistant','Created Clock context example.',{links:[{id:file.id,name:file.name}]});
+      syncAssistantConversation();
+    });
+    await checkClock('What time is it?','America/New_York');
+    assert.deepEqual(await page.evaluate(()=>assistantConversation().content.at(-2).sources),[]);
+    await checkClock('can u tell me the time rn','America/New_York');
+    console.log('PASS guest clock returned local and Tokyo times, including after a file result, with zero model requests');
 
+    if(process.env.SCOUT_CLOCK_ONLY==='1'){
+      const endpoint=process.env.SCOUT_LIVE_LOOKUP_URL?'/api/collab?space=files&action=scout':'/api/assistant';
+      const model=await page.evaluate(()=>resolvedAssistantModel());
+      const legacy=await page.request.post(base+endpoint,{headers:{origin:new URL(base).origin},data:{
+        model,context:'',messages:[{role:'user',content:'what time is it?'}]
+      }});
+      const result=await legacy.json();
+      assert.equal(legacy.status(),200,JSON.stringify(result));
+      assert.match(result.text,/\d{1,2}:\d{2}/);
+      assert.ok(!result.clockZones);
+      console.log('PASS older guest request received a complete time answer:',result.text);
+      return;
+    }
+
+    const previousReplies=await reply.count();
     await ask(question);
-    await page.waitForFunction(()=>document.querySelectorAll('#assistant-thread .assistant-assistant').length>1 ||
-      (!assistantRequests.size && document.querySelector('#assistant-status').textContent),null,{timeout:105000});
+    await page.waitForFunction(count=>document.querySelectorAll('#assistant-thread .assistant-assistant').length>count ||
+      (!assistantRequests.size && document.querySelector('#assistant-status').textContent),previousReplies,{timeout:105000});
     const citations = reply.locator('a.scout-web-citation');
     assert.ok(await citations.count(),await page.locator('#assistant-status').textContent() || await reply.last().innerText());
     const urls = await citations.evaluateAll(links=>links.map(link=>link.href));
