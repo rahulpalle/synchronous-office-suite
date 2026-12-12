@@ -136,6 +136,7 @@ function occurrenceChange(record, key, item) {
 }
 
 function disposeCalendar() {
+  calendarState.dateObserver?.disconnect();
   calendarState.instance?.destroy();
   calendarState.instance = null;
 }
@@ -422,6 +423,13 @@ function renderMonthCalendar(host) {
   });
   calendarState.instance = calendar;
   calendar.render();
+  // Compare the rendered date with the space between Today and the view picker.
+  const observer = new ResizeObserver(() => {
+    heading.classList.toggle('use-short-date', dateText.getBoundingClientRect().width > heading.clientWidth);
+  });
+  observer.observe(heading);
+  observer.observe(dateText);
+  calendarState.dateObserver = observer;
   attachConnectedCalendars(calendar,calendarHost,destination,search,providerWarnings,matchesTiming);
 }
 
