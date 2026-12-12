@@ -1216,9 +1216,31 @@ function pageSearchToggle(searchRow) {
     if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
-    setSearchOpen(false);
+    if (searchToggle.hidden) {
+      search.value = '';
+      search.dispatchEvent(new Event('input', {bubbles:true}));
+      if (searchRow.matches('form')) searchRow.requestSubmit();
+    } else setSearchOpen(false);
   };
   return searchToggle;
+}
+
+function fitPageSearch(toolbar, toggle, row) {
+  let inline;
+  const resize = new ResizeObserver(([entry]) => {
+    if (!entry.contentRect.width) return;
+    const wide = entry.contentRect.width >= 580;
+    if (wide === inline) return;
+    inline = wide;
+    const focused = row.contains(document.activeElement);
+    if (wide) toggle.before(row);
+    else toolbar.after(row);
+    row.hidden = !wide && !focused && !row.querySelector('input').value;
+    toggle.hidden = wide;
+    toggle.setAttribute('aria-expanded', String(!row.hidden));
+    if (focused) row.querySelector('input').focus({preventScroll:true});
+  });
+  resize.observe(toolbar);
 }
 
 function placePageSearch(toolbar) {
@@ -1227,6 +1249,7 @@ function placePageSearch(toolbar) {
   if (toolbar.matches('.catalog-toolbar')) toggle.className = 'icon-button';
   row.replaceWith(toggle);
   toolbar.after(row);
+  fitPageSearch(toolbar,toggle,row);
   return toggle;
 }
 
@@ -1349,6 +1372,7 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   syncControls();
   const group = element('div', '', 'file-library-controls');
   group.append(bar, searchRow);
+  fitPageSearch(bar,searchToggle,searchRow);
   return group;
 }
 

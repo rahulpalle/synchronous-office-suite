@@ -1270,3 +1270,22 @@ html:has(#search-box[open]){overflow:hidden}
 .workspace-search-result .outline-icon{color:var(--nav-icon)}
 .workspace-search-result:is(:hover,:focus-visible){background:var(--hover,#292929)}
 .scout-sidebar:has(#assistant-library[hidden]) #assistant-history-find{display:none}
+
+/* Size the page controls against the space left beside the sidebars. */
+:is(.library-toolbar,.catalog-toolbar) > .page-search-row{flex:1 1 180px;width:auto;min-width:80px;margin:0}
+:is(.library-toolbar,.catalog-toolbar) > button[hidden]{display:none}
+.calendar-toolbar .calendar-period,.calendar-period .calendar-controls{flex-wrap:nowrap}
+@container calendar-pane (max-width:400px){
+  .calendar-toolbar{padding-inline:3px}
+  .calendar-period .calendar-controls{margin:0;gap:0}
+  .calendar-period .calendar-controls button{min-width:0;padding-inline:2px}
+  .calendar-period .calendar-controls .ribbon-tool{width:clamp(12px,6cqi,24px)}
+  .calendar-toolbar h2{min-width:0;white-space:normal;overflow-wrap:normal;font-size:clamp(10px,4cqi,15px)}
+  .calendar-view-picker{padding-inline:1px}
+  .calendar-view-label{gap:2px;font-size:clamp(10px,4cqi,14px)}
+}
+.library-toolbar[aria-label="Meeting controls"]{container:meeting-tools / inline-size;gap:0}
+@container meeting-tools (max-width:360px){
+  .library-toolbar[aria-label="Meeting controls"] > button{flex:0 1 34px;min-width:0;padding-inline:0}
+  .library-toolbar[aria-label="Meeting controls"] > button svg{max-width:100%}
+}

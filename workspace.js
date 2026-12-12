@@ -719,20 +719,29 @@ function renderLocalWorkspace(page, host) {
     () => editRecord({type:email ? 'draft' : 'event'}));
   toolbar.append(toolbarSearch(search),newItem);
   if (page === 'Email' && workspaceHasProviderAPI) toolbar.append(mailboxSelector(null));
+  const importEmail = email && emailImportButton(mail => editRecord({type:'draft', title:mail.subject, recipient:mail.to, body:mail.body}));
   if (email) {
-    toolbar.append(emailImportButton(mail => editRecord({type:'draft', title:mail.subject, recipient:mail.to, body:mail.body})),
+    if (page !== 'Drafts') toolbar.append(importEmail);
+    toolbar.append(
       ...toolbarChoiceMenu('Filter email','filter',['All drafts','With recipients','Without recipients'],index => {recipientFilter=index;renderList();}),
       ...toolbarChoiceMenu('Sort email','sort',['Subject A–Z','Subject Z–A'],index => {subjectOrder=index;renderList();}));
   } else toolbar.append(...toolbarChoiceMenu('Filter schedule','filter',['All items','Events','Meetings'],index=>{scheduleType=index;renderList();}),
     ...toolbarChoiceMenu('Sort schedule','sort',['Earliest first','Latest first'],index=>{scheduleOrder=index;renderList();}));
-  toolbar.append(...toolbarMore(email ? 'More email actions' : 'More schedule actions', [
+  const [more, menu] = toolbarMore(email ? 'More email actions' : 'More schedule actions', [
     email ? [page==='Drafts'?'Export list':'Export drafts', () => chartExportCsv('Email drafts', [
       ['Subject','To','Body'], ...visibleRecords().map(r=>[r.title,r.recipient,r.body])])]
       : ['Export as CSV', () => chartExportCsv('Schedule', [
         ['Title','Start','End','Location'], ...visibleRecords().map(r=>[r.title,r.when,r.end,r.location])])],
     ...(email && workspaceHasProviderAPI ? [['Manage accounts',()=>openWorkspaceSettings('connections')]] : []),
     ...(!email ? [['Open calendar',()=>navigate('Calendar')]] : [])
-  ]));
+  ]);
+  if (page === 'Drafts') {
+    importEmail.textContent = 'Import email';
+    importEmail.classList.remove('ribbon-tool');
+    importEmail.addEventListener('click', () => menu.hidePopover());
+    menu.prepend(importEmail);
+  }
+  toolbar.append(more,menu);
   host.append(toolbar,list);
   placePageSearch(toolbar);
   renderList();
