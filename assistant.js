@@ -368,7 +368,6 @@ function syncAssistantConversation() {
             }
             const current = files.find(file => file.id === link.id && !file.trash);
             if (!current) return;
-            if (matchMedia('(max-width:1000px)').matches) toggleAssistant(false);
             openWorkspaceFile(current);
           },'assistant-file-link');
           const icon=link.record ? (target.type==='meeting'?'video':target.type==='event'?'calendar':'draft') : types[target.type]?.[0];
@@ -1441,7 +1440,7 @@ function toggleAssistant(open) {
     $('assistant-attach-dialog').close();
     showAssistantHistory(false);
     assistantRecognition?.stop();
-    $('assistant').focus();
+    $('assistant').focus({preventScroll:true});
   }
   workspaceNavigation.changed();
 }

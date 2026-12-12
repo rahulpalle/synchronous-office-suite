@@ -5,6 +5,10 @@ const workspaceNavigation = (() => {
   let entry, restoring = false, scheduled = false, scrollTimer;
   const key = 'synchronousNavigation';
 
+  function scroller() {
+    return matchMedia('(max-width:640px)').matches ? document.querySelector('main') : document.scrollingElement;
+  }
+
   function baseParams() {
     const params = new URLSearchParams();
     if (folder) params.set('folder',folder);
@@ -51,7 +55,7 @@ const workspaceNavigation = (() => {
   }
 
   function snapshot() {
-    return {base:baseParams().toString(),library:{...library},scroll:window.scrollY,
+    return {base:baseParams().toString(),library:{...library},scroll:scroller().scrollTop,
       draftChat:assistantNewTabs.has(assistantThreadId) ? assistantThreadId : null,
       catalog:view==='Plugins' ? {query:$('plugin-search').value,category:pluginCategory,
         sort:pluginSort,limit:pluginPageLimit,resultsKey:pluginResultsKey} : null};
@@ -187,7 +191,7 @@ const workspaceNavigation = (() => {
       restoring=false;
       if (edit && window.betaAccount && !sameEditor && !missing) history.replaceState({...history.state,[key]:entry},'');
       else commit(true);
-      window.scrollTo(0,state?.scroll || 0);
+      scroller().scrollTo(0,state?.scroll || 0);
       if (missing) workspaceAlert('This item is unavailable in this workspace.');
     }
     if (sameEditor || closeEditor(apply,stay)) apply();
@@ -202,10 +206,12 @@ const workspaceNavigation = (() => {
     else restore(state,true);
     window.addEventListener('popstate',event=>restore(event.state?.[key]));
     window.addEventListener('pagehide',remember);
-    window.addEventListener('scroll',()=>{
+    const rememberScroll=()=>{
       clearTimeout(scrollTimer);scrollTimer=setTimeout(remember,100);
-    },{passive:true});
+    };
+    window.addEventListener('scroll',rememberScroll,{passive:true});
+    document.querySelector('main').addEventListener('scroll',rememberScroll,{passive:true});
     document.addEventListener('click',remember,true);
   }
-  return {initialize,remember,changed,backToList};
+  return {initialize,remember,changed,backToList,scroller};
 })();

@@ -2,6 +2,32 @@ const assert = require('node:assert/strict');
 const {createServer} = require('node:http');
 const {chromium} = require('playwright');
 
+async function verifyScoutLayout(browser,base) {
+  const page=await browser.newPage({viewport:{width:900,height:800},reducedMotion:'reduce'});
+  const main=page.locator('main'),scout=page.locator('#assistant-panel');
+  try {
+    await page.goto(base);
+    const full=await main.boundingBox();
+    await page.locator('#assistant').click();
+    const docked=await main.boundingBox(),panel=await scout.boundingBox();
+    assert.ok(Math.abs(docked.x+docked.width-panel.x)<1);
+    assert.ok(Math.abs(full.width-docked.width-panel.width)<1);
+    await page.locator('#assistant-close').click();
+    assert.equal((await main.boundingBox()).width,full.width);
+
+    await page.setViewportSize({width:390,height:800});
+    const tall=await main.boundingBox();
+    await page.locator('#assistant').click();
+    const stacked=await main.boundingBox(),below=await scout.boundingBox();
+    assert.equal(stacked.width,tall.width);
+    assert.ok(Math.abs(stacked.y+stacked.height-below.y)<1);
+    await main.evaluate(el=>el.scrollTop=160);
+    await page.locator('#assistant-prompt').press('Escape');
+    assert.equal((await main.boundingBox()).height,tall.height);
+    assert.equal(await main.evaluate(el=>el.scrollTop),160);
+  } finally {await page.close();}
+}
+
 async function verify(browser, base) {
   const context=await browser.newContext({viewport:{width:1100,height:760}});
   const page=await context.newPage();
@@ -92,7 +118,9 @@ async function verify(browser, base) {
   let browser;
   try {
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH || undefined});
-    await verify(browser,'http://127.0.0.1:'+server.address().port+'/');
+    const base='http://127.0.0.1:'+server.address().port+'/';
+    await verifyScoutLayout(browser,base);
+    await verify(browser,base);
     console.log('Passed workspace navigation, direct links, scroll, Scout, and unsaved-edit checks');
   } finally {await browser?.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

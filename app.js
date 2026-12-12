@@ -342,7 +342,7 @@ function navigate(next, parent = null, plugin = null) {
   folder = parent;
   render();
   workspaceNavigation.changed();
-  if(changed || plugin) window.scrollTo(0,0);
+  if(changed || plugin) workspaceNavigation.scroller().scrollTo(0,0);
   if(changed && !matchMedia('(prefers-reduced-motion: reduce)').matches && workspacePreference('sidebarMotion')!=='off')
     $('workspace-content').animate([{opacity:.55,transform:'translateY(3px)'},{opacity:1,transform:'none'}],{duration:150,easing:'ease-out'});
 }
