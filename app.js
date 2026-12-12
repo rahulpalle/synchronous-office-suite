@@ -134,10 +134,14 @@ function creationIcon(name) {
   const symbol = svg.firstElementChild;
   symbol.setAttribute('transform', 'scale(.93)');
   symbol.setAttribute('stroke-width', '1.8');
+  const badge = document.createElementNS(svg.namespaceURI, 'circle');
+  badge.setAttribute('cx', '18');
+  badge.setAttribute('cy', '18');
+  badge.setAttribute('r', '5');
+  badge.setAttribute('fill', 'var(--create-badge-bg, #000)');
   const plus = document.createElementNS(svg.namespaceURI, 'path');
-  plus.setAttribute('d', 'M18 12.7a5.3 5.3 0 1 0 0 10.6 5.3 5.3 0 1 0 0-10.6Z M18 15.4v5.2m-2.6-2.6h5.2');
-  plus.setAttribute('fill', 'var(--create-badge-bg, #000)');
-  svg.append(plus);
+  plus.setAttribute('d', 'M18 15.5v5M15.5 18h5');
+  svg.append(badge, plus);
   return svg;
 }
 
@@ -923,6 +927,7 @@ function render() {
       const item = button('', () => navigate(label));
       item.title = label;
       item.dataset.view = label;
+      item.dataset.icon = name;
       item.append(outlineIcon(name), element('span', label, 'nav-label'));
       $('nav').append(item);
     }
@@ -1244,7 +1249,7 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   if (add) commands.append(add);
   if (addMenu) commands.append(addMenu);
   if (!add && view !== 'Trash') {
-    const createMenu = libraryPopup('Create a file', creationIcon(({Recent:'recent',Starred:'star',Shared:'link'})[view] || 'doc'));
+    const createMenu = libraryPopup('Create a file', creationIcon($('nav').querySelector('[aria-current=page]')?.dataset.icon || 'doc'));
     createMenu.trigger.classList.add('page-create');
     createMenu.panel.append(...sidebarTypes.map(createOption));
     if (folder) createMenu.panel.append(button('Build workflow', projectWorkflowDialog));
