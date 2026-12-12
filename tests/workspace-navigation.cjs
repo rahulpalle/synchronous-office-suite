@@ -12,6 +12,9 @@ async function verifyScoutLayout(browser,base) {
     const docked=await main.boundingBox(),panel=await scout.boundingBox();
     assert.ok(Math.abs(docked.x+docked.width-panel.x)<1);
     assert.ok(Math.abs(full.width-docked.width-panel.width)<1);
+    const add=await page.locator('#assistant-add-icon').boundingBox();
+    const send=await page.locator('#assistant-send').boundingBox();
+    assert.ok(Math.abs(add.y+add.height/2-send.y-send.height/2)<1,'Composer controls should share a row');
     await page.locator('#assistant-close').click();
     assert.equal((await main.boundingBox()).width,full.width);
 
