@@ -136,6 +136,7 @@ function occurrenceChange(record, key, item) {
 }
 
 function disposeCalendar() {
+  calendarState.gridObserver?.disconnect();
   calendarState.dateObserver?.disconnect();
   calendarState.instance?.destroy();
   calendarState.instance = null;
@@ -423,6 +424,8 @@ function renderMonthCalendar(host) {
   });
   calendarState.instance = calendar;
   calendar.render();
+  calendarState.gridObserver = new ResizeObserver(() => calendar.updateSize());
+  calendarState.gridObserver.observe(calendarHost);
   // Compare the rendered date with the space between Today and the view picker.
   const observer = new ResizeObserver(() => {
     heading.classList.toggle('use-short-date', dateText.getBoundingClientRect().width > heading.clientWidth);

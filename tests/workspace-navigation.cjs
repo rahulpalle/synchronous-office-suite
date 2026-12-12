@@ -22,14 +22,17 @@ async function verifyScoutLayout(browser,base) {
     await page.setViewportSize({width:700,height:800});
     await afterLayout();
     const nav=page.locator('.sidebar'),toggle=page.locator('#sidebar-toggle');
-    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true','Resizing should preserve the open navigation');
     await page.locator('#nav button[data-view="Slides"]').click();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     await page.locator('#assistant').click();
-    for(const width of [841,840,760,700,561,560,500,390,320]){
+    let previous;
+    for(const width of [841,840,761,760,700,561,560,500,390,320]){
       await page.setViewportSize({width,height:800});
       await afterLayout();
       const left=await nav.boundingBox(),center=await main.boundingBox(),chat=await scout.boundingBox();
+      if(previous && previous.viewport-width===1) assert.ok(Math.abs(previous.center-center.width)<4,`Workspace jumps at ${width}px`);
+      previous={viewport:width,center:center.width};
       assert.ok(Math.abs(left.x+left.width-center.x)<1);
       assert.ok(Math.abs(center.x+center.width-chat.x)<1,`Scout overlaps the workspace at ${width}px`);
       assert.ok(Math.abs(chat.x+chat.width-width)<1);

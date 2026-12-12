@@ -1857,9 +1857,8 @@ function restoreSidebar(animate = true) {
 restoreSidebar(false);
 document.body.classList.add('sidebar-initialized');
 narrowSidebar.addEventListener('change', () => {
-  mobileSidebarCollapsed = true;
-  if (activeEditor) setSidebarCollapsed(true, false);
-  else restoreSidebar(false);
+  // Crossing the initial-layout breakpoint should preserve the user's open panes.
+  mobileSidebarCollapsed = document.body.classList.contains('sidebar-collapsed');
 });
 compactScoutLayout.addEventListener('change', () => {
   if (!$('assistant-panel').inert) {
