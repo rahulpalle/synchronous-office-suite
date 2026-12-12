@@ -41,7 +41,6 @@ h1{font-weight:600;letter-spacing:-.055em}
 .sidebar #nav > button:is(:hover,:focus-visible,.active){color:#e1e1e1}
 .sidebar #nav > button:hover{background:var(--chrome-hover)}
 .sidebar #nav > button.active{background:var(--chrome-selected)}
-.sidebar-dismiss{display:none}
 .sidebar #nav > button,.sidebar .new{min-height:36px;padding:6px var(--sidebar-inset);border:0;border-radius:7px;font-size:13px;line-height:18px}
 .sidebar #nav > button .outline-icon,.sidebar .new .outline-icon{width:var(--sidebar-icon-size);height:var(--sidebar-icon-size)}
 @media(min-width:761px) and (pointer:fine){
@@ -92,7 +91,6 @@ h1{font-weight:600;letter-spacing:-.055em}
 .sidebar-collapsed .nav-label{opacity:0}
 @media(prefers-reduced-motion:no-preference){
   body.sidebar-motion{transition:grid-template-columns 210ms var(--sidebar-ease)}
-  .sidebar-motion .sidebar{transition:width 210ms var(--sidebar-ease)}
   .sidebar-motion .sidebar :is(.brand,.nav-label){transition:opacity 130ms ease,visibility 130ms}
   .sidebar :is(button,.outline-icon),.top-actions .icon-button{transition:background-color 120ms ease,color 120ms ease}
 }
@@ -190,7 +188,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 @container plugin-results (max-width:520px){.plugin-grid{grid-template-columns:minmax(0,1fr)}}
 .plugin-icon{width:40px;height:40px;flex:none;display:grid;place-items:center;color:#eee;font-size:18px;font-weight:700}
 .plugin-icon img{width:27px;height:27px;object-fit:contain}
-.plugin-identity{display:grid;gap:1px;flex:1;min-width:0}
+.plugin-identity{display:grid;gap:1px;flex:1;min-width:0;overflow-wrap:anywhere}
 .plugin-identity strong{font-size:14px}
 .plugin-identity span,.catalog-empty{font-size:12px;color:var(--muted)}
 .plugin-launch{color:var(--text);display:inline-flex;align-items:center;padding:8px}
@@ -356,14 +354,10 @@ h1{font-weight:600;letter-spacing:-.055em}
   .calendar-toolbar{gap:5px;padding:8px;flex-wrap:wrap}
 }
 @media(max-width:760px){
-  :root{--workspace-header-height:54px}
-  body,body.sidebar-collapsed{--sidebar-track:54px}
-  .sidebar{position:sticky;top:0;z-index:6;align-self:start;width:min(var(--sidebar-expanded),calc(100vw - 64px));height:100dvh;padding:0 6px 10px}
-  .sidebar-collapsed .sidebar,body:not(.sidebar-initialized) .sidebar{width:54px}
+  :root{--workspace-header-height:54px;--sidebar-rail:54px;--sidebar-expanded:clamp(128px,38vw,200px)}
+  body:not(.sidebar-initialized){--sidebar-track:var(--sidebar-rail)}
+  .sidebar{padding:0 6px 10px}
   body:not(.sidebar-initialized) .brand{visibility:hidden}
-  .sidebar-dismiss{display:block;position:fixed;inset:0;z-index:5;background:rgb(0 0 0 / 32%);opacity:0;visibility:hidden;pointer-events:none}
-  body.sidebar-initialized:not(.sidebar-collapsed) .sidebar-dismiss{opacity:1;visibility:visible;pointer-events:auto}
-  @media(prefers-reduced-motion:no-preference){.sidebar-motion .sidebar-dismiss{transition:opacity 170ms ease,visibility 170ms}}
   .sidebar{--sidebar-inset:13px}
   .sidebar #nav > button,.sidebar .new{min-height:40px}
   .sidebar nav{min-height:0;overflow-y:auto;scrollbar-width:thin}
@@ -526,17 +520,17 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .scout-choice-menu input[type=radio]{position:absolute;width:1px;height:1px;margin:0;opacity:0}
 #assistant-context-detail{padding:5px 8px 2px;margin:0;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 #assistant-mic[aria-pressed=true]{background:#383838}
-@media(max-width:640px){
+@media(max-width:840px){
   body.workspace-shell,body.workspace-shell.assistant-open{
     height:100dvh;min-height:0;overflow:hidden;
     grid-template-columns:var(--sidebar-track) minmax(0,1fr);
     grid-template-rows:minmax(0,1fr) var(--scout-dock-height,0px);
   }
   body.workspace-shell.assistant-open{--scout-dock-height:48dvh}
-  .workspace-shell > .sidebar{grid-area:1 / 1 / 3 / 2}
+  .workspace-shell > .sidebar{grid-area:1 / 1;height:100%}
   .workspace-shell > main{grid-area:1 / 2;min-height:0;height:100%;overflow:auto}
   .workspace-shell > main.full-height-editor{height:100%;overflow:hidden}
-  .workspace-shell > .assistant-slot{grid-area:2 / 2;position:relative;height:100%;min-height:0}
+  .workspace-shell > .assistant-slot{grid-area:2 / 1 / 3 / -1;position:relative;height:100%;min-height:0}
   .assistant-panel{width:100%}
   .assistant-open .assistant-panel{border-top:1px solid var(--line)}
   .scout-popup{max-height:min(360px,calc(var(--scout-dock-height) - 100% - 16px))}
@@ -585,6 +579,11 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .autosave-switch:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .editor-file-actions .unsaved::after{content:"";position:absolute;right:2px;top:2px;width:4px;height:4px;border-radius:50%;background:currentColor}
 @media(max-width:540px){#file-path:not([hidden]){gap:4px}}
+@media(max-width:440px){
+  body:not(.sidebar-collapsed) .sidebar{--sidebar-inset:7px}
+  .sidebar-heading .brand{padding-inline-end:0;margin-inline-end:28px;font-size:clamp(12px,3.4vw,15px)}
+  body:not(.sidebar-collapsed) #sidebar-toggle{width:26px}
+}
 
 /* Keep navigation and file actions reachable independently of a long page. */
 main{min-width:0}
@@ -964,6 +963,20 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 #file-section th:first-child[aria-sort=descending]:after{content:' ↓'}
 .library-more .outline-icon{stroke-width:3}
 @media(max-width:760px){.library-display .library-button,.library-views .ribbon-tool{padding-inline:5px}.library-views{gap:0}}
+#file-section{container:file-list / inline-size}
+@container file-list (max-width:360px){
+  #file-section .library-toolbar,#file-section .library-display{flex-wrap:wrap}
+  #file-section .library-display{max-width:100%}
+}
+@container file-list (max-width:260px){
+  #file-section table,#file-section thead,#file-section tbody{display:block}
+  #file-section tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-top:1px solid var(--line)}
+  #file-section :is(th,td){min-width:0;width:auto;border:0;padding:4px}
+  #file-section :is(th,td):nth-child(2),#file-section th:last-child{display:none}
+  #file-section td:nth-child(3){grid-area:2 / 1;padding-top:0;color:var(--muted);font-size:11px}
+  #file-section td:last-child{grid-area:1 / 2 / span 2;width:auto}
+  #file-section .file-name{display:flex;max-width:100%;gap:4px}
+}
 
 .assistant-tabs{position:relative;display:flex;align-items:center;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
 .assistant-tab{display:flex;align-items:center;flex:0 0 auto;max-width:min(155px,100%);border-radius:7px;color:var(--muted)}
@@ -1079,7 +1092,7 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .settings-account strong{color:var(--text);font-size:16px;overflow-wrap:anywhere}
 .settings-account p{margin:4px 0 0}
 #settings-dialog .backup-settings{padding-top:14px}.settings-panels :is(p,output):empty{display:none}
-#settings-status:not(:empty){font-size:13px}.without-sidebar-motion,.without-sidebar-motion :is(.sidebar,.sidebar-dismiss,.assistant-panel,#settings-dialog),.without-sidebar-motion .sidebar :is(.brand,.nav-label){transition:none!important}
+#settings-status:not(:empty){font-size:13px}.without-sidebar-motion,.without-sidebar-motion :is(.sidebar,.assistant-panel,#settings-dialog),.without-sidebar-motion .sidebar :is(.brand,.nav-label){transition:none!important}
 @media(max-width:540px){
   .settings-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .settings-tabs{flex-direction:row;padding:6px 10px}

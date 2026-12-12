@@ -1058,10 +1058,7 @@ function render() {
   for (const [index, links] of groups.entries()) {
     if (index) $('nav').append(element('hr', '', 'nav-divider'));
     for (const [label, name] of links) {
-      const item = button('', () => {
-        dismissMobileSidebar();
-        navigate(label);
-      });
+      const item = button('', () => navigate(label));
       item.title = label;
       item.dataset.view = label;
       item.append(outlineIcon(name), element('span', label, 'nav-label'));
@@ -1914,11 +1911,6 @@ function restoreSidebar(animate = true) {
 
 restoreSidebar(false);
 document.body.classList.add('sidebar-initialized');
-document.querySelector('.sidebar-dismiss').onclick = () => {
-  dismissMobileSidebar();
-  $('sidebar-toggle').focus({preventScroll:true});
-};
-document.querySelector('main').addEventListener('focusin', dismissMobileSidebar);
 narrowSidebar.addEventListener('change', () => {
   mobileSidebarCollapsed = true;
   if (activeEditor) setSidebarCollapsed(true, false);
@@ -1943,7 +1935,7 @@ document.addEventListener('keydown', event => {
     activeEditor.form.requestSubmit();
     return;
   }
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !event.defaultPrevented) {
     if (!$('new-menu').hidden) {
       toggleMenu(false);
       $('new').focus();

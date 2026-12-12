@@ -15,6 +15,25 @@ async function verifyScoutLayout(browser,base) {
     await page.locator('#assistant-close').click();
     assert.equal((await main.boundingBox()).width,full.width);
 
+    await page.setViewportSize({width:700,height:800});
+    const nav=page.locator('.sidebar'),toggle=page.locator('#sidebar-toggle');
+    await toggle.click();
+    await page.locator('#nav button[data-view="Slides"]').click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await page.locator('#assistant').click();
+    for(const width of [700,390,320]){
+      await page.setViewportSize({width,height:800});
+      const left=await nav.boundingBox(),center=await main.boundingBox(),chat=await scout.boundingBox();
+      assert.ok(Math.abs(left.x+left.width-center.x)<1);
+      assert.ok(Math.abs(left.y+left.height-chat.y)<1);
+      assert.ok(Math.abs(center.y+center.height-chat.y)<1);
+      assert.equal(chat.width,width);
+      assert.equal(await main.evaluate(el=>el.scrollWidth-el.clientWidth),0);
+    }
+    await page.locator('#assistant-prompt').press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await toggle.click();
+    await page.locator('#nav button[data-view="Home"]').click();
     await page.setViewportSize({width:390,height:800});
     const tall=await main.boundingBox();
     await page.locator('#assistant').click();

@@ -6,7 +6,7 @@ const workspaceNavigation = (() => {
   const key = 'synchronousNavigation';
 
   function scroller() {
-    return matchMedia('(max-width:640px)').matches ? document.querySelector('main') : document.scrollingElement;
+    return matchMedia('(max-width:840px)').matches ? document.querySelector('main') : document.scrollingElement;
   }
 
   function baseParams() {

@@ -50,14 +50,18 @@ async function verifyWorkspace(browser, url, width, signIn) {
     });
     const first=railMotion.samples[0], last=railMotion.samples.at(-1);
     assert.ok(railMotion.samples.some(n=>n>Math.min(first,last)+1 && n<Math.max(first,last)-1),'Sidebar slides between its two widths');
-    assert.equal(railMotion.shift===0,width<=760,'Only desktop shifts the workspace');
+    assert.ok(Math.abs(railMotion.shift-(last-first))<=1,'The workspace moves with the left sidebar');
     await checkSidebar(width<=760);
     await page.emulateMedia({reducedMotion:'reduce'});
     if(width<=760) {
       await page.keyboard.press('Escape');
       assert.equal(await toggle.getAttribute('aria-expanded'),'false');
       await toggle.click();
-      await page.locator('.sidebar-dismiss').click({position:{x:width-10,y:100}});
+      await page.locator('#assistant').click();
+      assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      await page.keyboard.press('Escape');
+      assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      await toggle.click();
     } else await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'),String(width>760));
     assert.equal(await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
@@ -94,9 +98,10 @@ async function verifyWorkspace(browser, url, width, signIn) {
     });
     assert(marks.length >= 87, 'Existing branded logos remain available');
     await page.getByRole('searchbox',{name:'Search apps'}).fill('Figma');
-    await page.locator('#plugin-results button').first().click();
-    await button('Add to workspace').click();
-    await button('Remove from Added').waitFor();
+    await page.locator('.plugin-entry').filter({has:page.getByText('Figma',{exact:true})}).click();
+    await button('Add Figma to workspace').click();
+    await button('Figma options').click();
+    await button('Remove from workspace').waitFor();
     await page.keyboard.press('Escape');
 
     const record = page.locator('#file-action-dialog');
