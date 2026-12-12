@@ -1035,9 +1035,10 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
   .assistant-tabs{grid-area:2 / 1 / 3 / -1}
   .assistant-compose-area{margin:4px 5px 6px}
   .assistant-composer{padding:5px}
-  .assistant-composer-actions{flex-wrap:wrap}
-  .assistant-composer-actions::after{content:"";flex-basis:100%;order:1}
-  .assistant-model-control,#assistant-mic,#assistant-send{order:2}
+  .assistant-composer-actions{display:grid;grid-template-columns:repeat(6,minmax(0,30px));justify-content:space-between;gap:0}
+  .assistant-composer-actions>details{min-width:0;margin:0}
+  .assistant-composer-actions .icon-button{display:grid;width:100%}
+  .assistant-composer-actions :is(#assistant-send,#assistant-stop){height:auto;aspect-ratio:1}
   .scout-sidebar:has(>#assistant-library:not([hidden])){width:calc(100% - 40px)}
 }
 .assistant-file-link{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-top:8px;padding:7px 10px;border:0;background:var(--chrome-selected);color:#e4e4e6;font-size:12px;text-align:start}
