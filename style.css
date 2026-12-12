@@ -1026,7 +1026,7 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .assistant-model-control{flex:none;margin-inline-start:auto}
 #assistant-model-trigger{display:grid;place-items:center;list-style:none;cursor:pointer}
 #assistant-model-trigger::-webkit-details-marker{display:none}
-#assistant-model-trigger .outline-icon{width:17px;height:17px}
+.assistant-composer-actions .icon-button > svg{width:15px;height:15px}
 #assistant-model-trigger:hover,.assistant-model-control[open] #assistant-model-trigger{background:#303034}
 @container scout (max-width:250px){
   .assistant-header{gap:3px;padding:6px}
