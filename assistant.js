@@ -580,6 +580,13 @@ async function assistantSources(prompt,scope,attached,request) {
       const preview=await officeContext(await savedOfficeBlob(source.file),source.file.type);
       source.text=preview.officeExcerpt || '';
     }
+    if(source.file?.type==='Sheet' && source.file.officeBlob && !source.liveEdits){
+      const blob=await savedOfficeBlob(source.file);
+      if(blob.size<=12*1024*1024){
+        try{source.text=await scoutWorkbookExcerpt(blob);}
+        catch(error){if(!source.text)throw error;}
+      }
+    }
   }
   return sources;
 }
@@ -840,13 +847,20 @@ async function assistantBuildArtifact(type, prompt, sources, parent, draft, id, 
 async function assistantModelReply({model,artifactType,history,scope,sources,request,selection}) {
   const visible=(scope?.item && scope.mode==='page' ? [scope.item] : scope?.items || [])
     .filter(f=>!f.trash && !f.assistantChat);
+  const fileTargets=new Map();
   const included=new Map();
   let manifestLength=0;
-  for (const f of visible) {
+  // A chat can refer back to its own file links even after its current page changes.
+  const receipts=scope?.mode==='page' && !scope.parent && !selection
+    ? (request.thread?.content || []).filter(m=>m.role==='assistant').flatMap(m=>(m.links || []).filter(l=>!l.record).map(l=>l.id)).reverse() : [];
+  const records=new Map(files.filter(f=>!f.trash).map(f=>[f.id,f]));
+  for (const f of [...sources.map(s=>s.file),!selection && scope?.item,...receipts.map(id=>records.get(id)),...visible]) {
+    if(!f || included.has(f.id) || !records.has(f.id))continue;
     const row={id:f.id,type:f.type,name:f.name};
     manifestLength+=JSON.stringify(row).length+1;
     if(manifestLength>12000)break;
     included.set(f.id,row);
+    if(scoutEditableOfficeFile(records.get(f.id)))fileTargets.set(f.id,records.get(f.id));
   }
   const allowActions=assistantActionsEnabled();
   const savedInstructions = savedAssistantInstructions();
@@ -889,7 +903,7 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
     try {
       const payload={timeZone,clockFollowup:true,clockZones,webQuery,webResearch:webResearch || undefined,...(webQuery ?
         {model,messages:[{role:'user',content:webQuery}],context:''} :
-        {model,reasoningEffort,artifactType,allowActions,allowRead,selectionKind:selection?.kind,messages:[...history],context:JSON.stringify(context),connectedApps:[...appSources.keys()],
+        {model,reasoningEffort,artifactType,allowActions,allowRead,allowFileEdit:!selection && fileTargets.size>0,selectionKind:selection?.kind,messages:[...history],context:JSON.stringify(context),connectedApps:[...appSources.keys()],
           images:sources.filter(source=>source.image).map(source=>source.image)})};
       let bytes=new Blob([JSON.stringify(payload)]).size;
       while(bytes>512000 && payload.messages.length>1){
@@ -943,6 +957,11 @@ async function assistantModelReply({model,artifactType,history,scope,sources,req
       webResearch=answer.text+'\n'+answer.webCitations.map(cite=>cite.title+' '+cite.url).join('\n');
       request.webCitations=answer.webCitations.map(({url,title})=>({url,title}));
       continue;
+    }
+    if(result.fileEdit){
+      const file=fileTargets.get(result.fileEdit.fileId);
+      if(!allowActions || selection || !file || !result.fileEdit.edit)throw Error('Select an editable document or sheet in this conversation.');
+      return {...result,fileEdit:{file,edit:result.fileEdit.edit}};
     }
     if(!result.readFiles)break;
     if(!canRead || result.readFiles.every(id=>readIds.has(id)))throw Error('Scout could not find more files to read in the selected context.');
@@ -1062,6 +1081,7 @@ async function runAssistantMessage(value) {
   const id = thread.id;
   assistantThreadId = id;
   const request=new AbortController();
+  request.thread=thread;
   assistantRequests.set(id,request);
   if (!writeAssistantMessage(thread,'user',submittedPrompt,{scopeId:selectedScope,contextLabel:scope?.label || '',attachmentNames:attachments.map(([name])=>name),
     sources:attached.map(s=>s.file?{name:s.name,fileId:s.file.id}:s.image || s.matrix && JSON.stringify(s.matrix).length>24000?{name:s.name,reattach:true}:{name:s.name,text:s.text,matrix:s.matrix,fileType:s.fileType,plugin:s.plugin})})) {
@@ -1215,6 +1235,7 @@ async function runAssistantMessage(value) {
     try{
       if(model==='local' || !artifactType || /^\s*(?:(?:please|(?:can|could|would) (?:you|u))\s+)*(?:create|make|add)\s+(?:(?:me|a|an|new)\s+)*(?:blank|empty)\b/i.test(prompt)){
         localActions=assistantLocalActions(prompt);
+        if(model!=='local' && localActions?.some(a=>a.action==='append_note') && !/\bto (?:the |a )?note\b/i.test(prompt))localActions=null;
       }
     }catch(error){if(model==='local')throw error;}
     if(localActions)artifactType=null;
@@ -1242,6 +1263,19 @@ async function runAssistantMessage(value) {
     let reply, draft, artifact, actions=localActions;
     if (model !== 'local' && !localActions && !sampleFinancialDashboard) {
       const result=await assistantModelReply({model,artifactType,history,scope,sources,request});
+      if(result.fileEdit){
+        const {file,edit}=result.fileEdit;
+        request.signal.throwIfAborted();
+        setAssistantProgress(request,'Editing '+file.name);
+        const readRoot=attached.some(source=>source.file?.id===file.id)?null:scope?.readRoot;
+        const updated=await scoutEditOfficeFile(file,edit,request,readRoot);
+        committed=true;
+        const latest=assistantConversation(id);
+        if(!latest || !writeAssistantMessage(latest,'assistant','Updated “'+updated.name+'”.',{links:[{id:updated.id,name:updated.name}]}))
+          throw Error('The file was saved, but the chat receipt could not be saved.');
+        if(window.betaAccount)await betaFlush();
+        return;
+      }
       if(result.webCitations)request.webCitations=result.webCitations;
       reply=result.text;draft=result.draft;actions=result.actions;artifactType=draft?(result.artifactType || artifactType):null;
     }

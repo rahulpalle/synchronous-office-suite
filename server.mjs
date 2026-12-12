@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import {createReportSources} from './report-data-sources.mjs';
 
 const assets = new Set([
-  'shared-edit-merge.js','file-access.js','scout-board.js','scout-finance.js','financial-planning.js',
+  'shared-edit-merge.js','file-access.js','scout-board.js','scout-finance.js','scout-file-edit.js','financial-planning.js',
   'messages.js', 'public-collab.js', 'whiteboards.js', 'office-connections.js', 'query-data.js', 'vendor/query/worker.js', 'slide-media.js', 'vendor/mail/postal-mime-4.2.1.js', 'vendor/mail/LICENSE.txt',
   'slide-templates.js', 'brand-kits.js', 'office/fonts.js',
   'office/vendor/images_sifr_dark.zip', 'office/vendor/SIFR-LICENSE.txt',

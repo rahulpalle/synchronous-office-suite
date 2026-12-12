@@ -7,7 +7,7 @@ async function main(){
   const reviewing=Promise.withResolvers(),continueReview=Promise.withResolvers();
   const server=createServer(createWorkspaceHandler({apiKey:'fixture',models:['fixture'],queryModel:async(_url,options)=>{
     const request=JSON.parse(options.body);
-    assert.deepEqual(request.tools.map(tool=>tool.name),['edit_office_selection']);
+    assert.deepEqual(request.tools.map(tool=>tool.name).sort(),['edit_office_selection','get_current_time','request_web_search']);
     const message=request.input.at(-1).content;
     if(message.includes('Rewrite the stale selection')){
       assert.match(message,/"selection":\{"text":"new text"\}/);
@@ -80,9 +80,10 @@ async function main(){
     await button('Save').click();
     await page.waitForFunction(id=>files.find(f=>f.id===id).officeExcerpt.includes('Newer user edit'),fileIds[0]);
     await open(fileIds[1]);
-    await page.locator('#assistant-model-trigger').click();
-    await page.locator('#assistant-model').selectOption('local');
-    await page.locator('#assistant-model-trigger').click();
+    await button('Workspace settings').click();
+    await page.locator('#settings-dialog').getByRole('tab',{name:'Scout'}).click();
+    await page.locator('#settings-model').selectOption('local');
+    await button('Close settings').click();
     const address=frame.getByRole('textbox',{name:'Cell address'});
     await address.fill('B1');await address.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.office-frame').contentDocument.querySelector('#cell-address').dataset.selection==='B1');
@@ -93,8 +94,13 @@ async function main(){
       return lib.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{header:1,raw:false});
     },fileIds[1]);
     assert.deepEqual(rows,[['Keep','42'],['Keep too','12']]);
+    const selectSlideShape=async()=>{
+      const canvas=frame.locator('#qtcanvas');
+      await frame.locator('#commands[aria-busy="false"]').waitFor();
+      await canvas.click();await page.keyboard.press('Escape');await page.keyboard.press('Tab');
+    };
     await open(fileIds[2]);
-    await frame.locator('#qtcanvas').focus();await page.keyboard.press('Tab');
+    await selectSlideShape();
     await apply('Replace selection with fresh','Working deck');
     const excerpt=await page.evaluate(id=>files.find(f=>f.id===id).officeExcerpt,fileIds[2]);
     assert.match(excerpt,/fresh/);assert.match(excerpt,/Other/);
@@ -120,8 +126,7 @@ async function main(){
     assert.match(await page.evaluate(id=>files.find(file=>file.id===id).officeExcerpt,fileIds[4]),/Keep this line\s+new native text/);
     await open(fileIds[5]);
     await frame.getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:90000});
-    await frame.locator('#qtcanvas').focus();
-    await page.keyboard.press('Tab');
+    await selectSlideShape();
     await apply('Replace selection with Edited box','Native deck');
     const slideText=await page.evaluate(id=>files.find(file=>file.id===id).officeExcerpt,fileIds[5]);
     assert.match(slideText,/Edited box/);

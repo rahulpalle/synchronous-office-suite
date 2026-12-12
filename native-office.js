@@ -248,9 +248,10 @@ async function commitOfficeBlob(record, previous, blob, options={}) {
   try {
     if(options.background && activeEditor?.readFile?.()?.id===record.id){
       const editor=activeEditor;
-      releaseEditor=await editor.prepareQueryRefresh?.(previous,Boolean(options.sharedRefresh));
-      if(!releaseEditor || activeEditor!==editor)throw Error('Refresh will resume when the workbook is idle.');
+      releaseEditor=await editor.prepareQueryRefresh?.(previous,Boolean(options.sharedRefresh || options.scoutEdit));
+      if(!releaseEditor || activeEditor!==editor)throw Error(options.scoutEdit?'Finish saving your current edit, then ask Scout again.':'Refresh will resume when the workbook is idle.');
     }
+    options.checkBeforeSave?.();
     const existing = files.find(item => item.id === record.id);
     if (JSON.stringify(existing) !== JSON.stringify(previous)) throw Error('This file changed in another tab. Export your edits before reopening it.');
     const now = Date.now();
@@ -563,6 +564,8 @@ function mountOfficeFile(file, isNew, { form, surface, name, actions, submit, do
       source.inert=false;
       if(!next)return;
       file=previous=next;sourceRead=undefined;name.value=next.name;ready=false;revision=savedRevision=formulaRevision=savedFormulaRevision=0;
+      excerpt=next.officeExcerpt || '';sheetPreview=next.officeSheetPreview;
+      csv=drawingSource=undefined;
       cellEditing=formulaEditing=false;refreshView=view.tab?{...view,focused}:undefined;startFrame();
     };
     if(!view || !shared && !view.tab || view.modified || view.revision!==savedRevision || dirty() || disposed || leaving || source!==frame){release();return;}

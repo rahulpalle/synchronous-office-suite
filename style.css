@@ -239,7 +239,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .plugin-info-link{display:inline-flex;align-items:center;justify-content:center;width:23px;height:24px;border-radius:4px;color:inherit}
 .plugin-info-link:hover{background:var(--chrome-hover)}
 .plugin-data-note{font-size:14px;line-height:1.55;margin:26px 0 0}
-.plugin-data-note a{color:#7ebfff;text-underline-offset:2px}
+.plugin-data-note a{color:var(--text);text-decoration:underline;text-underline-offset:2px}
 @container(max-width:580px){
   .plugin-example-list{width:85%}
   .plugin-use-cases{padding-block:22px}

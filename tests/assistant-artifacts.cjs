@@ -33,9 +33,15 @@ async function main(){
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const button=(name,root=page)=>root.getByRole('button',{name,exact:true});
   const chooseModel=async model=>{
-    await page.locator('#assistant-model-trigger').click();
-    await page.locator('#assistant-model').selectOption(model);
-    await page.locator('#assistant-model-trigger').click();
+    if(model==='local'){
+      await button('Workspace settings').click();
+      await page.locator('#settings-dialog').getByRole('tab',{name:'Scout'}).click();
+      await page.locator('#settings-model').selectOption(model);
+      await button('Close settings').click();
+    }else{
+      await page.locator('#assistant-model-trigger').click();
+      await button(model,page.locator('#assistant-model-options')).click();
+    }
   };
   try{
     await page.goto('http://127.0.0.1:'+server.address().port);
@@ -44,7 +50,8 @@ async function main(){
       const right=create('Sheet','Territories',[['Region','Lead'],['East','Mina'],['West','Lee']]);
       save([...files,left,right]);
     });
-    await button('Charts',page.locator('#nav')).click();await button('Daily sales').click();
+    await button('Charts',page.locator('#nav')).click();await button('New chart').click();
+    await button('Choose data').click();await page.getByLabel('Workspace sheet',{exact:true}).selectOption({label:'Daily sales'});
     await button('Use worksheet').click();
     await button('Join worksheet').click();await page.getByLabel('Join source',{exact:true}).selectOption({label:'Territories'});
     await button('Apply join').click();
