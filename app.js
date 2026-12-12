@@ -1226,10 +1226,12 @@ function pageSearchToggle(searchRow) {
 }
 
 function fitPageSearch(toolbar, toggle, row) {
+  // Calendar's five fixed-width actions leave room for search in a narrower pane.
+  const inlineSearchWidth = toolbar.matches('.calendar-search-row') ? 340 : 580;
   let inline;
   const resize = new ResizeObserver(([entry]) => {
     if (!entry.contentRect.width) return;
-    const wide = entry.contentRect.width >= 580;
+    const wide = entry.contentRect.width >= inlineSearchWidth;
     if (wide === inline) return;
     inline = wide;
     const focused = row.contains(document.activeElement);
