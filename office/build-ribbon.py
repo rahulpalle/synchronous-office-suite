@@ -193,6 +193,12 @@ for command, glyph in workspace['officeCommandIcons'].items():
     for prefix, size in [('sc_', 16), ('lc_', 24), ('32/', 32)]:
         vectors['cmd/' + prefix + command.lower()] = ribbon_svg(glyph, size)
 
+# The native New button displays the current document type from the stock
+# resource collection, independently of the generic command icon.
+for extension, glyph in [('odt', 'doc'), ('ods', 'sheet'), ('odp', 'slide'), ('odg', 'drawing')]:
+    for size in (16, 24, 32):
+        vectors[f'res/{extension}_{size}_8'] = ribbon_svg(glyph, size)
+
 # The menubar close button and modified-file state use stock resources directly.
 vectors['vcl/res/closedoc'] = ribbon_svg('close', 16)
 for suffix, size in [('small', 16), ('large', 24), ('extralarge', 32)]:
