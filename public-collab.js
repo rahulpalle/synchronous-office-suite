@@ -62,7 +62,7 @@ function renderPublicMessages(host){
   function localDrafts(){disposeMessages();host.replaceChildren();renderMessages(host,true);}
   function errorText(error){if(!signal.aborted && error.name!=='AbortError')status.textContent=error.message;}
   function reset(next){mode=next;room=null;threadPaint=null;generation++;lastList='';status.textContent='';panel.replaceChildren();}
-  function showLogin(){reset('login');toolbar.replaceChildren(button('Local drafts',localDrafts));collabLogin(panel,enter);}
+  function showLogin(){reset('login');host.querySelector('.page-search-row')?.remove();query='';toolbar.replaceChildren(button('Local drafts',localDrafts));collabLogin(panel,enter);}
   function enter(handle){user=handle;const search=element('input');search.type='search';search.placeholder='Search messages';search.setAttribute('aria-label',search.placeholder);
     search.oninput=()=>{query=search.value.toLowerCase();if(mode!=='inbox')inbox();else paintList();};
     const contacts=libraryPopup('Contacts','profile');
@@ -79,6 +79,7 @@ function renderPublicMessages(host){
     toolbar.replaceChildren(toolbarSearch(search),pageCreate('New message','message',()=>compose('direct')),ribbonTool('New group','people',()=>compose('group')),contacts.trigger,contacts.panel,
       ...toolbarChoiceMenu('Filter messages','filter',['All conversations','Direct messages','Groups'],i=>{filter=i;inbox();}),
       ...toolbarChoiceMenu('Sort messages','sort',['Newest first','Oldest first','Name A–Z'],i=>{sort=i;inbox();}),more.trigger,more.panel);
+    placePageSearch(toolbar);
     inbox();
   }
   function compose(kind){reset('compose');collabRoomForm(panel,kind,open,inbox);}

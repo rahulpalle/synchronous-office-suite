@@ -1186,17 +1186,9 @@ function toolbarMore(label, actions) {
 }
 
 let fileSearchSequence = 0;
-function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extraActions = [], moreActions = []} = {}) {
-  const bar = element('div', '', 'library-toolbar file-library-toolbar');
-  bar.setAttribute('role', 'group');
-  bar.setAttribute('aria-label', 'Library controls');
-  const search = element('input');
-  search.type = 'search';
-  search.placeholder = 'Search ' + name;
-  search.setAttribute('aria-label', search.placeholder);
-  search.value = library.search;
-  search.oninput = () => { library.search = search.value; draw(); };
-  const searchRow = toolbarSearch(search);
+function pageSearchToggle(searchRow) {
+  const search = searchRow.querySelector('input[type=search]');
+  searchRow.classList.add('page-search-row');
   searchRow.id = 'file-library-search-' + ++fileSearchSequence;
   searchRow.hidden = !search.value;
   const searchToggle = ribbonTool(search.placeholder, 'find', () => setSearchOpen(searchRow.hidden));
@@ -1209,8 +1201,9 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
     else {
       searchToggle.focus();
       if (search.value) {
-        search.value = library.search = '';
-        draw();
+        search.value = '';
+        search.dispatchEvent(new Event('input', {bubbles:true}));
+        if (searchRow.matches('form')) searchRow.requestSubmit();
       }
     }
   }
@@ -1220,6 +1213,30 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
     event.stopPropagation();
     setSearchOpen(false);
   };
+  return searchToggle;
+}
+
+function placePageSearch(toolbar) {
+  const row = toolbar.querySelector('.library-search, .catalog-search, .account-search');
+  const toggle = pageSearchToggle(row);
+  if (toolbar.matches('.catalog-toolbar')) toggle.className = 'icon-button';
+  row.replaceWith(toggle);
+  toolbar.after(row);
+  return toggle;
+}
+
+function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extraActions = [], moreActions = []} = {}) {
+  const bar = element('div', '', 'library-toolbar file-library-toolbar');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Library controls');
+  const search = element('input');
+  search.type = 'search';
+  search.placeholder = 'Search ' + name;
+  search.setAttribute('aria-label', search.placeholder);
+  search.value = library.search;
+  search.oninput = () => { library.search = search.value; draw(); };
+  const searchRow = toolbarSearch(search);
+  const searchToggle = pageSearchToggle(searchRow);
   bar.append(searchToggle);
   const commands = element('div', '', 'library-actions');
   const add = actions.find(action => action.classList.contains('page-create'));
@@ -1227,7 +1244,7 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   if (add) commands.append(add);
   if (addMenu) commands.append(addMenu);
   if (!add && view !== 'Trash') {
-    const createMenu = libraryPopup('Create a file', 'plus');
+    const createMenu = libraryPopup('Create a file', creationIcon(({Recent:'recent',Starred:'star',Shared:'link'})[view] || 'doc'));
     createMenu.trigger.classList.add('page-create');
     createMenu.panel.append(...sidebarTypes.map(createOption));
     if (folder) createMenu.panel.append(button('Build workflow', projectWorkflowDialog));
@@ -1918,6 +1935,7 @@ if (['#calendar-connected','#calendar-auth-cancelled','#notes-account'].includes
   view = location.hash === '#notes-account' ? 'Notes' : 'Calendar';
   history.replaceState(null,'',location.pathname + location.search);
 }
+placePageSearch($('plugin-catalog').querySelector('.catalog-toolbar')).id = 'plugin-search-toggle';
 if (restoreCalendarLink()) view = 'Calendar';
 const linkedLibraries=new Map(['Docs','Sheets','Slides','Drawings','Messages','Meetings'].map(name=>['#'+name.toLowerCase(),name]));
 if(linkedLibraries.has(location.hash))view=linkedLibraries.get(location.hash);

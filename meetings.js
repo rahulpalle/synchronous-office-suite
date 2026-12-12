@@ -366,6 +366,7 @@ function renderMeetings(host) {
   const schedule = ribbonTool('Schedule meeting','calendar',() => editRecord({type:'meeting'}));
   bar.append(toolbarSearch(search));
   host.append(bar);
+  placePageSearch(bar);
   const providers=renderMeetingLobby(host,bar,draw);
   bar.append(schedule,ribbonTool('Refresh meetings','refresh',refresh),periods.trigger,periods.panel,
     ...toolbarChoiceMenu('Sort meetings','sort',['By period','Earliest first','Latest first','Title A–Z'],index=>{sort=index;draw();}),

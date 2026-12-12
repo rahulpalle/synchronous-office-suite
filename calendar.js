@@ -342,6 +342,7 @@ function renderMonthCalendar(host) {
   const providerWarnings = element('div','','calendar-warning');
   providerWarnings.setAttribute('role','status');
   host.replaceChildren(toolbar,searchRow,warning,providerWarnings,calendarHost);
+  placePageSearch(searchRow);
   const instances = new Map();
   function move(info) {
     const { record, key, item } = instances.get(info.event.id);

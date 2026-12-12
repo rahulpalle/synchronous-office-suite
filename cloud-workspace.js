@@ -175,6 +175,7 @@ function renderMailbox(key,host) {
       ...toolbarChoiceMenu('Sort email','sort',['Mailbox order','Subject A–Z','Subject Z–A'],index=>{subjectOrder=index;drawMail();}),
       ...toolbarMore('More email actions', [['Export loaded list',()=>chartExportCsv(cloudApps[key]+' '+folder,[['Subject','From','To','Date'],...visibleMail().map(m=>[m.subject,m.from,m.to,m.date])])],['Manage accounts',()=>openWorkspaceSettings('connections')]]));
     root.append(toolbar,list);
+    placePageSearch(toolbar);
     async function load(cursor) {
       const request=++generation;
       if (!cursor) {loaded=[];list.replaceChildren();}

@@ -136,6 +136,7 @@ function renderMessages(host,localOnly=false){
     ...toolbarChoiceMenu('Sort messages','sort',['Newest first','Oldest first','Recipient A–Z'],index=>{sort=index;showInbox();}),
     more.trigger,more.panel);
   layout.append(sidebar,thread);host.append(toolbar,layout);
+  placePageSearch(toolbar);
   search.oninput=()=>showInbox();
   content.oninput=()=>unsentMessages.set(messageRecipient,content.value);
   form.onsubmit=event=>{event.preventDefault();sendMessage();};

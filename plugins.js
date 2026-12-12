@@ -410,7 +410,7 @@ function renderPluginDetail(app) {
   infoHeading.tabIndex = -1;
   const back = button('‹ All plugins', () => {
     if (!workspaceNavigation.backToList('Plugins')) navigate('Plugins');
-    $('plugin-search').focus({preventScroll:true});
+    $('plugin-search-toggle').focus({preventScroll:true});
   }, 'plugin-detail-back');
   const intro = element('div', '', 'plugin-detail-intro');
   const identity = element('div', '', 'plugin-detail-identity');

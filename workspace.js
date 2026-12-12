@@ -734,6 +734,7 @@ function renderLocalWorkspace(page, host) {
     ...(!email ? [['Open calendar',()=>navigate('Calendar')]] : [])
   ]));
   host.append(toolbar,list);
+  placePageSearch(toolbar);
   renderList();
 }
 
