@@ -995,7 +995,7 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 #assistant-history-search{width:100%;margin:2px 0 6px;padding:7px 9px;background:#212123;border:0;border-radius:7px;font-size:13px}
 #assistant-library :is(button,summary,input):focus-visible{outline:1px solid #77777f;outline-offset:-1px}
 .scout-library-new,.assistant-history :is(button,summary){border:0;border-radius:7px;background:transparent;color:#d2d2d5;font:inherit;font-size:13px;text-align:start}
-.scout-library-new,.assistant-history summary,.scout-group-new{display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;cursor:pointer}
+.scout-library-new,.assistant-history summary{display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;cursor:pointer}
 .scout-library-new .outline-icon,.assistant-history .outline-icon{width:15px;height:15px;color:var(--nav-icon)}
 .assistant-history{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;margin-top:14px}
 .assistant-history .scout-history-section>summary,.assistant-history p{margin:0;padding:3px 8px;color:var(--muted);font-size:12px;font-weight:500}
@@ -1011,7 +1011,7 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .scout-library-new:hover,.assistant-history :is(summary,button):hover,.scout-history-row:is(:hover,:focus-within),.scout-history-row:has([aria-current=true]){background:var(--chrome-selected)}
 .scout-history-row .file-actions{width:26px;height:28px;padding:0;color:var(--nav-icon)}
 @media(hover:hover){.scout-history-row:not(:hover,:focus-within) .file-actions{opacity:0}}
-.assistant-history :is(.scout-show-all,.scout-group-new){color:var(--muted);font-size:12px;padding:5px 8px}
+.assistant-history .scout-show-all{color:var(--muted);font-size:12px;padding:5px 8px}
 #assistant-prompt{display:block;width:100%;resize:none;outline:none;box-shadow:none}
 .assistant-composer:focus-within{border-color:#38383c}
 .scout-drop-active .assistant-composer{outline:2px dashed var(--muted);outline-offset:-2px;background:var(--chrome-selected)}

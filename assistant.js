@@ -217,10 +217,6 @@ function renderAssistantLinks() {
       summary.append(outlineIcon(type==='Project'?'project':'folder'),element('span',file.name));
       const children = element('div','','scout-history-children');
       if (chats.length) addChats(children,chats);
-      const start = button('New chat',()=>openAssistantThread(null,false,file),'scout-group-new');
-      start.setAttribute('aria-label','New chat in '+file.name);
-      start.prepend(outlineIcon('plus'));
-      children.append(start);
       details.append(summary,children);
       group.append(details);
     }
