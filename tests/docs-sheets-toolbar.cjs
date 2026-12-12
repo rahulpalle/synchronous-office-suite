@@ -64,7 +64,7 @@ async function check(browser,origin,section,shortcutsOnly=false){
     const frame=page.frameLocator('.office-frame'),canvas=frame.locator('#qtcanvas');
     const ready=()=>frame.locator('#commands[aria-busy=false]').waitFor({timeout:90000});
     await ready();
-    const engine=page.frames().find(f=>f.url().includes('office/frame.html'));
+    const engine=await (await page.locator('.office-frame').elementHandle()).contentFrame();
     const read=(query)=>engine.evaluate(query=>new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{officeThread.removeEventListener('message',receive);reject(Error('The editor did not return a result.'));},5000);
       function receive(event){
@@ -482,7 +482,7 @@ async function checkDocumentFields(page){
   const chooser=page.waitForEvent('filechooser');await button('Import DOCX').click();
   await(await chooser).setFiles({name:'Interactive fields.docx',mimeType:'application/octet-stream',buffer:Buffer.from(bytes)});
   await ready();await frame.getByLabel('More tool groups',{exact:true}).selectOption('Form');await ready();
-  const engine=page.frames().find(f=>f.url().includes('office/frame.html'));
+  const engine=await (await page.locator('.office-frame').elementHandle()).contentFrame();
   for(const id of Object.keys(fields)){
     // Select a distinct fixture paragraph for each native content-control type.
     const selected=await engine.evaluate(marker=>new Promise((resolve,reject)=>{
