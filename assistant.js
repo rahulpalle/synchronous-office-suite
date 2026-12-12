@@ -133,6 +133,8 @@ function assistantConversation(id = assistantThreadId) {
   return files.find(file => file.id === id && file.assistantChat && !file.trash);
 }
 
+const collapsedAssistantHistorySections = new Set();
+
 function renderAssistantLinks() {
   if ($('assistant-library').hidden) return;
   const list = $('assistant-history-list');
@@ -160,15 +162,22 @@ function renderAssistantLinks() {
     for (const location of locations) grouped.get(location.id).push(chat);
     if (query && chat.name.toLowerCase().includes(query)) searchMatches.push(chat);
   }
-  const priorOpen = new Map([...list.querySelectorAll('details')].map(node=>[node.dataset.container,node.open]));
+  const priorOpen = new Map([...list.querySelectorAll('details[data-container]')].map(node=>[node.dataset.container,node.open]));
   const sections = [];
   function section(title) {
-    const group = element('section');
-    group.setAttribute('aria-label',title);
-    group.append(element('h3',title));
-    sections.push(group);
+    const disclosure = element('details','','scout-history-section');
+    disclosure.open = Boolean(query) || !collapsedAssistantHistorySections.has(title);
+    const summary = element('summary',title);
+    const group = element('div');
+    if (!query) disclosure.addEventListener('toggle', () => {
+      if (disclosure.open) collapsedAssistantHistorySections.delete(title);
+      else collapsedAssistantHistorySections.add(title);
+    });
+    disclosure.append(summary,group);
+    sections.push(disclosure);
     return group;
   }
+  let allChatsSection;
   function addChats(group, chats, empty) {
     if (!chats.length) group.append(element('p',empty));
     for (const chat of chats) {
@@ -189,7 +198,8 @@ function renderAssistantLinks() {
     const recent = section('Recents');
     addChats(recent,threads.slice(0,5),'No recent chats');
     if (threads.length>5) recent.append(button('Show all chats',()=>{
-      list.querySelector('section[aria-label="Chats"] h3').focus();
+      allChatsSection.open = true;
+      allChatsSection.querySelector('summary').focus();
     },'scout-show-all'));
   }
   for (const type of ['Project','Folder']) {
@@ -217,7 +227,7 @@ function renderAssistantLinks() {
   }
   if (!query) {
     const chats = section('Chats');
-    chats.querySelector('h3').tabIndex=-1;
+    allChatsSection = chats.parentElement;
     addChats(chats,threads,'No chats yet');
   }
   if (!sections.length) sections.push(element('p','No matches'));

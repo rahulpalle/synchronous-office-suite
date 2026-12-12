@@ -998,12 +998,14 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .scout-library-new,.assistant-history summary,.scout-group-new{display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;cursor:pointer}
 .scout-library-new .outline-icon,.assistant-history .outline-icon{width:15px;height:15px;color:var(--nav-icon)}
 .assistant-history{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;margin-top:14px}
-.assistant-history h3,.assistant-history p{margin:0;padding:3px 8px;color:var(--muted);font-size:12px;font-weight:500}
+.assistant-history .scout-history-section>summary,.assistant-history p{margin:0;padding:3px 8px;color:var(--muted);font-size:12px;font-weight:500}
 .assistant-history p{font-weight:400;color:#929297}
 .assistant-history summary{list-style:none}
 .assistant-history summary::-webkit-details-marker{display:none}
 .assistant-history summary::after{content:'';flex:none;width:5px;height:5px;border:solid var(--nav-icon);border-width:0 1px 1px 0;margin-inline:auto 3px;transform:rotate(-45deg)}
 .assistant-history details[open]>summary::after{transform:rotate(45deg)}
+.assistant-history .scout-history-section>summary{width:fit-content}
+.assistant-history .scout-history-section>summary::after{margin-inline:0 2px}
 .assistant-history summary span,.scout-history-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scout-history-children{margin-inline-start:16px}
 .scout-history-row{display:flex;align-items:center;min-width:0;border-radius:7px}
@@ -1266,7 +1268,4 @@ html:has(#search-box[open]){overflow:hidden}
 .workspace-search-result small{margin-inline-start:auto;color:var(--muted);white-space:nowrap}
 .workspace-search-result .outline-icon{color:var(--nav-icon)}
 .workspace-search-result:is(:hover,:focus-visible){background:var(--hover,#292929)}
-.scout-search-field{display:flex;align-items:center;gap:2px}
-.scout-search-field input{min-width:0}
-.scout-sidebar:has(#assistant-library[hidden]) #assistant-history-find,
-#assistant-history-search[hidden] + #assistant-workspace-search{display:none}
+.scout-sidebar:has(#assistant-library[hidden]) #assistant-history-find{display:none}

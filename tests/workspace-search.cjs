@@ -118,10 +118,11 @@ async function verify(browser, base, width) {
     await chatOrigin.focus(); await checkOverlay('Scout over editor',slash,chatOrigin);
     if (width<=1000) {
       await page.locator('#assistant-history-toggle').click();
-      const scoutSearch=page.locator('#assistant-workspace-search');
+      const scoutSearch=page.locator('#assistant-history-search');
       assert.equal(await scoutSearch.isVisible(),false);
       await page.locator('#assistant-history-find').click();
-      await checkOverlay('Scout mobile search',()=>scoutSearch.click(),scoutSearch);
+      await scoutSearch.waitFor({state:'visible'});
+      assert.equal(await scoutSearch.getAttribute('placeholder'),'Search');
     }
     assert.equal(page.url(),chatUrl);
     assert.equal(await editor.inputValue(),'Keep my unsaved note/');

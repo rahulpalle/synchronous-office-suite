@@ -3,7 +3,6 @@ function initializeWorkspaceSearch() {
   const input = $('search');
   const list = $('search-results');
   const trigger = $('search-toggle');
-  const scoutTrigger = $('assistant-workspace-search');
   const sort = $('search-sort');
   let returnFocus;
   let oldestFirst = false;
@@ -63,13 +62,13 @@ function initializeWorkspaceSearch() {
     oldestFirst = false;
     draw();
     dialog.showModal();
-    for (const button of [trigger,scoutTrigger]) button.setAttribute('aria-expanded','true');
+    trigger.setAttribute('aria-expanded','true');
   }
 
   function close() {
     if (!dialog.open) return;
     dialog.close();
-    for (const button of [trigger,scoutTrigger]) button.setAttribute('aria-expanded','false');
+    trigger.setAttribute('aria-expanded','false');
     (returnFocus?.isConnected ? returnFocus : trigger).focus({preventScroll:true});
     returnFocus = null;
   }
@@ -77,8 +76,7 @@ function initializeWorkspaceSearch() {
   input.before(outlineIcon('find'));
   $('search-close').append(outlineIcon('close'));
   $('search-close').onclick = close;
-  scoutTrigger.append(outlineIcon('externalLink'));
-  for (const button of [trigger,scoutTrigger]) button.onclick = () => open(button);
+  trigger.onclick = () => open(trigger);
   sort.onclick = () => { oldestFirst = !oldestFirst; draw(); };
   input.oninput = draw;
   dialog.addEventListener('cancel',event => { event.preventDefault(); close(); });
