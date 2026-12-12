@@ -1029,10 +1029,8 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 #assistant-model-trigger .outline-icon{width:17px;height:17px}
 #assistant-model-trigger:hover,.assistant-model-control[open] #assistant-model-trigger{background:#303034}
 @container scout (max-width:250px){
-  .assistant-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px;padding:6px}
-  #assistant-new{grid-column:2;justify-self:end}
+  .assistant-header{gap:3px;padding:6px}
   .scout-sidebar:has(>#assistant-library:not([hidden])) .scout-library-bar{padding-inline:4px;gap:0}
-  .assistant-tabs{grid-area:2 / 1 / 3 / -1}
   .assistant-compose-area{margin:4px 5px 6px}
   .assistant-composer{padding:5px}
   .assistant-composer-actions{display:grid;grid-template-columns:repeat(6,minmax(0,30px));justify-content:space-between;gap:0}
