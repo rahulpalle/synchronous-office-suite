@@ -1352,3 +1352,14 @@ body.assistant-open{--sidebar-expanded:clamp(var(--sidebar-rail),calc(65vw - 310
   #file-section tbody td:last-child{grid-row:2}
   #file-section .file-name{white-space:normal;overflow-wrap:anywhere}
 }
+@container workspace-page (max-width:200px){
+  .records-toolbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+  .records-toolbar:has(>select){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .records-toolbar>select{grid-column:1/-1}
+  .records-toolbar>button{width:100%;margin-inline:0}
+  .records-toolbar .toolbar-group-start::before{inset-inline-start:0}
+}
+@container file-list (max-width:200px){
+  #file-section .file-name{padding-inline:0;text-align:start}
+  #file-section .file-name .library-filename{white-space:normal;overflow-wrap:anywhere}
+}
