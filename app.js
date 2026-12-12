@@ -1185,6 +1185,7 @@ function toolbarMore(label, actions) {
   return [trigger, panel];
 }
 
+let fileSearchSequence = 0;
 function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extraActions = [], moreActions = []} = {}) {
   const bar = element('div', '', 'library-toolbar file-library-toolbar');
   bar.setAttribute('role', 'group');
@@ -1195,7 +1196,31 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   search.setAttribute('aria-label', search.placeholder);
   search.value = library.search;
   search.oninput = () => { library.search = search.value; draw(); };
-  bar.append(toolbarSearch(search));
+  const searchRow = toolbarSearch(search);
+  searchRow.id = 'file-library-search-' + ++fileSearchSequence;
+  searchRow.hidden = !search.value;
+  const searchToggle = ribbonTool(search.placeholder, 'find', () => setSearchOpen(searchRow.hidden));
+  searchToggle.setAttribute('aria-controls', searchRow.id);
+  searchToggle.setAttribute('aria-expanded', String(!searchRow.hidden));
+  function setSearchOpen(open) {
+    searchRow.hidden = !open;
+    searchToggle.setAttribute('aria-expanded', String(open));
+    if (open) search.focus();
+    else {
+      searchToggle.focus();
+      if (search.value) {
+        search.value = library.search = '';
+        draw();
+      }
+    }
+  }
+  search.onkeydown = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSearchOpen(false);
+  };
+  bar.append(searchToggle);
   const commands = element('div', '', 'library-actions');
   commands.append(...actions);
   if (!actions.length && view !== 'Trash' && view !== 'Recent') {
@@ -1294,7 +1319,9 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   controls.append(filter.trigger, filter.panel, sort.trigger, sort.panel, views, more, menu);
   bar.append(controls);
   syncControls();
-  return bar;
+  const group = element('div', '', 'file-library-controls');
+  group.append(bar, searchRow);
+  return group;
 }
 
 function create(type, name = 'Untitled ' + type.toLowerCase(), content) {

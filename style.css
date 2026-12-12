@@ -964,14 +964,13 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 @media(max-width:760px){.library-display .library-button,.library-views .ribbon-tool{padding-inline:5px}.library-views{gap:0}}
 #file-section{container:file-list / inline-size}
 .file-library-toolbar{container:file-controls / inline-size;column-gap:0}
-.file-library-toolbar .library-search{min-width:0;margin-inline-end:4px}
+.file-library-controls{min-width:0}
+.file-library-controls > .library-search{width:100%;min-width:0;margin-block:6px}
+.file-library-controls > .library-search[hidden]{display:none}
 @container file-controls (max-width:420px){
   .file-library-toolbar :is(.library-actions,.library-display,.library-views){display:contents}
   .file-library-toolbar :is(.library-button,.ribbon-tool){flex:0 1 32px;min-width:0;padding-inline:0;gap:0}
   .file-library-toolbar :is(.outline-icon,.creation-icon){max-width:100%;flex-shrink:1}
-  .file-library-toolbar .library-search{flex:1 4 100px;min-width:14px;padding-inline:2px;gap:0}
-  .file-library-toolbar .library-search:focus-within svg{display:none}
-  .file-library-toolbar .library-search input{flex:1}
   .file-library-toolbar .toolbar-group-start{margin-inline-start:4px}
   .file-library-toolbar .toolbar-group-start::before{inset-inline-start:-3px}
 }
