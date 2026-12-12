@@ -10,7 +10,7 @@ function renderNotes(host) {
   const archive = ribbonTool('Archive', 'archive', () => {
     noteBoard.archive = !noteBoard.archive;
     renderNotes(host);
-    host.querySelector('button[aria-label="Archive"]').focus();
+    host.querySelector('button[aria-label="More file actions"]').focus();
   });
   archive.setAttribute('aria-pressed', String(noteBoard.archive));
   const imports = libraryPopup('Import', 'import');

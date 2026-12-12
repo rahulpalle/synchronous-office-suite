@@ -822,9 +822,6 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .library-display{margin-left:auto;flex:none}
 .toolbar-group-start{position:relative;margin-inline-start:8px}
 .toolbar-group-start::before{content:"";position:absolute;inset-inline-start:-7px;top:50%;width:1px;height:24px;transform:translateY(-50%);background:var(--line);pointer-events:none}
-@media(min-width:760.01px){.library-popup .compact-library-action{display:none}}
-.library-extra-shortcut>span{display:none}
-@media(max-width:760px){.library-toolbar .library-actions .library-extra-shortcut{display:none}}
 .library-toolbar .ribbon-tool,.library-button{min-width:33px;height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap}
 .library-toolbar .outline-icon{width:16px;height:16px}
 .library-toolbar>button,.library-toolbar>select{flex:none}

@@ -1222,8 +1222,11 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   };
   bar.append(searchToggle);
   const commands = element('div', '', 'library-actions');
-  commands.append(...actions);
-  if (!actions.length && view !== 'Trash' && view !== 'Recent') {
+  const add = actions.find(action => action.classList.contains('page-create'));
+  const addMenu = actions.find((action, index) => index > 0 && actions[index - 1] === add && action.hasAttribute('popover'));
+  if (add) commands.append(add);
+  if (addMenu) commands.append(addMenu);
+  if (!add && view !== 'Trash') {
     const createMenu = libraryPopup('Create a file', 'plus');
     createMenu.trigger.classList.add('page-create');
     createMenu.panel.append(...sidebarTypes.map(createOption));
@@ -1232,10 +1235,6 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
       if (createMenu.panel.matches(':popover-open')) createMenu.panel.hidePopover();
     }, { capture: true });
     commands.append(createMenu.trigger, createMenu.panel);
-  }
-  for (const action of extraActions) {
-    action.classList.add('library-extra-shortcut');
-    commands.append(action);
   }
   if (commands.childElementCount) bar.append(commands);
 
@@ -1312,9 +1311,16 @@ function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extr
   }
   function update() { syncControls(); draw(); }
   const [more, menu] = toolbarMore('More file actions', moreActions);
-  for (const action of extraActions) {
-    const compactAction = button(action.title, () => {menu.hidePopover();action.click();}, 'compact-library-action');
-    menu.append(compactAction);
+  for (const action of [...actions, ...extraActions]) {
+    if (action === add || action === addMenu) continue;
+    if (action.matches('button')) {
+      action.textContent = action.title;
+      action.classList.remove('ribbon-tool', 'library-button');
+      action.addEventListener('click', () => {
+        if (!action.popoverTargetElement) menu.hidePopover();
+      }, { capture: true });
+    }
+    menu.append(action);
   }
   controls.append(filter.trigger, filter.panel, sort.trigger, sort.panel, views, more, menu);
   bar.append(controls);
