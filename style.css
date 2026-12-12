@@ -1131,7 +1131,10 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
   .calendar-toolbar h2{font-size:15px}
 }
 @container calendar-pane (max-width:340px){
-  .calendar-search-row{flex-wrap:wrap}
+  .calendar-search-row{flex-wrap:nowrap;gap:0;padding-inline:2px}
+  .calendar-search-row > :is(button,details){flex:0 1 34px;min-width:0;padding-inline:0}
+  .calendar-search-row .calendar-options summary{width:100%;min-width:0;padding-inline:0}
+  .calendar-search-row .outline-icon{max-width:100%}
 }
 
 .calendar-grid .fc-multimonth{border:0;align-content:flex-start}

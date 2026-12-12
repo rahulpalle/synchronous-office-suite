@@ -327,6 +327,8 @@ function renderMonthCalendar(host) {
   toolbar.append(period);
   const searchRow=element('div','','library-toolbar calendar-search-row');
   const [more,morePanel]=toolbarMore('More calendar actions', [
+      ['Import calendar file', importCalendar],
+      ['Export calendar', exportWorkspaceCalendar],
       ['Show or hide weekends', () => calendar.setOption('weekends', !calendar.getOption('weekends'))],
       ['Export visible agenda', () => {
         const {activeStart,activeEnd}=calendar.view;
@@ -336,8 +338,6 @@ function renderMonthCalendar(host) {
       }]
     ]);
   searchRow.append(toolbarSearch(search),pageCreate('New event','calendar',()=>encounter(calendar.getDate(),null,false)),
-    ribbonTool('Import calendar file','import',importCalendar),
-    ribbonTool('Export calendar','export',exportWorkspaceCalendar),
     ribbonTool('Share calendar link','link',shareCalendar),...filters,cabinet,more,morePanel);
   const providerWarnings = element('div','','calendar-warning');
   providerWarnings.setAttribute('role','status');
