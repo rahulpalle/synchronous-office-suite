@@ -1328,3 +1328,27 @@ body.assistant-open{--sidebar-expanded:clamp(var(--sidebar-rail),calc(65vw - 310
 @media (max-width:356px){
   body.assistant-open:has(.calendar-grid){--sidebar-rail:clamp(36px,calc(100vw - 302px),54px)}
 }
+
+@container workspace-page (max-width:280px){
+  .content{padding-inline:clamp(4px,3cqi,10px)}
+  .records-toolbar,.library-toolbar[aria-label="Message controls"]{gap:0;flex-wrap:wrap}
+  .records-toolbar>button,.library-toolbar[aria-label="Message controls"]>button{flex:1 1 0;min-width:0;padding-inline:0}
+  .records-toolbar>select,.library-toolbar[aria-label="Message controls"]>select{order:1;flex:1 0 100%;width:100%;max-width:100%;min-width:0}
+  .collab-auth,.collab-auth label{grid-template-columns:minmax(0,1fr);min-width:0}
+  .collab-auth :is(input,select){width:100%;min-width:0}
+  .collab-auth .messages-compose-actions{flex-wrap:wrap;gap:4px}
+  .collab-auth .messages-compose-actions button{flex:1 1 auto;padding-inline:4px}
+}
+@container plugin-results (max-width:200px){
+  .plugin-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+  .plugin-entry{display:grid;grid-column:1/-1;grid-row:1;gap:4px}
+  .plugin-row-action{grid-area:1/2;z-index:1}
+  .plugin-category-link{text-align:start;gap:2px}
+}
+@container file-list (max-width:200px){
+  #file-section thead tr{grid-template-columns:minmax(0,1fr)}
+  #file-section thead th:nth-child(3){grid-column:1}
+  #file-section tbody td:first-child{grid-column:1/-1}
+  #file-section tbody td:last-child{grid-row:2}
+  #file-section .file-name{white-space:normal;overflow-wrap:anywhere}
+}

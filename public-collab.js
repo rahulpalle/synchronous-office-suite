@@ -54,6 +54,7 @@ function renderPublicMessages(host){
   const lifetime=new AbortController(),signal=lifetime.signal;
   const panel=element('section','','messages-workspace'),toolbar=element('div','','library-toolbar');
   const status=element('p','','messages-status');status.setAttribute('role','status');
+  toolbar.setAttribute('aria-label','Message controls');
   host.append(toolbar,panel,status);
   let user,rooms=[],mode='loading',room=null,timer,generation=0,query='',filter=0,sort=0,threadPaint,lastList='';
   const drafts=new Map();
