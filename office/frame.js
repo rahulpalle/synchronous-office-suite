@@ -3,7 +3,7 @@ const canvas = document.getElementById('qtcanvas');
 const asset = name => new URL(name, location.href).href;
 const runtimeScript = document.currentScript.dataset.runtime || 'runtime/soffice.js';
 const runtimeAssets={
-  'soffice.wasm':document.currentScript.dataset.wasm || 'soffice.dark.wasm?v=a60a5a364364',
+  'soffice.wasm':document.currentScript.dataset.wasm || 'soffice.dark.wasm?v=1bdc5e90b77e',
   'soffice.data':document.currentScript.dataset.data || 'soffice.data'
 };
 let host;
@@ -325,8 +325,8 @@ var Module = {
     FS.mkdirTree('/ui');
     if (interfaceFont) {
       FS.mkdirTree('/usr/share/fonts');
-      FS.writeFile('/usr/share/fonts/instrument-sans.ttf',interfaceFont);
-      FS.symlink('/usr/share/fonts/instrument-sans.ttf','/ui/typeface.ttf');
+      FS.writeFile('/usr/share/fonts/inter.ttf',interfaceFont);
+      FS.symlink('/usr/share/fonts/inter.ttf','/ui/typeface.ttf');
       interfaceFont = undefined;
     } else FS.symlink('/instdir/share/fonts/truetype/NotoSans-Regular.ttf','/ui/typeface.ttf');
     if (interfaceIcons) {
@@ -440,7 +440,7 @@ async function boot() {
   });
   let packageBytes,compiledModule;
   [interfaceFont, interfaceIcons, packageBytes, compiledModule] = await Promise.all([
-    readThemeAsset('../vendor/fonts/instrument-sans.ttf'),
+    readThemeAsset('../vendor/fonts/inter.ttf'),
     readThemeAsset('runtime/workspace-icons.zip'),dataDownload,runtimeLease?.module
   ]);
   if (editorReleased) return;

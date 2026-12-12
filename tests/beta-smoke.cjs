@@ -58,7 +58,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
       assert.equal(await toggle.getAttribute('aria-expanded'),'false');
       await toggle.click();
       await page.locator('#assistant').click();
-      assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      assert.equal(await toggle.getAttribute('aria-expanded'),String(width>560));
       await page.keyboard.press('Escape');
       assert.equal(await toggle.getAttribute('aria-expanded'),'true');
       await toggle.click();
@@ -77,7 +77,7 @@ async function verifyWorkspace(browser, url, width, signIn) {
       const appearance=await page.evaluate(()=>{
         const root=getComputedStyle(document.documentElement);
         const inconsistent=[...document.querySelectorAll('button,input,textarea,select')].filter(el=>
-          el.getClientRects().length && !getComputedStyle(el).fontFamily.includes('Instrument Sans'));
+          el.getClientRects().length && !getComputedStyle(el).fontFamily.includes('Inter'));
         return {background:root.backgroundColor,controls:inconsistent.map(el=>el.ariaLabel || el.title || el.tagName)};
       });
       assert.deepEqual(appearance,{background:'rgb(0, 0, 0)',controls:[]},name+' workspace theme');

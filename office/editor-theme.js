@@ -16,7 +16,8 @@ function applyWorkspaceColors(css,bridge,factory) {
   const misc=access.getByHierarchicalName('/org.openoffice.Office.Common/Misc');
   // The engine falls back to its bundled theme when a theme is unavailable.
   misc.setPropertyValue('SymbolStyle', 'sifr_dark');
-  misc.setPropertyValue('SymbolSet',new bridge.Any(bridge.type.short,0));
+  // Use the 24px native slots for ribbon-sized hit targets and inset their artwork.
+  misc.setPropertyValue('SymbolSet',new bridge.Any(bridge.type.short,1));
   misc.setPropertyValue('ApplicationAppearance',new bridge.Any(bridge.type.short,2));
   misc.setPropertyValue('Appearance',new bridge.Any(bridge.type.short,2));
   const fontList=access.getByHierarchicalName('/org.openoffice.Office.Common/Font/View');
@@ -62,7 +63,8 @@ function hideDesktopControls(frame,css,bridge,moduleName,onTextToolbar) {
     desktop=show;
     if(!show) {hide();return;}
     for(const url of new Set([menu,...hidden])) layout.showElement(url);
-    const toolbars=hidden.filter(url=>url.includes('/toolbar/')).map(url=>layout.getElement(url)?.getRealInterface());
+    const toolbars=layout.getElements().filter(ui=>ui.ResourceURL.includes('/toolbar/') && layout.isElementVisible(ui.ResourceURL))
+      .map(ui=>ui.getRealInterface());
     styleOfficeWindows(toolbars,true,{FaceColor:0x000000,ButtonTextColor:0xb3b3b3});
   };
 }
@@ -89,8 +91,8 @@ function styleOfficeWindows(windows, styleFonts=false, overrides={}) {
     if (styleFonts) {
       for (const name of ['ApplicationFont','LabelFont','FieldFont','PushButtonFont','RadioCheckFont','GroupFont','TitleFont','FloatTitleFont','HelpFont','MenuFont','ToolFont']) {
         const font = style[name];
-        if (!font || (font.Name==='Instrument Sans' && font.Height===10)) continue;
-        font.Name='Instrument Sans';
+        if (!font || (font.Name==='Inter' && font.Height===10)) continue;
+        font.Name='Inter';
         font.Height=10;
         style[name]=font;
       }
@@ -99,7 +101,7 @@ function styleOfficeWindows(windows, styleFonts=false, overrides={}) {
 }
 
 function styleEditorWindows(frame) {
-  styleOfficeWindows([frame.getContainerWindow(),frame.getComponentWindow()]);
+  styleOfficeWindows([frame.getContainerWindow(),frame.getComponentWindow()],false,{FaceColor:0x000000});
 }
 
 // Impress and Draw expose generic XWindow peers for their canvas and its two

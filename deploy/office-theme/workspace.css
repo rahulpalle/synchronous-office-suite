@@ -1,5 +1,5 @@
 /* Editor-owned surfaces only. Cell fills, drawings and slide artwork are document content. */
-@font-face{font-family:"Instrument Sans";src:url("workspace-fonts/instrument-sans.ttf") format("truetype");font-style:normal;font-weight:400 700;font-display:swap}
+@font-face{font-family:"Inter";src:url("workspace-fonts/inter.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
 html{color-scheme:dark;background:#000}
 html[data-theme='dark'],html:not([data-theme]){
   --color-main-background:#000;
@@ -7,7 +7,7 @@ html[data-theme='dark'],html:not([data-theme]){
   --color-background-lighter:#161616;
   --color-background-tabs-group:#181818;
   --color-background-hover:#2b2b2b;
-  --cool-font:"Instrument Sans",system-ui,sans-serif;
+  --cool-font:"Inter",system-ui,sans-serif;
 }
 html[data-bg-theme='dark']{--color-background-document:var(--workspace-paper,#000);--color-calc-grid:#333}
 iframe.iframe-welcome-modal{color-scheme:dark;background:#080808}
@@ -66,7 +66,7 @@ html[data-theme='dark'] .jsdialog-container :focus-visible{outline:2px solid #cc
 
 /* Docked decks and floating inspectors share these controls across all four editors. */
 html[data-theme='dark'] :is(#sidebar-dock-wrapper,.jsdialog.sidebar,.ui-panel){
-  --cool-font:"Instrument Sans",system-ui,sans-serif;
+  --cool-font:"Inter",system-ui,sans-serif;
   --default-font-size:13px;--header-font-size:14px;
   --color-main-text:#eee;--color-background-lighter:#191919;--color-border:#383838;
   font-family:var(--cool-font);font-size:var(--default-font-size)

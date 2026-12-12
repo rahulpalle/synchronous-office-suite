@@ -107,7 +107,7 @@ async function verifyEditors(browser, url) {
     assert.deepEqual(await insertCells.evaluate(el=>{
       const style=getComputedStyle(el),label=getComputedStyle(el.querySelector('label'));
       return [style.backgroundColor,style.borderTopWidth,style.fontFamily.split(',')[0].replaceAll('"',''),label.fontSize,label.textDecorationLine];
-    }),['rgb(21, 21, 21)','1px','Instrument Sans','14px','none']);
+    }),['rgb(21, 21, 21)','1px','Inter','14px','none']);
     await page.keyboard.press('Enter');
     await insertCells.waitFor({state:'hidden'});
     await goToCell('B3');

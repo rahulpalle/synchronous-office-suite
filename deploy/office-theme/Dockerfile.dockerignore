@@ -4,5 +4,5 @@
 !deploy/office-theme/**
 !vendor/
 !vendor/fonts/
-!vendor/fonts/instrument-sans.ttf
-!vendor/fonts/OFL.txt
+!vendor/fonts/inter.woff2
+!vendor/fonts/Inter-OFL.txt

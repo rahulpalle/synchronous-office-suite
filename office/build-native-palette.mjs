@@ -26,7 +26,7 @@ export function buildNativePalette(source) {
     if (rgba < -64n || rgba > 63n) throw Error('Color exceeds native palette slot');
     bytes[i] = Number(rgba & 127n);
   }
-  gray(palette, 23, 0x16);    // Window and button face
+  gray(palette, 23, 0x00);    // Native ribbon window and button face
   gray(palette, 178, 0x34);   // Disabled border
   gray(palette, 252, 0x98);   // Disabled text
   gray(palette, 928, 0x39);   // Active highlight and title bar
@@ -34,7 +34,17 @@ export function buildNativePalette(source) {
   gray(palette, 1146, 0x2e);  // Disabled highlight
   palette[109] = 2;  // Editable field base, Qt::black
   palette[222] = 3;  // Text, Qt::white
-  palette[346] = 3;  // Window and button text, Qt::white
+  palette[346] = 3;  // Window text, Qt::white
+
+  // The QPalette constructor sets Button to the background. Reuse Fusion's
+  // redundant second Button assignment for ButtonText, which Qt uses to draw
+  // idle top-level menu labels. Highlighted and disabled ink keep their roles.
+  const buttonInk = Buffer.from(palette.subarray(243, 273)); // adjacent QColor initializer
+  for (const store of [6, 22, 29]) buttonInk[store] -= 16; // button is one QColor earlier on the stack
+  gray(buttonInk, 9, 0xaa);
+  palette.fill(0x01, 273, 306); // pad the former QColor copy with nop
+  palette.set(buttonInk, 273);
+  palette[401] = 8; // QPalette::ButtonText
 
   // QPalette::setColorGroup installs separate tooltip roles even when the
   // rest of the palette is dark. Newly created windows read these defaults.
@@ -57,7 +67,7 @@ export function buildNativePalette(source) {
     slot.fill(0);
     value.copy(slot);
   }
-  const family = 'Instrument Sans';
+  const family = 'Inter';
   replaceString(161630828, ':/fonts/Vera.ttf', '/ui/typeface.ttf', 'utf16le');
   replaceString(161630944, 'Bitstream Vera Sans', family, 'utf16le');
   wasm.writeInt32LE(family.length, 161630944 - 12); // QStringData::size

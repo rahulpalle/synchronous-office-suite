@@ -16,7 +16,7 @@ import {sharedFileAction} from '../deploy/shared-files.mjs';
 import {handleMessages} from './messages.mjs';
 import {accountFileSizes,accountFileStorage,assistantUsageSince,authenticate,body,changeAccountPassword,checkAccountFileQuota,filesOf,hash,issueInvite,issueRecovery,openBetaDatabase,putBlob,readState,recordAssistantUsage,requireValue,send,token,transaction,writeState} from './database.mjs';
 
-const publicFile=new Map([['/beta/login',['login.html','text/html']],['/beta/login.js',['login.js','text/javascript']],['/beta/login.css',['login.css','text/css']],['/beta/client.js',['client.js','text/javascript']],['/beta/merge.js',['merge.js','text/javascript']],['/beta/sheet-equation.js',['sheet-equation.js','text/javascript']]]);
+const publicFile=new Map([['/vendor/fonts/inter.woff2',['../vendor/fonts/inter.woff2','font/woff2']],['/vendor/fonts/instrument-sans.ttf',['../vendor/fonts/instrument-sans.ttf','font/ttf']],['/beta/login',['login.html','text/html']],['/beta/login.js',['login.js','text/javascript']],['/beta/login.css',['login.css','text/css']],['/beta/client.js',['client.js','text/javascript']],['/beta/merge.js',['merge.js','text/javascript']],['/beta/sheet-equation.js',['sheet-equation.js','text/javascript']]]);
 const guestMeetingAssets=new Set(['/call.html','/call.css','/call.js','/call-recorder.js','/workspace-dialog.js','/workspace-dialog.css','/zip-store.js']);
 const guestMeetingAction=/^\/api\/meetings\/[a-f0-9-]{36}\/(role|join|events|admission|cancel-admission|leave|state|signal|chat|caption|notes|materials|lock|remove|recording|transcribing|waiting-room|admit|decline|mute|end|assets(?:\/[a-f0-9-]{36})?|recording-file(?:\/[a-f0-9-]{36})?)$/i;
 function snapshot(db,user) {return Object.fromEntries(db.prepare('SELECT key,value FROM state WHERE account=?').all(user).map(row=>[row.key,row.value]));}
@@ -88,8 +88,8 @@ export function createBetaHandler({directory,origin,editorOrigin,discoveryOrigin
         db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(key),id,now+12*3600000);
         return send(res,200,{ok:true},{'Set-Cookie':cookie(key,43200)});
       }
-      if(publicFile.has(path) && method==='GET' || path==='/vendor/fonts/instrument-sans.ttf' && method==='GET'){
-        const [file,mime]=publicFile.get(path) || ['../vendor/fonts/instrument-sans.ttf','font/ttf'];
+      if(publicFile.has(path) && method==='GET'){
+        const [file,mime]=publicFile.get(path);
         res.setHeader('Content-Type',mime);return res.end(await readFile(new URL(file,import.meta.url)));
       }
       const key=(req.headers.cookie || '').split(';').map(c=>c.trim()).find(c=>c.startsWith(name+'='))?.slice(name.length+1);

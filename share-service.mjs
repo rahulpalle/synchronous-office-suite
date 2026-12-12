@@ -249,7 +249,7 @@ export function createShareService({directory = process.env.SYNCHRONOUS_SHARE_DI
     try {
       const assets={'/shared/':['share.html','text/html'],'/shared/view.js':['share-view.js','text/javascript'],
         '/shared/view.css':['share.css','text/css'],'/shared/questions.js':['form-questions.js','text/javascript'],
-        '/shared/activity.js':['share-activity.js','text/javascript'],'/shared/font.ttf':['vendor/fonts/instrument-sans.ttf','font/ttf'],
+        '/shared/activity.js':['share-activity.js','text/javascript'],'/shared/inter.woff2':['vendor/fonts/inter.woff2','font/woff2'],'/shared/font.ttf':['vendor/fonts/instrument-sans.ttf','font/ttf'],
         '/shared/chart-visual-options.js':['chart-visual-options.js','text/javascript'],
         '/shared/query-data.js':['query-data.js','text/javascript'],'/shared/chart-data.js':['chart-data.js','text/javascript'],'/shared/plot.js':['vendor/charts/echarts-6.0.0.min.js','text/javascript']};
       if (Object.hasOwn(assets,path)) {

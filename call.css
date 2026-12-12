@@ -1,5 +1,5 @@
-@font-face{font-family:"Instrument Sans";font-style:normal;font-weight:400 700;font-display:swap;src:url("vendor/fonts/instrument-sans.ttf") format("truetype")}
-:root {font:15px/1.4 "Instrument Sans","Helvetica Neue",system-ui,sans-serif;color-scheme:dark;color:#f0f1f3;background:#000}
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url("vendor/fonts/inter.woff2") format("woff2")}
+:root {font:15px/1.4 "Inter","Helvetica Neue",system-ui,sans-serif;color-scheme:dark;color:#f0f1f3;background:#000}
 * {box-sizing:border-box}body {margin:0}main {max-width:1600px;margin:auto;padding:16px;min-height:100dvh;display:flex;flex-direction:column;gap:16px}
 header,.controls,footer,#media-controls,#room-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header {justify-content:space-between;border-bottom:1px solid #292929;padding-bottom:12px;font-weight:650}

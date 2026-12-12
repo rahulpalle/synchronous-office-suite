@@ -118,9 +118,9 @@ const {ready,dismissIntro,insert}=require('./office-session.cjs');
       const cellDialog=calc.locator('.jsdialog-container').filter({hasText:'Insert Cells'});
       await cellDialog.waitFor();
       assert.deepEqual(await cellDialog.evaluate(async el=>{
-        const faces=await document.fonts.load('14px "Instrument Sans"');
+        const faces=await document.fonts.load('14px "Inter"');
         const style=getComputedStyle(el);
-        return [faces.length>0,style.backgroundColor,style.borderTopWidth,style.fontFamily.includes('Instrument Sans')];
+        return [faces.length>0,style.backgroundColor,style.borderTopWidth,style.fontFamily.includes('Inter')];
       }),[true,'rgb(21, 21, 21)','1px',true]);
       await cellDialog.getByRole('button',{name:'Cancel',exact:true}).click();
       await cellDialog.waitFor({state:'hidden'});

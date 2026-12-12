@@ -182,13 +182,21 @@ print(f'Installed native command catalog with {len(tools)} labeled commands.')
 # commands and localized artwork available from the packaged Sifr Dark theme.
 workspace = json.loads(sys.argv[1])
 vectors = {}
+def ribbon_svg(glyph, size):
+    path = workspace['iconPaths'][glyph]
+    view_box = '-5 -5 34 34' if size == 24 else '0 0 24 24'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="{view_box}">'
+            f'<path d="{path}" fill="none" stroke="#b3b3b3" stroke-width="1.65" '
+            'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
 for command, glyph in workspace['officeCommandIcons'].items():
     for prefix, size in [('sc_', 16), ('lc_', 24), ('32/', 32)]:
-        key = 'cmd/' + prefix + command.lower()
-        path = workspace['iconPaths'][glyph]
-        vectors[key] = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 24 24">'
-                        f'<path d="{path}" fill="none" stroke="#b3b3b3" stroke-width="1.65" '
-                        'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+        vectors['cmd/' + prefix + command.lower()] = ribbon_svg(glyph, size)
+
+# The menubar close button and modified-file state use stock resources directly.
+vectors['vcl/res/closedoc'] = ribbon_svg('close', 16)
+for suffix, size in [('small', 16), ('large', 24), ('extralarge', 32)]:
+    vectors['res/savemodified_' + suffix] = ribbon_svg('saveModified', size)
 
 theme = directory / 'workspace-icons.zip'
 with zipfile.ZipFile(directory.parent / 'images_sifr_dark_svg.zip') as original, \
@@ -199,6 +207,11 @@ with zipfile.ZipFile(directory.parent / 'images_sifr_dark_svg.zip') as original,
         content = original.read(item)
         if item.filename.startswith(('cmd/', 'res/', 'vcl/res/')) and item.filename.endswith('.svg'):
             content = content.replace(b'#efefef', b'#b3b3b3')
+            if item.filename.startswith('cmd/lc_') and b'viewBox="0 0 24 24"' in content:
+                # Preserve the original SVG viewport and 24px slot, with the same
+                # centered 17px artwork as the shared ribbon icons.
+                content = re.sub(rb'(<svg\b[^>]*>)', rb'\1<g transform="translate(3.5 3.5) scale(.708333)">', content, count=1)
+                content = content.replace(b'</svg>', b'</g></svg>', 1)
         if item.filename == 'links.txt':
             content = b''.join(line for line in content.splitlines(keepends=True)
                                if not line.split() or line.split()[0].decode().rsplit('.', 1)[0] not in vectors)

@@ -9,7 +9,7 @@ if(!proxySecret || proxySecret.length<32)throw Error('Configure SYNCHRONOUS_MEET
 const hash=value=>createHash('sha256').update(value).digest();
 const proxyDigest=hash(proxySecret);
 const handle = createMeetingService({...meetingNetwork(),archiveDirectory:process.env.SYNCHRONOUS_MEETING_ARCHIVE_DIR || '.synchronous-data/meeting-archives'});
-const assets = new Map([['/workspace-dialog.js','text/javascript'],['/workspace-dialog.css','text/css'],['/vendor/fonts/instrument-sans.ttf','font/ttf'],['/call.html','text/html'],['/call.css','text/css'],['/call.js','text/javascript'],['/call-recorder.js','text/javascript'],['/zip-store.js','text/javascript']]);
+const assets = new Map([['/workspace-dialog.js','text/javascript'],['/workspace-dialog.css','text/css'],['/vendor/fonts/instrument-sans.ttf','font/ttf'],['/vendor/fonts/inter.woff2','font/woff2'],['/call.html','text/html'],['/call.css','text/css'],['/call.js','text/javascript'],['/call-recorder.js','text/javascript'],['/zip-store.js','text/javascript']]);
 createServer(async (req,res) => {
   const pathname = req.url.split('?')[0];
   if (req.headers.origin && req.headers.origin !== origin) {res.writeHead(403);res.end();return;}

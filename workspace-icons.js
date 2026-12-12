@@ -3,6 +3,18 @@ const iconPaths = {
   message: 'M21 11.5a9 9 0 0 1-13 8L3 21l1.3-5A9 9 0 1 1 21 11.5Z M8 11.5h.1m3.8 0h.1m3.8 0h.1',
   scout: 'M5 12.4V5.8a1.8 1.8 0 0 1 3.6 0v4.6M8.6 5.8V3.4a1.8 1.8 0 0 1 3.6 0v7M12.2 5.2a1.8 1.8 0 0 1 3.6 0v8a1.8 1.8 0 0 0 3.6 0v-3a1.8 1.8 0 0 0-3.6 0M19.4 13.2v3.6a5.3 5.3 0 0 1-5.3 5.3H9.6a5.5 5.5 0 0 1-5.3-4l-.8-2.7a2.8 2.8 0 0 1 2.3-3.6l5.6-.7a1.7 1.7 0 0 1 .7 3.3l-3.8 1.1.9 1.6',
   newFile: 'M5 3h9l5 5v13H5zM14 3v6h5M8 14h8m-4-4v8',
+  saveModified: 'M13 3H3v18h18V11M7 3v6h6M7 21v-8h10v8m4-16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+  rowTools: 'M3 4h18v16H3zM3 9h18m-18 5h18M8 4v5m6 5v6',
+  columnTools: 'M3 4h18v16H3zM9 4v16m6-16v16M3 10h6m6 4h6',
+  splitCell: 'M3 4h18v16H3zM12 4v16m-7-8h4m6 0h4',
+  freezePanes: 'M3 4h18v16H3zM3 10h18M9 4v16m3-2 6-6m-2 6 2-2',
+  splitWindow: 'M3 4h18v16H3zM10 4v16m4-16v16',
+  currency: 'M12 2v20m5-16c-7-4-13 3-6 5l3 1c7 2 1 9-7 5',
+  borderColor: 'M4 4h16v12H4zM3 21h18',
+  borderLines: 'M3 5h18M3 10h18M3 15h7m3 0h8M3 20h3m4 0h3m4 0h4',
+  conditional: 'M3 4h18v16H3zM3 9h18m-14 4h7m-7 4h4',
+  specialChar: 'M4 20h6v-3C1 12 6 4 12 4s11 8 2 13v3h6',
+  headerFooter: 'M5 3h14v18H5zM8 7h8M8 17h8',
   printPreview: 'M13 21H4V3h10l5 5v4M14 3v5h5M19 16a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-1 3 4 3',
   spellCheck: 'M2 14l4-10h1l4 10M4 11h5m5-7v10m0-4c3-5 8-2 6 2-1 3-4 3-6 0m-2 6 3 3 6-7',
   sortAscending: 'M6 20V4m-3 3 3-3 3 3m3 0h3m-3 5h6m-6 5h9',
@@ -174,7 +186,10 @@ const officeCommandIcons={Cut:'cut',Copy:'copy',Paste:'paste',Undo:'undo',Redo:'
     NumberFormatDecimal:'decimals',NumberFormatIncDecimals:'moreDecimals',NumberFormatDecDecimals:'fewerDecimals',
     Color:'textColor',FontColor:'textColor',CharBackColor:'fillColor',BackgroundColor:'fillColor',BackColor:'fillColor',
     AlignTop:'verticalTop',AlignVCenter:'verticalMiddle',AlignBottom:'verticalBottom',MergeCells:'mergeCells',
-    AddDirect:'newFile',SetBorderStyle:'grid'};
+    AddDirect:'newFile',NewDoc:'newFile',SetBorderStyle:'grid',RowOperations:'rowTools',ColumnOperations:'columnTools',
+    EntireRow:'rowTools',EntireColumn:'columnTools',SplitCell:'splitCell',FreezePanes:'freezePanes',SplitWindow:'splitWindow',
+    NumberFormatCurrency:'currency',LineStyle:'borderLines',FrameLineColor:'borderColor',ConditionalFormatMenu:'conditional',
+    CharmapControl:'specialChar',EditHeaderAndFooter:'headerFooter',DefinePrintArea:'selectAll',CloseDoc:'close'};
 
 function officeCommandGlyph(command){return officeCommandIcons[command];}
 

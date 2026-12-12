@@ -13,4 +13,4 @@ COPY --from=theme /theme/bundle.js /usr/share/coolwsd/browser/dist/bundle.js
 COPY --from=theme /theme/bundle.css /usr/share/coolwsd/browser/dist/bundle.css
 COPY --from=theme /theme/original-welcome.css /usr/share/coolwsd/browser/dist/welcome/welcome.css
 COPY deploy/office-theme/writer-page.xcd /opt/collaboraoffice/share/registry/writer-page.xcd
-COPY vendor/fonts/instrument-sans.ttf vendor/fonts/OFL.txt /usr/share/coolwsd/browser/dist/workspace-fonts/
+COPY vendor/fonts/inter.woff2 vendor/fonts/Inter-OFL.txt /usr/share/coolwsd/browser/dist/workspace-fonts/

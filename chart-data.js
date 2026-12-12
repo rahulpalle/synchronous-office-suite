@@ -765,7 +765,7 @@ function baseReportPlotOption(v,points) {
   }
   const axis={axisLine:{lineStyle:{color:'#565656'}},axisLabel:{color:'#bdbdbd',hideOverlap:true},splitLine:{lineStyle:{color:'#252525'}}};
   const option={animation:false,color:reportPaletteColors(v),backgroundColor:'#080808',
-    textStyle:{fontFamily:'Instrument Sans, sans-serif',color:'#ddd'},
+    textStyle:{fontFamily:'Inter, sans-serif',color:'#ddd'},
     tooltip:{valueFormatter:n=>chartFormat(n,v.format),trigger:'item',renderMode:'richText',backgroundColor:'#202020',borderColor:'#444',textStyle:{color:'#fff'},confine:true},
     legend:{show:Boolean(v.series),bottom:0,type:'scroll',textStyle:{color:'#bbb'},pageTextStyle:{color:'#bbb'}}};
   if (['pie','solidPie','rose','funnel','treemap','sunburst','sankey','gauge','radar'].includes(v.kind)) {
