@@ -3,7 +3,7 @@ const canvas = document.getElementById('qtcanvas');
 const asset = name => new URL(name, location.href).href;
 const runtimeScript = document.currentScript.dataset.runtime || 'runtime/soffice.js';
 const runtimeAssets={
-  'soffice.wasm':document.currentScript.dataset.wasm || 'soffice.dark.wasm?v=cac5e88c6d01',
+  'soffice.wasm':document.currentScript.dataset.wasm || 'soffice.dark.wasm?v=a60a5a364364',
   'soffice.data':document.currentScript.dataset.data || 'soffice.data'
 };
 let host;
@@ -441,7 +441,7 @@ async function boot() {
   let packageBytes,compiledModule;
   [interfaceFont, interfaceIcons, packageBytes, compiledModule] = await Promise.all([
     readThemeAsset('../vendor/fonts/instrument-sans.ttf'),
-    readThemeAsset('vendor/images_sifr_dark.zip'),dataDownload,runtimeLease?.module
+    readThemeAsset('runtime/workspace-icons.zip'),dataDownload,runtimeLease?.module
   ]);
   if (editorReleased) return;
   if (compiledModule) {

@@ -73,29 +73,6 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
   const primary = ['Home', 'Insert', 'Text format', 'Table', 'Layout', 'Page', 'Draw', 'Arrange', 'Formulas', 'Data', 'References', 'Transitions', 'Animations', 'Slide Show', 'Review', 'View'];
   const secondary = Object.keys(panes).filter(name => !primary.includes(name));
   const more = document.createElement('select');
-  const workspaceIcons={Cut:'cut',Copy:'copy',Paste:'paste',Undo:'undo',Redo:'redo',Bold:'bold',Italic:'italic',Underline:'underline',Strikeout:'strike',
-    LeftPara:'left',CenterPara:'center',RightPara:'right',JustifyPara:'justify',AlignLeft:'left',AlignHorizontalCenter:'center',AlignRight:'right',AlignBlock:'justify',
-    DefaultBullet:'bullets',DefaultNumbering:'numbered',IncrementIndent:'indent',DecrementIndent:'outdent',ResetAttributes:'clear',FormatPaintbrush:'paint',
-    InsertSlide:'slidePlus',DuplicateSlide:'copy',DeleteSlide:'trash',InsertGraphic:'picture',InsertTable:'grid',InsertAnnotation:'chat',SearchDialog:'find',
-    InsertHyperlink:'link',HyperlinkDialog:'link',Rect:'rectangle',Ellipse:'ellipse',Line:'line',Text:'type',DrawText:'type',AutoSum:'sum',
-    DataSort:'sort',DataFilterAutoFilter:'filter',NumberFormatPercent:'percent',Sidebar:'panel',SlideChangeWindow:'slide',Presentation:'play',
-    PresentationCurrentSlide:'play',BringToFront:'up',SendToBack:'down',ObjectAlignLeft:'left',ObjectAlignRight:'right',ShowAnnotations:'chat',
-    InsertRowsBefore:'row',InsertColumnsBefore:'column',FormatGroup:'group',SubScript:'subscript',SuperScript:'superscript',
-    WrapText:'wrapText',ToggleMergeCells:'mergeCells',SelectObject:'pointer',ConnectorToolbox:'connector',Connector:'connector',
-    Freeline_Unfilled:'drawing',TextWrap:'wrapText',JumpToSpecificPage:'jumpToPage',OriginalSize:'originalSize',CalculateHard:'refresh',
-    InsertContentControl:'richTextField',InsertPlainTextContentControl:'type',InsertCheckboxContentControl:'checkboxField',
-    InsertDropdownContentControl:'dropdownField',InsertComboBoxContentControl:'comboField',InsertDateContentControl:'calendar',
-    InsertPictureContentControl:'picture',ContentControlProperties:'sliders',
-    LeftPaneDraw:'panel',LeftPaneImpress:'panel',DrawingLayout:'layout',InsertLayer:'addLayer',ModifyLayer:'editLayer',
-    'BasicShapes.rectangle':'rectangle','BasicShapes.ellipse':'ellipse',AssignLayout:'layout',FormatArea:'fillColor',
-    UnderlineDouble:'doubleUnderline',Overline:'overline',ChangeCaseToLower:'lowerCase',ChangeCaseToUpper:'upperCase',SmallCaps:'smallCaps',SelectAll:'selectAll',
-    Grow:'textLarger',Shrink:'textSmaller',Shadowed:'textShadow',OutlineFont:'textOutline',CellVertTop:'verticalTop',CellVertCenter:'verticalMiddle',CellVertBottom:'verticalBottom',
-    ParagraphDialog:'lineSpacing',ParaspaceIncrease:'verticalBottom',ParaspaceDecrease:'verticalTop',TextdirectionTopToBottom:'verticalType',
-    TextdirectionLeftToRight:'type',ParaLeftToRight:'indent',ParaRightToLeft:'outdent',FontDialog:'type',SetDefault:'clear',
-    DataDataPilotRun:'pivot',Insert:'sheet',InsertCell:'grid',InsertObjectChart:'chart',FunctionBox:'functionFx',Gallery:'picture',
-    AddName:'tag',DefineName:'namedRange',VerticalText:'verticalType',Polygon_Unfilled:'polygon',Bezier_Unfilled:'curve',ArrowsToolbox:'arrowLine',
-    DrawCaption:'message',LineToolbox:'drawing',BasicShapes:'shapes',SymbolShapes:'smile',ArrowShapes:'arrowLine',StarShapes:'star',
-    CalloutShapes:'message',FlowChartShapes:'connector',InsertDraw:'shapes'};
   const homeOrder={
     swriter:['Bold','Italic','Underline','Strikeout','LeftPara','CenterPara','RightPara','JustifyPara','DefaultBullet','DefaultNumbering','IncrementIndent','DecrementIndent','InsertGraphic','InsertAnnotation'],
     scalc:['Bold','Italic','Underline','AlignLeft','AlignHorizontalCenter','AlignRight','WrapText','ToggleMergeCells','NumberFormatPercent','NumberFormatIncDecimals','NumberFormatDecDecimals','AutoSum','DataSort','DataFilterAutoFilter','InsertRowsBefore','InsertColumnsBefore'],
@@ -578,7 +555,7 @@ async function mountOfficeRibbon(moduleName, port, insertImage,installedFonts=[]
       button.title = id === '.uno:TableDialog' ? 'Table properties, borders, and shading' : label;
       button.setAttribute('aria-label', label);
       if(title==='Home' && (moduleName==='sdraw' ? id==='.uno:Text' : index===2)){controls.append(separator());appendFontPickers();}
-      const glyph=workspaceIcons[command.slice(5)];
+      const glyph=parent.officeCommandGlyph(command.slice(5));
       if(glyph) button.append(parent.outlineIcon(glyph));
       else if (png) {
         const icon = new Image();

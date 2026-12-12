@@ -14,7 +14,7 @@ const assets = new Set([
   'shared-edit-merge.js','file-access.js','scout-board.js','scout-finance.js','scout-file-edit.js','financial-planning.js',
   'messages.js', 'public-collab.js', 'whiteboards.js', 'office-connections.js', 'query-data.js', 'vendor/query/worker.js', 'slide-media.js', 'vendor/mail/postal-mime-4.2.1.js', 'vendor/mail/LICENSE.txt',
   'slide-templates.js', 'brand-kits.js', 'office/fonts.js',
-  'office/vendor/images_sifr_dark.zip', 'office/vendor/SIFR-LICENSE.txt',
+  'workspace-icons.js', 'office/runtime/workspace-icons.zip', 'office/vendor/images_sifr_dark.zip', 'office/vendor/SIFR-LICENSE.txt',
   'account-storage.js', 'assistant-actions.js', 'workspace-settings.js', 'office-package.js', 'vendor/math/load-renderer.js', 'vendor/math/tex-svg-3.2.2.js', 'vendor/math/LICENSE', 'vendor/plugin-icons.js', 'vendor/plugin-directory.js', 'vendor/plugin-directory-icons.js', 'vendor/PLUGIN-ICONS.txt', 'vendor/fonts/instrument-sans.ttf', 'vendor/fonts/OFL.txt', 'vendor/calendar/fullcalendar-6.1.19.js', 'vendor/calendar/ical-2.2.1.js',
   'workspace-dialog.js', 'workspace-dialog.css', 'zip-store.js', 'call.html', 'call-recorder.js', 'call.js', 'call.css', 'index.html', 'privacy.html', 'terms.html', 'legal.css', 'style.css', 'csv.js', 'workspace.js', 'notes.js', 'meetings.js', 'forms.js', 'office-editors.js',
   'chart-visual-options.js', 'chart-data.js', 'charts.js', 'charts.css', 'vendor/charts/echarts-6.0.0.min.js', 'vendor/charts/xlsx-0.20.3.min.js',

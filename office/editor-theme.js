@@ -16,6 +16,7 @@ function applyWorkspaceColors(css,bridge,factory) {
   const misc=access.getByHierarchicalName('/org.openoffice.Office.Common/Misc');
   // The engine falls back to its bundled theme when a theme is unavailable.
   misc.setPropertyValue('SymbolStyle', 'sifr_dark');
+  misc.setPropertyValue('SymbolSet',new bridge.Any(bridge.type.short,0));
   misc.setPropertyValue('ApplicationAppearance',new bridge.Any(bridge.type.short,2));
   misc.setPropertyValue('Appearance',new bridge.Any(bridge.type.short,2));
   const fontList=access.getByHierarchicalName('/org.openoffice.Office.Common/Font/View');
@@ -61,18 +62,20 @@ function hideDesktopControls(frame,css,bridge,moduleName,onTextToolbar) {
     desktop=show;
     if(!show) {hide();return;}
     for(const url of new Set([menu,...hidden])) layout.showElement(url);
+    const toolbars=hidden.filter(url=>url.includes('/toolbar/')).map(url=>layout.getElement(url)?.getRealInterface());
+    styleOfficeWindows(toolbars,true,{FaceColor:0x000000,ButtonTextColor:0xb3b3b3});
   };
 }
 
-function styleOfficeWindows(windows, styleFonts=false) {
+function styleOfficeWindows(windows, styleFonts=false, overrides={}) {
   const colors={
     FaceColor:0x161616,LightColor:0x333333,LightBorderColor:0x2f2f2f,ShadowColor:0x1e1e1e,DarkShadowColor:0x333333,
     ActiveBorderColor:0x363636,DeactiveBorderColor:0x292929,WindowColor:0x101010,FieldColor:0x171717,
     DialogColor:0x101010,ActiveTabColor:0x262626,InactiveTabColor:0x111111,ButtonTextColor:0xf2f2f2,
     DialogTextColor:0xf2f2f2,FieldTextColor:0xf2f2f2,WindowTextColor:0xf2f2f2,LabelTextColor:0xe8e8e8,GroupTextColor:0xeeeeee,
-    MenuColor:0x111111,MenuBarColor:0x111111,MenuTextColor:0xf2f2f2,MenuBarTextColor:0xf2f2f2,MenuBorderColor:0x303030,
+    MenuColor:0x111111,MenuBarColor:0x000000,MenuTextColor:0xf2f2f2,MenuBarTextColor:0xb3b3b3,MenuBorderColor:0x303030,
     HighlightColor:0x454545,HighlightTextColor:0xffffff,MenuHighlightColor:0x353535,MenuHighlightTextColor:0xffffff,
-    HelpColor:0x222222,HelpTextColor:0xf2f2f2,DisableColor:0x858585,RadioCheckTextColor:0xe8e8e8
+    HelpColor:0x222222,HelpTextColor:0xf2f2f2,DisableColor:0x858585,RadioCheckTextColor:0xe8e8e8,...overrides
   };
   for (const win of windows) {
     const children=win?.getWindows?.() || [];

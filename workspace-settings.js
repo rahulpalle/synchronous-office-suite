@@ -29,8 +29,9 @@ function renderAssistantModelControls() {
   const model=resolvedAssistantModel();
   const modelOption=[...$('settings-model').options].find(option=>option.value===model);
   const modelLabel=model==='local' ? 'Scout' : modelOption?.text || 'Scout';
-  $('assistant-model-label').textContent=$('settings-model').value===':auto' ? 'Auto' : modelLabel;
-  $('assistant-model-trigger').title=modelLabel+' · Model options';
+  const selectionLabel=$('settings-model').value===':auto' ? 'Auto' : modelLabel;
+  $('assistant-model-label').textContent=selectionLabel;
+  $('assistant-model-trigger').title='Model options · '+selectionLabel;
 }
 
 function resolvedAssistantModel() {

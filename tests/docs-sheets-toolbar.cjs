@@ -573,7 +573,9 @@ async function checkReviewFiles(page,section) {
     },Array.from(buffer));
   }
   await open('Review source');
-  await command(writer?'TrackChanges':'TraceChangeMode').click();
+  const recordChanges=command(writer?'TrackChanges':'TraceChangeMode');
+  await recordChanges.click();
+  await recordChanges.and(frame.locator('[aria-pressed="true"]')).waitFor();
   await changeText('Tracked insertion');
   const tracked=await exportRevision();
   assert.ok((await readRevision(tracked)).count>0,'Record Changes should create a revision');

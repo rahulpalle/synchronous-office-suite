@@ -1,5 +1,7 @@
 Sifr Dark icons from The Document Foundation's LibreOffice 24.2.5.
-The unmodified images_sifr_dark.zip is distributed under CC BY-SA 3.0.
+The original raster and SVG themes are distributed under CC BY-SA 3.0.
+The workspace-icons.zip build uses the SVG theme with a neutral toolbar color,
+workspace command glyphs and adjusted aliases. It is distributed under the same license.
 
 Copyright Jakub Steiner, Lapo Calamandrei, Hylke Bons, Barbara Muraus,
 Issa Alkurtass, Norah Abanumay and Matthias Freund (2017–2018).

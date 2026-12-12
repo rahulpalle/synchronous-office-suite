@@ -67,6 +67,16 @@ export function buildNativePalette(source) {
     throw Error('Review the native UI font initializer for this engine release.');
   defaultFont[17] = family.length; // QString::fromLatin1 length
   defaultFont[33] = 10; // QFont point size (about 13 CSS pixels)
+
+  // QCommonStyle and QFusionStyle draw CE_MenuBarItem with one of two text
+  // flags. Select Qt::TextHideMnemonic for paint only. Qt still receives the
+  // original menu labels, shortcuts and state, including in keyboard mode.
+  for (const [offset, local] of [[100221490, 6], [100507919, 1]]) {
+    const flags = wasm.subarray(offset, offset + 10);
+    const expected = Buffer.from([0x41,0x84,0x17, 0x41,0x84,0x97,0x02, 0x20,local, 0x1b]);
+    if (!flags.equals(expected)) throw Error('Review the native menu text flags for this engine release.');
+    flags.set([0x41,0], 7); // i32.const 0 selects the second alignment (0x8b84).
+  }
   // Writer (SwPostItMgr) and Draw/Impress (AnnotationManagerImpl) each keep
   // three nine-author tables: card fill, light fill and anchor/metadata ink.
   // The separate tracked-changes author table is outside these two ranges.

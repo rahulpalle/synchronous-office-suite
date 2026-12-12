@@ -6,6 +6,7 @@ import { get } from 'node:https';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { brotliDecompressSync } from 'node:zlib';
+import workspaceIcons from '../workspace-icons.js';
 import { buildNativePalette } from './build-native-palette.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -39,7 +40,7 @@ for (const [name, expected] of Object.entries(hashes)) {
   }
 }
 const themed = new URL('soffice.dark.wasm', dir);
-const paletteDigest = 'cac5e88c6d01f49e5d80d807e159b796ebf47fb680d248d3e91ff0e4d6e534b7';
+const paletteDigest = 'a60a5a36436441e9408abb990274808b92feb8e72c079ef647b96beb3867ba11';
 const decodedDigest = bytes => createHash('sha256').update(brotliDecompressSync(bytes)).digest('hex');
 if (await readFile(themed).then(decodedDigest).catch(() => '') !== paletteDigest) {
   const built = buildNativePalette(await readFile(new URL('soffice.wasm', dir)));
@@ -50,7 +51,7 @@ if (await readFile(themed).then(decodedDigest).catch(() => '') !== paletteDigest
     await rename(temp, themed);
   } finally { await rm(temp, { force:true }); }
 }
-const catalog = spawnSync('python3', [fileURLToPath(new URL('./build-ribbon.py', import.meta.url))], {
+const catalog = spawnSync('python3', [fileURLToPath(new URL('./build-ribbon.py', import.meta.url)), JSON.stringify(workspaceIcons)], {
   input: brotliDecompressSync(await readFile(new URL('soffice.data', dir))),
   stdio: ['pipe', 'inherit', 'inherit']
 });

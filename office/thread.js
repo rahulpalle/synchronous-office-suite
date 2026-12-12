@@ -307,6 +307,7 @@ Module.zetajs.then(bridge => {
   const orderedEdits = new Set(['.uno:Undo','.uno:Redo','.uno:Cut','.uno:Copy','.uno:InsertRowsBefore','.uno:InsertRowsAfter',
     '.uno:InsertColumnsBefore','.uno:InsertColumnsAfter','.uno:DeleteRows','.uno:DeleteColumns',
     '.uno:SelectAll','.uno:Bold','.uno:Italic','.uno:Underline','.uno:SelectTable','.uno:EntireRow','.uno:EntireColumn',
+    '.uno:TrackChanges','.uno:TraceChangeMode',
     '.uno:NextTrackedChange','.uno:PreviousTrackedChange','.uno:AcceptTrackedChange','.uno:RejectTrackedChange',
     '.uno:AcceptTrackedChangeToNext','.uno:RejectTrackedChangeToNext','.uno:AcceptAllTrackedChanges','.uno:RejectAllTrackedChanges',
     '.uno:InsertContentControl','.uno:InsertPlainTextContentControl','.uno:InsertCheckboxContentControl',

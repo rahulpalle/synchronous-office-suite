@@ -38,7 +38,7 @@ await build({entryPoints:[join(root,'deploy/query-browser.cjs')],outfile:join(fi
 // Package the browser editors without publishing build scripts or the unused upstream WASM.
 const office=join(root,'office');
 const officeFiles=(await readdir(office)).filter(name=>/\.(?:js|html|css)$/.test(name));
-officeFiles.push('vendor','runtime/ribbon.json','runtime/soffice.js','runtime/soffice.data',
+officeFiles.push('vendor','runtime/workspace-icons.zip','runtime/ribbon.json','runtime/soffice.js','runtime/soffice.data',
   'runtime/soffice.data.js.metadata','runtime/soffice.dark.wasm');
 await mkdir(join(files,'office','runtime'),{recursive:true});
 for(const name of officeFiles)await cp(join(office,name),join(files,'office',name),{recursive:true});

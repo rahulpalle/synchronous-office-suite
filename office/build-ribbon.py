@@ -177,3 +177,32 @@ temporary = out.with_suffix('.tmp')
 temporary.write_text(json.dumps({'modules': modules, 'commands': tools, 'palettes': palettes}, separators=(',', ':')))
 temporary.replace(out)
 print(f'Installed native command catalog with {len(tools)} labeled commands.')
+
+# Use the ribbon's vector paths in the native command slots. Leave unmapped
+# commands and localized artwork available from the packaged Sifr Dark theme.
+workspace = json.loads(sys.argv[1])
+vectors = {}
+for command, glyph in workspace['officeCommandIcons'].items():
+    for prefix, size in [('sc_', 16), ('lc_', 24), ('32/', 32)]:
+        key = 'cmd/' + prefix + command.lower()
+        path = workspace['iconPaths'][glyph]
+        vectors[key] = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 24 24">'
+                        f'<path d="{path}" fill="none" stroke="#b3b3b3" stroke-width="1.65" '
+                        'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
+theme = directory / 'workspace-icons.zip'
+with zipfile.ZipFile(directory.parent / 'images_sifr_dark_svg.zip') as original, \
+     zipfile.ZipFile(theme.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED) as output:
+    for item in original.infolist():
+        if item.filename.rsplit('.', 1)[0] in vectors:
+            continue
+        content = original.read(item)
+        if item.filename.startswith(('cmd/', 'res/', 'vcl/res/')) and item.filename.endswith('.svg'):
+            content = content.replace(b'#efefef', b'#b3b3b3')
+        if item.filename == 'links.txt':
+            content = b''.join(line for line in content.splitlines(keepends=True)
+                               if not line.split() or line.split()[0].decode().rsplit('.', 1)[0] not in vectors)
+        output.writestr(item, content)
+    for name, svg in vectors.items():
+        output.writestr(name + '.svg', svg)
+theme.with_suffix('.tmp').replace(theme)

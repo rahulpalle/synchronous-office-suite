@@ -35,7 +35,7 @@ function acquireOfficeRuntime(url) {
 
 // Start the largest download while the remaining workspace scripts are being evaluated.
 if (!window.betaAccount && window.crossOriginIsolated && typeof WebAssembly==='object' && canPreloadWorkspace()) {
-  const runtimePath=document.currentScript.dataset.wasm || 'office/runtime/soffice.dark.wasm?v=cac5e88c6d01';
+  const runtimePath=document.currentScript.dataset.wasm || 'office/runtime/soffice.dark.wasm?v=a60a5a364364';
   const lease=acquireOfficeRuntime(new URL(runtimePath,document.baseURI).href);
   const release=()=>{window.removeEventListener('pagehide',release);lease.release();};
   window.addEventListener('pagehide',release,{once:true});

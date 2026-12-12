@@ -1529,7 +1529,7 @@ function initializeAssistant() {
   };
   $('assistant-close').append(outlineIcon('close'));
   $('assistant').append(outlineIcon('scout'));
-  $('assistant-model-trigger').prepend(outlineIcon('scout'));
+  $('assistant-model-trigger').prepend(outlineIcon('brain'));
   $('assistant-add-icon').append(outlineIcon('plus'));
   $('assistant-projects').prepend(outlineIcon('project'));
   $('assistant-document-context').prepend(outlineIcon('documentSearch'));
