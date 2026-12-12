@@ -1324,3 +1324,7 @@ body.assistant-open{--sidebar-expanded:clamp(var(--sidebar-rail),calc(65vw - 310
 @container calendar-pane (max-width:280px){
   .calendar-grid .fc-daygrid-day-number,.calendar-grid .fc-col-header-cell-cushion{padding-inline:1px}
 }
+
+@media (max-width:356px){
+  body.assistant-open:has(.calendar-grid){--sidebar-rail:clamp(36px,calc(100vw - 302px),54px)}
+}
