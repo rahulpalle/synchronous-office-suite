@@ -658,7 +658,7 @@ function drawActivityModels(target,rows) {
     bullet.style.backgroundColor=shade;
     bullet.setAttribute('aria-hidden','true');
     row.append(bullet,element('span',name));
-    if(rows) row.append(element('strong',count.toLocaleString()),element('small',percent.format(share)));
+    if(rows) row.append(element('small',percent.format(share)));
     legend.append(row);
   }
   const donut=element('div','','activity-model-donut');
@@ -1186,7 +1186,7 @@ function toolbarMore(label, actions) {
 }
 
 function libraryToolbar(name, actions, draw, {mixed = false, labels = null, extraActions = [], moreActions = []} = {}) {
-  const bar = element('div', '', 'library-toolbar');
+  const bar = element('div', '', 'library-toolbar file-library-toolbar');
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', 'Library controls');
   const search = element('input');
