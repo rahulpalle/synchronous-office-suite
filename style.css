@@ -1002,10 +1002,9 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .assistant-history p{font-weight:400;color:#929297}
 .assistant-history summary{list-style:none}
 .assistant-history summary::-webkit-details-marker{display:none}
-.assistant-history summary::after{content:'';flex:none;width:5px;height:5px;border:solid var(--nav-icon);border-width:0 1px 1px 0;margin-inline:auto 3px;transform:rotate(-45deg)}
-.assistant-history details[open]>summary::after{transform:rotate(45deg)}
 .assistant-history .scout-history-section>summary{width:fit-content}
-.assistant-history .scout-history-section>summary::after{margin-inline:0 2px}
+.assistant-history .scout-history-section>summary::after{content:'';flex:none;width:5px;height:5px;border:solid var(--nav-icon);border-width:0 1px 1px 0;margin-inline:0 2px;transform:rotate(-45deg)}
+.assistant-history .scout-history-section[open]>summary::after{transform:rotate(45deg)}
 .assistant-history summary span,.scout-history-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scout-history-children{margin-inline-start:16px}
 .scout-history-row{display:flex;align-items:center;min-width:0;border-radius:7px}
