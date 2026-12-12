@@ -491,7 +491,7 @@ body.workspace-shell.assistant-open{grid-template-columns:var(--sidebar-track) m
 .assistant-composer{margin:0;padding:clamp(5px,3cqw,9px);border:1px solid transparent;border-radius:15px;background:#1b1b1d}
 .assistant-attachments:not([hidden]) + .assistant-composer{border-top-left-radius:0;border-color:#38383c}
 .assistant-composer textarea{min-height:50px;max-height:145px;border:0;padding:6px;background:transparent;font-size:13px}
-.assistant-composer-actions{display:grid;grid-template-columns:repeat(6,minmax(0,30px));justify-content:space-between;align-items:center}
+.assistant-composer-actions{display:grid;grid-template-columns:repeat(3,minmax(0,30px)) minmax(8px,1fr) repeat(3,minmax(0,30px));column-gap:clamp(1px,1cqw,3px);align-items:center}
 .assistant-composer-actions>details{position:static;min-width:0;margin:0}
 .assistant-composer-actions .icon-button,.assistant-header .icon-button{width:30px;height:30px;background:transparent}
 .assistant-composer-actions .icon-button:hover,.assistant-header .icon-button:hover{background:#262626}
@@ -1023,7 +1023,7 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
   outline:none;background:#38383c;color:#fff
 }
 #assistant-send:focus-visible{outline:none;background:#bdbdc5;color:#111}
-.assistant-model-control{flex:none;margin-inline-start:auto}
+.assistant-model-control{grid-column:5}
 #assistant-model-trigger{display:grid;place-items:center;list-style:none;cursor:pointer}
 #assistant-model-trigger::-webkit-details-marker{display:none}
 .assistant-composer-actions .icon-button > svg{width:15px;height:15px}
