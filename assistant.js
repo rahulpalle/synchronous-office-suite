@@ -1427,6 +1427,8 @@ function toggleAssistant(open) {
   document.body.classList.add('assistant-motion');
   document.body.classList.toggle('assistant-open', open);
   $('assistant').setAttribute('aria-expanded', String(open));
+  $('assistant').setAttribute('aria-label',open ? 'Close Scout' : 'Scout');
+  $('assistant').title=open ? 'Close Scout' : 'Scout';
   if (compactScoutLayout.matches) {
     if (open) setSidebarCollapsed(true);
     else restoreSidebar();
@@ -1527,7 +1529,6 @@ function initializeAssistant() {
     if (event.key === 'Delete') closeAssistantTab(assistantThreadId);
     else openAssistantThread(next,true);
   };
-  $('assistant-close').append(outlineIcon('close'));
   $('assistant').append(outlineIcon('scout'));
   $('assistant-model-trigger').prepend(outlineIcon('brain'));
   $('assistant-add-icon').append(outlineIcon('plus'));
@@ -1538,7 +1539,6 @@ function initializeAssistant() {
   $('assistant-stop').append(outlineIcon('stop'));
   $('assistant-stop').onclick=()=>{const r=assistantRequests.get(assistantThreadId);if(r && !r.committing)r.abort();};
   $('assistant').onclick = () => toggleAssistant($('assistant-panel').inert);
-  $('assistant-close').onclick = () => toggleAssistant(false);
   $('assistant-mic').onclick = startAssistantDictation;
   $('assistant-context-menu').onchange = event => {
     setWorkspacePreference('assistantContext',event.target.value);

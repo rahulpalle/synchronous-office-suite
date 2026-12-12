@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="color-scheme" content="dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synchronous — Workspace</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6'/%3E%3Ctext x='7' y='25' font-size='25' font-family='sans-serif' font-weight='700' fill='white'%3ES%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" sizes="any" href="/vendor/briq-tab.svg">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="workspace-dialog.css"><script src="workspace-dialog.js" defer></script>
 <script src="account-storage.js" defer></script>
@@ -272,15 +272,16 @@
         <button class="icon-button" id="assistant-history-toggle" type="button" aria-label="Conversation history" title="Conversation history" aria-controls="assistant-library" aria-expanded="false"></button>
       </div>
       <div id="assistant-library" hidden>
-        <input type="search" id="assistant-history-search" aria-label="Search conversations" placeholder="Search chats, projects, and folders" hidden>
-        <button type="button" id="assistant-workspace-search" class="scout-library-new" aria-haspopup="dialog" aria-controls="search-box">Search workspace</button>
+        <div class="scout-search-field">
+          <input type="search" id="assistant-history-search" aria-label="Search conversations" placeholder="Search chats, projects, and folders" hidden>
+          <button type="button" id="assistant-workspace-search" class="icon-button" aria-label="Search entire workspace" title="Search entire workspace" aria-haspopup="dialog" aria-controls="search-box"></button>
+        </div>
         <button type="button" id="assistant-library-new" class="scout-library-new">New chat</button>
         <div id="assistant-history-list" class="assistant-history"></div>
       </div>
     </aside>
     <div id="assistant-tabs" class="assistant-tabs" role="tablist" aria-label="Open Scout chats"></div>
     <button class="icon-button" id="assistant-new" aria-label="New Scout conversation" title="New Scout conversation"></button>
-    <button class="icon-button" id="assistant-close" aria-label="Close Scout" title="Close Scout"></button>
   </header>
   <div id="assistant-chat" class="assistant-chat" role="tabpanel">
     <div id="assistant-thread" class="assistant-thread" role="log" aria-label="Conversation"></div>

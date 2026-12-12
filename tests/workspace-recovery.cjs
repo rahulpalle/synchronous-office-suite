@@ -74,7 +74,7 @@ const {chromium}=require('playwright');
     await btn(target.locator('#nav'),'Chats').click();await btn(target,'Meeting follow-up').click();
     await btn(target,'Open Review follow-up').click();
     assert.equal(await target.locator('#file-action-dialog').getByLabel('Message').inputValue(),'Attached budget.');
-    await btn(target.locator('#file-action-dialog'),'Close').click();await target.locator('#assistant-close').click();
+    await btn(target.locator('#file-action-dialog'),'Close').click();await target.locator('#assistant').click();
     await btn(target.locator('#nav'),'Sheets').click();await btn(target,'Recovery workbook').click();
     await target.frameLocator('.office-frame').getByRole('tab',{name:'Home',exact:true}).waitFor({timeout:90000});
     assert.deepEqual(errors,[]);

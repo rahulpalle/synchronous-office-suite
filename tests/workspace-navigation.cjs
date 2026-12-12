@@ -16,7 +16,7 @@ async function verifyScoutLayout(browser,base) {
     const add=await page.locator('#assistant-add-icon').boundingBox();
     const send=await page.locator('#assistant-send').boundingBox();
     assert.ok(Math.abs(add.y+add.height/2-send.y-send.height/2)<1,'Composer controls should share a row');
-    await page.locator('#assistant-close').click();
+    await page.locator('#assistant').click();
     assert.equal((await main.boundingBox()).width,full.width);
 
     await page.setViewportSize({width:700,height:800});
@@ -37,7 +37,7 @@ async function verifyScoutLayout(browser,base) {
       assert.equal(chat.height,800);
       assert.ok(center.width>=110);
       assert.equal(await main.evaluate(el=>el.scrollWidth-el.clientWidth),0,`Workspace overflows at ${width}px`);
-      for(const id of ['assistant-close','assistant-prompt','assistant-projects','assistant-model-trigger','assistant-mic','assistant-send']){
+      for(const id of ['assistant-new','assistant-prompt','assistant-projects','assistant-model-trigger','assistant-mic','assistant-send']){
         const box=await page.locator('#'+id).boundingBox();
         assert.ok(box.x>=chat.x && box.x+box.width<=width+1 && box.y+box.height<=800,`${id} outside Scout at ${width}px`);
       }
@@ -137,7 +137,7 @@ async function verify(browser, base) {
     await visible(content);await visible(button('Open Mock Financial Dashboard'));
     assert.equal(page.url(),combined);
     assert.equal(await page.locator('#assistant-tabs [role=tab]').count(),1);
-    await page.locator('#assistant-close').click();await route('chat',null);await visible(content);
+    await page.locator('#assistant').click();await route('chat',null);await visible(content);
     await page.goBack();await visible(button('Open Mock Financial Dashboard'));assert.equal(param('file'),'sample-6');
     await page.goForward();await page.locator('#assistant-panel[inert]').waitFor({state:'attached'});
 

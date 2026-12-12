@@ -119,6 +119,8 @@ async function verify(browser, base, width) {
     if (width<=1000) {
       await page.locator('#assistant-history-toggle').click();
       const scoutSearch=page.locator('#assistant-workspace-search');
+      assert.equal(await scoutSearch.isVisible(),false);
+      await page.locator('#assistant-history-find').click();
       await checkOverlay('Scout mobile search',()=>scoutSearch.click(),scoutSearch);
     }
     assert.equal(page.url(),chatUrl);

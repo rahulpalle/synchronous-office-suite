@@ -118,6 +118,8 @@ async function verify(page,url,width) {
   const historyToggle=btn('Conversation history',sidebar);
   const findChat=btn('Search chats',sidebar);
   const library=page.locator('#assistant-library');
+  assert.equal(await findChat.isVisible(),false);
+  await historyToggle.click();
   await findChat.click();
   const searchChats=label('Search conversations');
   assert.ok(await searchChats.evaluate(input=>input===document.activeElement));
@@ -725,7 +727,7 @@ async function verifyAccount(browser) {
     assert.equal(await separate.evaluate(()=>autosaveEnabled()),true);
     await separate.locator('#assistant').click();await separate.locator('#assistant-history-toggle').click();
     assert.equal(await separate.locator('#assistant-history-list [data-thread]').count(),0);
-    await separate.locator('#assistant-close').click();
+    await separate.locator('#assistant').click();
     await separate.locator('#nav').getByRole('button',{name:'Charts',exact:true}).click();
     assert.equal(await separate.locator('#files tr').count(),0);
     await separate.close();

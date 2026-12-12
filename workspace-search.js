@@ -77,7 +77,7 @@ function initializeWorkspaceSearch() {
   input.before(outlineIcon('find'));
   $('search-close').append(outlineIcon('close'));
   $('search-close').onclick = close;
-  scoutTrigger.prepend(outlineIcon('find'));
+  scoutTrigger.append(outlineIcon('externalLink'));
   for (const button of [trigger,scoutTrigger]) button.onclick = () => open(button);
   sort.onclick = () => { oldestFirst = !oldestFirst; draw(); };
   input.oninput = draw;
