@@ -189,20 +189,20 @@ function mountEditorNavigation(moduleName,port) {
       port.postMessage(message);
     });
   }
-  async function transferWorksheet(name){
-    if(transferringWorksheet)return;
+  async function transferWorksheet(name,operation){
+    if(transferringWorksheet || (operation==='Move' && (!state?.canAddSheet || state.sheets.length<2)))return;
     transferringWorksheet=true;
     let input,output;
     try{
       commitFormula();await finishCellEdit();
-      const transfer=await parent.prepareNativeWorksheetTransfer(name,state.canAddSheet && state.sheets.length>1);
+      const transfer=await parent.prepareNativeWorksheetTransfer(name,operation);
       if(!transfer)return;
       const id=crypto.randomUUID();
       if(transfer.bytes){
         input='/tmp/sheet-'+id+'.xlsx';FS.writeFile(input,new Uint8Array(transfer.bytes));
       }
       output='/tmp/transferred-'+id+'.xlsx';
-      handle({kind:'view-feedback',message:'Copying worksheet…'});
+      handle({kind:'view-feedback',message:transfer.plan.move?'Moving worksheet…':'Copying worksheet…'});
       const {revision}=await requestWorksheetTransfer({kind:'transfer-worksheet',id,sheet:name,existing:Boolean(input)});
       const destination=await parent.saveNativeWorksheetTransfer(transfer.plan,FS.readFile(output));
       if(transfer.plan.move){
@@ -213,7 +213,7 @@ function mountEditorNavigation(moduleName,port) {
           throw Error('The destination has a copy. Check the source workbook and save it to finish the move.');
         }
       }
-      handle({kind:'view-feedback',message:'Worksheet '+(transfer.plan.move?'transferred to ':'copied to ')+destination+'.'});
+      handle({kind:'view-feedback',message:'Worksheet '+(transfer.plan.move?'moved to ':'copied to ')+destination+'.'});
     }catch(error){handle({kind:'view-feedback',message:error.message});}
     finally{
       if(input && FS.analyzePath(input).exists)FS.unlink(input);
@@ -226,7 +226,8 @@ function mountEditorNavigation(moduleName,port) {
     return [
       {label:'Rename worksheet',disabled,action:()=>renameWorksheet(name)},
       {label:'Duplicate worksheet',disabled,action:()=>changeWorksheet('duplicate-sheet',name)},
-      {label:'Move or copy to workbook…',disabled:index<0 || transferringWorksheet,action:()=>transferWorksheet(name)},
+      {label:'Move to workbook…',disabled:disabled || state.sheets.length<2 || transferringWorksheet,action:()=>transferWorksheet(name,'Move')},
+      {label:'Copy to workbook…',disabled:index<0 || transferringWorksheet,action:()=>transferWorksheet(name,'Copy')},
       {label:'Tab color…',disabled,action:()=>worksheetColor(name)},
       {label:'Clear tab color',disabled:disabled || !state?.sheetDetails?.[name]?.color,action:()=>worksheetColor(name,true)},
       {label:state?.sheetDetails?.[name]?.protected?'Unprotect worksheet…':'Protect worksheet…',

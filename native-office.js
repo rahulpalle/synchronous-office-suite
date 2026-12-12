@@ -271,25 +271,23 @@ async function commitOfficeBlob(record, previous, blob, options={}) {
     if (!committed) await removeUnusedOfficeBlob(key);
   }
 }
-async function chooseWorksheetTransfer(sheet,canMove,lightweight=false) {
+async function chooseWorksheetTransfer(sheet,operation,lightweight=false) {
   const editor=activeEditor,source=editor?.readFile();
   if(source?.type!=='Sheet')return null;
   const workbooks=files.filter(file=>file.type==='Sheet' && file.id!==source.id && !file.trash &&
     !file.sharedDocument && !file.responseSourceForm && (lightweight?!file.officeBlob:
       !file.officeExtension || file.officeExtension==='xlsx'));
   const dialog=$('file-action-dialog'),body=$('file-action-body');
-  $('file-action-title').textContent='Move or copy worksheet';
+  $('file-action-title').textContent=operation+' worksheet';
   const form=element('form');body.replaceChildren(form);dialog.returnValue='';
   const target=field('Destination workbook','select','',form);
   target.add(new Option('New workbook','new'));
   for(const file of workbooks)target.add(new Option(file.name,file.id));
   const name=field('Workbook name','input',sheet+' workbook',form);name.required=true;
   target.onchange=()=>{name.parentElement.hidden=target.value!=='new';name.required=target.value==='new';};
-  const operation=field('Operation','select','',form);
-  operation.add(new Option('Copy worksheet','copy'));
-  if(canMove)operation.add(new Option('Move worksheet','move'));
-  form.append(element('p','The worksheet is added at the end of the destination. Moving removes it from this workbook after the destination saves.','muted'));
-  const actions=element('div','','actions'),submit=element('button','Continue','primary');
+  const move=operation==='Move';
+  if(move)form.append(element('p','The worksheet will be removed from this workbook after the destination saves.','muted'));
+  const actions=element('div','','actions'),submit=element('button',operation,'primary');
   submit.type='submit';actions.append(button('Cancel',()=>dialog.close()),submit);form.append(actions);
   form.onsubmit=event=>{event.preventDefault();if(form.reportValidity())dialog.close('transfer');};
   await new Promise(resolve=>{dialog.addEventListener('close',resolve,{once:true});dialog.showModal();});
@@ -298,10 +296,10 @@ async function chooseWorksheetTransfer(sheet,canMove,lightweight=false) {
   if(target.value!=='new' && (!previous || JSON.stringify(files.find(file=>file.id===previous.id))!==JSON.stringify(previous)))
     throw Error('The destination workbook changed. Reopen the worksheet menu.');
   const record=previous || {...create('Sheet',name.value.trim() || sheet+' workbook'),parent:source.parent};
-  return {editor,record,previous,move:operation.value==='move'};
+  return {editor,record,previous,move};
 }
-async function prepareNativeWorksheetTransfer(sheet,canMove){
-  const plan=await chooseWorksheetTransfer(sheet,canMove);
+async function prepareNativeWorksheetTransfer(sheet,operation){
+  const plan=await chooseWorksheetTransfer(sheet,operation);
   if(!plan)return null;
   const input=plan.previous && (plan.previous.officeBlob?await savedOfficeBlob(plan.previous):excelPackage(plan.previous));
   if(input && await readWorkbookStructureLock(input))throw Error('Unlock the destination workbook before transferring a worksheet.');

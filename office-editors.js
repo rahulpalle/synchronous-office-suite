@@ -372,7 +372,8 @@ function sheetEditor(file, host, fileActions) {
     return [
       {label:'Rename worksheet',action:()=>renameWorksheet(sheet)},
       {label:'Duplicate worksheet',action:()=>duplicateWorksheet(sheet)},
-      {label:'Move or copy to workbook…',action:()=>transferWorksheet(sheet)},
+      {label:'Move to workbook…',disabled:visible.length<2,action:()=>transferWorksheet(sheet,'Move')},
+      {label:'Copy to workbook…',action:()=>transferWorksheet(sheet,'Copy')},
       {label:'Tab color…',action:()=>colorWorksheet(sheet,false)},
       {label:'Clear tab color',disabled:!sheet.tabColor,action:()=>colorWorksheet(sheet,true)},
       {label:sheet.protected?'Unprotect worksheet':'Protect worksheet',action:()=>toggleProtection(sheet)},
@@ -395,10 +396,10 @@ function sheetEditor(file, host, fileActions) {
     if(sheet.protected)delete sheet.protected;else sheet.protected=true;
     structureChanged(sheets[selected]);
   }
-  async function transferWorksheet(sheet){
+  async function transferWorksheet(sheet,operation){
     try{
-      const plan=await chooseWorksheetTransfer(sheet.name,visibleSheets().length>1,true);
-      if(!plan)return;
+      const plan=await chooseWorksheetTransfer(sheet.name,operation,true);
+      if(!plan || !visibleSheets().includes(sheet) || (plan.move && visibleSheets().length<2))return;
       sheets[selected].rows=readRows();
       let dependent=false;
       for(const row of sheet.rows)for(const value of row){
@@ -409,7 +410,7 @@ function sheetEditor(file, host, fileActions) {
           return match[0];
         });
       }
-      if(dependent)throw Error('Choose a worksheet with self-contained formulas before moving it to another workbook.');
+      if(dependent)throw Error('Choose a worksheet with self-contained formulas.');
       const worksheets=plan.previous?structuredClone(workbookSheets(plan.previous.content)):[];
       const copy=structuredClone(sheet);
       if(worksheets.some(item=>item.name.toUpperCase()===copy.name.toUpperCase())){

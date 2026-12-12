@@ -256,6 +256,14 @@ async function verifyEditors(browser, url) {
     await page.waitForFunction(()=>document.querySelector('.office-frame').contentDocument.querySelector('#cell-expression').value.includes('Forecast FY27'));
     const worksheetMenu=frame.getByRole('menu',{name:'Worksheet actions'});
     const copied=worksheets.getByRole('button',{name:'Forecast FY27 (copy)',exact:true});
+    for(const action of ['Move','Copy']){
+      await renamed.click({button:'right'});
+      await worksheetMenu.getByRole('menuitem',{name:action+' to workbook…',exact:true}).click();
+      const dialog=page.getByRole('dialog',{name:action+' worksheet',exact:true});
+      await dialog.getByRole('button',{name:action,exact:true}).waitFor();
+      assert.equal(await dialog.getByLabel('Operation',{exact:true}).count(),0);
+      await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    }
     await renamed.click({button:'right'});
     await worksheetMenu.getByRole('menuitem',{name:'Duplicate worksheet',exact:true}).click();
     await copied.waitFor();await goToCell('A1');
@@ -332,6 +340,8 @@ async function verifyEditors(browser, url) {
     assert.equal(await worksheets.getByRole('button',{name:'Add worksheet'}).isDisabled(),true);
     await worksheets.getByRole('button',{name:'Inputs',exact:true}).click({button:'right'});
     assert.equal(await worksheetMenu.getByRole('menuitem',{name:'Delete worksheet'}).isDisabled(),true);
+    assert.equal(await worksheetMenu.getByRole('menuitem',{name:'Move to workbook…',exact:true}).isDisabled(),true);
+    assert.equal(await worksheetMenu.getByRole('menuitem',{name:'Copy to workbook…',exact:true}).isEnabled(),true);
     assert.equal(await worksheetMenu.getByRole('menuitem',{name:'Rename worksheet'}).isDisabled(),true);
     assert.equal(await worksheetMenu.getByRole('menuitem',{name:'Hide worksheet',exact:true}).isDisabled(),true);
     assert.equal(await worksheets.getByRole('button',{name:'Inputs',exact:true}).getAttribute('data-worksheet-movable'),null);
