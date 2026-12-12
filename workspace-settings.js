@@ -527,19 +527,19 @@ function initializeWorkspaceSettings(){
   };
   $('settings-memory-clear').onclick=()=>saveMemory('','Instructions cleared.');
   dialog.addEventListener('close',()=>{memoryStatus.textContent='';});
+  function setSidebarProfileName(name){
+    $('sidebar-profile-name').textContent=name;
+    $('sidebar-profile').title=name+' · '+$('sidebar-profile-plan').textContent;
+  }
   function renderAccountIdentity(){
     const name=workspaceStorage.getItem(displayNameKey);
     const email=window.betaAccount?.email;
-    const accountName=name || email || 'User';
-    const accountMode=email ? 'Hosted beta' : workspaceStaticPreview ? 'Browser preview' : 'Free plan';
     const avatar=$('sidebar-profile-avatar');
     const initials=(name || email?.split('@')[0] || '').trim().split(/[\s._-]+/).filter(Boolean).slice(0,2)
       .map(part=>[...part][0].toLocaleUpperCase()).join('');
     avatar.replaceChildren(initials || outlineIcon('profile'));
     libraryPreviews.refreshPeople();
-    $('sidebar-profile-name').textContent=accountName;
-    $('sidebar-profile-plan').textContent=accountMode;
-    $('sidebar-profile').title=accountName+' · '+accountMode;
+    setSidebarProfileName(name || email || 'User');
     $('sidebar-profile').setAttribute('aria-label',email?'Account settings':'Sign in or sign up');
     $('settings-account').textContent=name || email || 'Local workspace';
     $('settings-account-mode').textContent=email
@@ -631,8 +631,7 @@ function initializeWorkspaceSettings(){
     accountPanel.hidden=false;
     profileTrigger.setAttribute('aria-expanded','true');
     profileTrigger.setAttribute('aria-label','Account menu');
-    $('sidebar-profile-name').textContent=name;
-    $('sidebar-profile-plan').textContent='Signed in';
+    setSidebarProfileName(name);
   }
   function closeProfilePanel(){
     accountPanel.hidden=true;
