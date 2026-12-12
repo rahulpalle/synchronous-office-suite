@@ -272,7 +272,8 @@ function renderMonthCalendar(host) {
   const heading = element('h2');
   heading.setAttribute('aria-live', 'polite');
   const dateText = element('time');
-  heading.append(dateText);
+  const shortDate = element('time', '', 'calendar-short-date');
+  heading.append(dateText,shortDate);
   const dayFormat = new Intl.DateTimeFormat(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
   function syncDate() {
     const focused = calendar.getDate();
@@ -280,6 +281,9 @@ function renderMonthCalendar(host) {
     dateText.dateTime = date.value = localDayKey(focused);
     dateText.textContent = calendar.view.type === 'multiMonthYear' ? String(focused.getFullYear()) : dayFormat.format(focused);
     dateText.title = focused.toLocaleDateString(undefined,{dateStyle:'full'});
+    shortDate.dateTime = dateText.dateTime;
+    shortDate.title = dateText.title;
+    shortDate.textContent = calendar.view.type === 'multiMonthYear' ? dateText.textContent : focused.toLocaleDateString(undefined,{month:'short',day:'numeric'});
   }
   const calendarHost = element('div', '', 'calendar-grid');
   const warning = element('div', '', 'calendar-warning');
@@ -337,6 +341,14 @@ function renderMonthCalendar(host) {
         chartExportCsv('Calendar agenda',[['Event','Start','End','All day'],...events.map(e=>[e.title,e.startStr,e.endStr,e.allDay?'Yes':'No'])]);
       }]
     ]);
+  const compactNavigation = element('div', '', 'calendar-compact-navigation');
+  for (const control of [previous,next]) {
+    compactNavigation.append(button(control.title, () => {
+      morePanel.hidePopover();
+      control.click();
+    }));
+  }
+  morePanel.prepend(compactNavigation);
   searchRow.append(toolbarSearch(search),pageCreate('New event','calendar',()=>encounter(calendar.getDate(),null,false)),
     ribbonTool('Share calendar link','link',shareCalendar),...filters,cabinet,more,morePanel);
   const providerWarnings = element('div','','calendar-warning');
@@ -377,6 +389,7 @@ function renderMonthCalendar(host) {
       syncDate();
       calendarState.view = select.value = info.view.type;
       select.title = calendarViews[info.view.type];viewLabel.textContent = select.title;
+      viewLabel.dataset.initial = select.title[0];
     },
     select(info) { calendar.unselect(); encounter(info.start,info.end,info.allDay); },
     eventClick(info) {

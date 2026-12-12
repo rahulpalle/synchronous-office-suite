@@ -1289,3 +1289,28 @@ html:has(#search-box[open]){overflow:hidden}
   .library-toolbar[aria-label="Meeting controls"] > button{flex:0 1 34px;min-width:0;padding-inline:0}
   .library-toolbar[aria-label="Meeting controls"] > button svg{max-width:100%}
 }
+
+.calendar-short-date{display:none}
+@container calendar-pane (max-width:300px){
+  .calendar-period h2 time:first-child{display:none}
+  .calendar-period .calendar-short-date{display:inline;white-space:nowrap}
+  .calendar-period .calendar-view-label{font-size:0}
+  .calendar-view-label::before{content:attr(data-initial);font-size:12px}
+}
+@container calendar-pane (max-width:150px){
+  .calendar-toolbar{padding-inline:0}
+  .calendar-period{gap:1px}
+  .calendar-period .calendar-controls button{padding:0;font-size:10px}
+  .calendar-period .calendar-controls .ribbon-tool{width:11px}
+  .calendar-period .calendar-controls svg{max-width:100%}
+  .calendar-period .calendar-view-label::after{display:none}
+}
+
+.calendar-compact-navigation{display:none}
+@container calendar-pane (max-width:105px){
+  .calendar-period .calendar-controls .ribbon-tool{display:none}
+  .calendar-period .calendar-view-picker,.calendar-period .calendar-controls button{padding-inline:0}
+  .calendar-period .calendar-view-label{gap:0}
+  .calendar-period .calendar-view-label::before{font-size:10px}
+  .calendar-compact-navigation{display:grid}
+}
