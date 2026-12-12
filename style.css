@@ -283,8 +283,6 @@ h1{font-weight:600;letter-spacing:-.055em}
 .home-activity-month{grid-row:1;justify-self:start;white-space:nowrap}
 .home-activity-dot{padding:0;border:0;min-height:0;display:block;width:min(100%,10px);height:10px;justify-self:center;border-radius:2px;background:#303030}
 .home-activity-grid .home-activity-dot{width:min(100%,var(--activity-square));height:auto;aspect-ratio:1}
-.home-activity-grid [aria-current=date]{position:relative}
-.home-activity-grid [aria-current=date]::after{content:"";position:absolute;left:50%;bottom:-2px;width:5px;height:1px;transform:translateX(-50%);border-radius:1px;background:#a4a4a4;pointer-events:none}
 .home-activity-dot[data-level="future"]{background:#202020}
 .home-activity-dot[data-level="1"]{background:#606060}
 .home-activity-dot[data-level="2"]{background:#999}
@@ -296,7 +294,7 @@ h1{font-weight:600;letter-spacing:-.055em}
 .activity-page-panel h2{margin-bottom:5px;font-size:14px;font-weight:650;line-height:1.3}
 .activity-commits-panel h2{margin-bottom:10px}
 .activity-commits-panel :is(.home-activity-weekday,.home-activity-month){font-size:var(--activity-axis-size)}
-.activity-commits-footer{display:flex;width:min(100%,calc(26px + var(--activity-weeks,1) * (var(--activity-square) + 2px)));justify-content:space-between;align-items:baseline;gap:12px;margin-top:7px;padding-inline-start:28px;color:var(--muted);font-size:var(--activity-label-size);line-height:1.4}
+.activity-commits-footer{display:flex;flex-wrap:wrap;width:min(100%,calc(26px + var(--activity-weeks,1) * (var(--activity-square) + 2px)));justify-content:space-between;align-items:baseline;gap:5px 12px;margin-top:7px;padding-inline-start:28px;color:var(--muted);font-size:var(--activity-label-size);line-height:1.4}
 .activity-commits-legend{display:inline-flex;flex:none;align-items:center;gap:4px;margin-inline-start:auto;white-space:nowrap}
 .activity-commits-legend .home-activity-dot{width:9px;height:9px}
 .activity-page .home-activity-tooltip{font-size:var(--activity-label-size)}
@@ -795,6 +793,9 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
   .topbar .editor-file-actions > *{flex-shrink:0}
 }
 @container workspace-page (max-width:220px){
+  .calendar-period{flex:1 0 100%}
+  .calendar-period .calendar-controls{max-width:100%;flex-wrap:wrap;margin:0}
+  .calendar-toolbar h2{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   .topbar,.topbar:has(> .editor-file-actions){grid-template-columns:minmax(0,1fr);grid-template-rows:auto;gap:2px;padding:6px}
   .topbar :is(.breadcrumb,#file-path,.top-actions,.editor-file-actions){grid-area:auto / 1}
   .topbar .top-actions{justify-content:flex-start;flex-wrap:wrap}
@@ -1211,7 +1212,13 @@ main.full-height-editor > .office-frame{position:relative;min-width:0;min-height
 .activity-model-legend li>span:nth-child(2){overflow-wrap:anywhere}
 .activity-model-mark{width:7px;height:7px;border-radius:50%}
 @container(max-width:580px){.activity-analytics-charts{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:520px){.activity-metrics{grid-template-columns:1fr}}
+@container(max-width:520px){.activity-metrics{grid-template-columns:minmax(0,1fr)}}
+@container(max-width:320px){
+  .activity-commits-footer{width:100%;padding-inline-start:0;flex-direction:column}
+  .activity-commits-legend{margin-inline-start:0;flex-wrap:wrap}
+  .activity-model-chart{grid-template-columns:minmax(0,1fr);row-gap:12px}
+  .activity-model-donut{max-width:112px;justify-self:center}
+}
 
 .activity-task-list{display:grid;gap:4px;list-style:none;padding:0;margin:10px 0 0}
 .activity-task-list li{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:7px;font-size:var(--activity-label-size);line-height:1.25}
