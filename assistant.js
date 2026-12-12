@@ -1427,6 +1427,10 @@ function toggleAssistant(open) {
   document.body.classList.add('assistant-motion');
   document.body.classList.toggle('assistant-open', open);
   $('assistant').setAttribute('aria-expanded', String(open));
+  if (compactScoutLayout.matches) {
+    if (open) setSidebarCollapsed(true);
+    else restoreSidebar();
+  }
   if (open) {
     syncAssistantConversation();
     refreshAssistantContext();

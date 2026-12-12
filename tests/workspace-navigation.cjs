@@ -5,6 +5,7 @@ const {chromium} = require('playwright');
 async function verifyScoutLayout(browser,base) {
   const page=await browser.newPage({viewport:{width:900,height:800},reducedMotion:'reduce'});
   const main=page.locator('main'),scout=page.locator('#assistant-panel');
+  const afterLayout=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   try {
     await page.goto(base);
     const full=await main.boundingBox();
@@ -19,34 +20,54 @@ async function verifyScoutLayout(browser,base) {
     assert.equal((await main.boundingBox()).width,full.width);
 
     await page.setViewportSize({width:700,height:800});
+    await afterLayout();
     const nav=page.locator('.sidebar'),toggle=page.locator('#sidebar-toggle');
     await toggle.click();
     await page.locator('#nav button[data-view="Slides"]').click();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     await page.locator('#assistant').click();
-    for(const width of [700,390,320]){
+    for(const width of [841,840,760,700,561,560,500,390,320]){
       await page.setViewportSize({width,height:800});
+      await afterLayout();
       const left=await nav.boundingBox(),center=await main.boundingBox(),chat=await scout.boundingBox();
       assert.ok(Math.abs(left.x+left.width-center.x)<1);
-      assert.ok(Math.abs(left.y+left.height-chat.y)<1);
-      assert.ok(Math.abs(center.y+center.height-chat.y)<1);
-      assert.equal(chat.width,width);
-      assert.equal(await main.evaluate(el=>el.scrollWidth-el.clientWidth),0);
+      assert.ok(Math.abs(center.x+center.width-chat.x)<1,`Scout overlaps the workspace at ${width}px`);
+      assert.ok(Math.abs(chat.x+chat.width-width)<1);
+      assert.equal(chat.y,0);
+      assert.equal(chat.height,800);
+      assert.ok(center.width>=110);
+      assert.equal(await main.evaluate(el=>el.scrollWidth-el.clientWidth),0,`Workspace overflows at ${width}px`);
+      for(const id of ['assistant-close','assistant-prompt','assistant-projects','assistant-model-trigger','assistant-mic','assistant-send']){
+        const box=await page.locator('#'+id).boundingBox();
+        assert.ok(box.x>=chat.x && box.x+box.width<=width+1 && box.y+box.height<=800,`${id} outside Scout at ${width}px`);
+      }
     }
+    await page.locator('#assistant-prompt').fill('Draft while browsing');
+    await toggle.click();
+    assert.equal(await scout.evaluate(el=>el.inert),true);
+    assert.ok(await toggle.evaluate(el=>el===document.activeElement));
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await page.locator('#assistant').click();
+    assert.equal(await page.locator('#assistant-prompt').inputValue(),'Draft while browsing');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
     await page.locator('#assistant-prompt').press('Escape');
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     await toggle.click();
     await page.locator('#nav button[data-view="Home"]').click();
     await page.setViewportSize({width:390,height:800});
-    const tall=await main.boundingBox();
+    const before=await main.boundingBox();
     await page.locator('#assistant').click();
-    const stacked=await main.boundingBox(),below=await scout.boundingBox();
-    assert.equal(stacked.width,tall.width);
-    assert.ok(Math.abs(stacked.y+stacked.height-below.y)<1);
+    const beside=await main.boundingBox();
+    assert.equal(beside.height,before.height);
+    assert.ok(beside.width<before.width);
     await main.evaluate(el=>el.scrollTop=160);
+    await afterLayout();
+    const firstCard=page.locator('.home-dashboard .home-panel').first();
+    const cardTop=(await firstCard.boundingBox()).y;
     await page.locator('#assistant-prompt').press('Escape');
-    assert.equal((await main.boundingBox()).height,tall.height);
-    assert.equal(await main.evaluate(el=>el.scrollTop),160);
+    await afterLayout();
+    assert.equal((await main.boundingBox()).width,before.width);
+    assert.ok(Math.abs((await firstCard.boundingBox()).y-cardTop)<2,'Closing Scout should keep the same card in place');
   } finally {await page.close();}
 }
 
